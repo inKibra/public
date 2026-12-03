@@ -92,7 +92,9 @@ export class ObservableCache<T extends CacheableObject = CacheableObject> {
   public fire() {
     forkJoin(this.#observablesToZip).subscribe(
       (data) => {
-        data.forEach((entry) => this.input.next(entry));
+        data.forEach((entry) => {
+          this.input.next(entry);
+        });
       },
       undefined,
       () => {
@@ -102,7 +104,9 @@ export class ObservableCache<T extends CacheableObject = CacheableObject> {
   }
   public connect() {
     merge(this.#observablesToZip).subscribe((data) => {
-      void data.forEach((entry) => this.input.next(entry));
+      data.forEach((entry) => {
+        this.input.next(entry);
+      });
     });
   }
   public get input(): BehaviorSubject<CacheableObject | CacheableObject[]> {

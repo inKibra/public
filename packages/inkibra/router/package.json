@@ -1,53 +1,67 @@
 {
   "name": "@inkibra/router",
-  "version": "0.2.1",
-  "engines": {
-    "bun": "v1.3.0"
-  },
+  "version": "1.5.1",
   "description": "Type-safe routing with Result types, transport layer, and React integration",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  },
   "main": "./index.ts",
   "types": "./index.ts",
-  "inkibra": {
-    "build-pack": {
-      "type-macros": [
-        "./type-macros/index.type-macros.ts"
-      ]
-    }
-  },
   "exports": {
     ".": "./index.ts",
+    "./client": "./client.ts",
     "./react": "./react.ts",
+    "./react/client": "./react-client.ts",
+    "./react/server": "./react-server.ts",
+    "./nsh": "./nsh/index.tsx",
     "./hmr-client": "./lib/hmr-client.ts",
+    "./dev-error-overlay": "./lib/dev-error-overlay.ts",
     "./constants": "./constants/index.ts",
     "./constants/*": "./constants/*.ts",
     "./lib/*.tsx": "./lib/*.tsx",
     "./lib/*": "./lib/*.ts",
-    "./schemas": "./schemas.js"
+    "./schemas": "./schemas.ts"
   },
-  "license": "SEE LICENSE",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "test": "bun test --isolate --path-ignore-patterns 'nsh/**'",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast && bun run check:boundaries",
+    "check:boundaries": "bun scripts/check-runtime-boundaries.ts",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf build"
   },
   "dependencies": {
+    "@inkibra/api-base": "workspace:*",
+    "@inkibra/error-base": "workspace:*",
+    "@inkibra/filters": "workspace:*",
     "@inkibra/logger": "workspace:*",
     "@inkibra/observable-cache": "workspace:*",
-    "@inkibra/query-cache": "workspace:*"
+    "@inkibra/query-cache": "workspace:*",
+    "@inkibra/site-driver-core": "workspace:*",
+    "@inkibra/site-driver-react": "workspace:*",
+    "urlpattern-polyfill": "10.1.0"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "catalog:",
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/test-support": "workspace:*",
+    "@types/bun": "catalog:",
+    "react-refresh": "catalog:",
+    "typia": "catalog:"
   },
   "peerDependencies": {
-    "@opentui/react": "^0.1.77",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "typia": "catalog:"
   },
-  "devDependencies": {
-    "react-refresh": "catalog:",
-    "typia": "catalog:"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/inkibra/public.git"
+  "inkibra": {
+    "build-pack": {
+      "type-macros": [
+        "./type-macros/index.type-macros.ts"
+      ]
+    }
   }
 }

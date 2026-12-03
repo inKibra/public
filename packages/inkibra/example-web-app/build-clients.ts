@@ -15,7 +15,6 @@ await createClientBuildRunner({
     loadSchemas: true,
     assetsPath: true,
     reactRefresh: true, // Enable React Refresh for HMR
-    vanillaExtract: true, // Enable vanilla-extract CSS processing
   },
 
   // Enable code splitting for lazy-loaded routes

@@ -8,22 +8,29 @@
  * Last unsubscriber → closes HTTP connection
  */
 
-import type { EventStreamEventTypes } from '../constants/event-stream';
+import type {
+  AnyEventStreamRoute,
+  EventStreamRouteCompletionData,
+  EventStreamRouteCompletionError,
+  EventStreamRouteEventTypes,
+} from './event-stream-route';
 import type { Result } from './result';
 
 // ============================================================================
 // Bus Types
 // ============================================================================
 
+type EventStreamBusConnectionState =
+  | { status: 'disconnected' }
+  | { status: 'connecting'; connectDispatched: boolean }
+  | { status: 'connected' }
+  | { status: 'completed' }
+  | { status: 'error' };
+
 /**
  * Connection status
  */
-export type EventStreamBusStatus =
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'completed'
-  | 'error';
+export type EventStreamBusStatus = EventStreamBusConnectionState['status'];
 
 /**
  * Event handler function
@@ -45,7 +52,7 @@ export type CompletionHandler<TData, TError> = (
  * @template TCompletionError - Completion error type
  */
 export type EventStreamBus<
-  TEvents extends EventStreamEventTypes,
+  TEvents extends object,
   TCompletionData,
   TCompletionError,
 > = {
@@ -65,6 +72,9 @@ export type EventStreamBus<
   onComplete(
     handler: CompletionHandler<TCompletionData, TCompletionError>,
   ): () => void;
+
+  /** Subscribe to connection status changes. */
+  onStatus(handler: (status: EventStreamBusStatus) => void): () => void;
 
   /**
    * Current connection status
@@ -91,7 +101,7 @@ export type EventStreamBus<
  * Internal bus implementation
  */
 type BusInternal<
-  TEvents extends EventStreamEventTypes,
+  TEvents extends object,
   TCompletionData,
   TCompletionError,
 > = EventStreamBus<TEvents, TCompletionData, TCompletionError> & {
@@ -120,6 +130,12 @@ type BusInternal<
    */
   _setStatus(status: EventStreamBusStatus): void;
 };
+
+type EventStreamRouteBusInternal<R extends AnyEventStreamRoute> = BusInternal<
+  EventStreamRouteEventTypes<R>,
+  EventStreamRouteCompletionData<R>,
+  EventStreamRouteCompletionError<R>
+>;
 
 // ============================================================================
 // Bus Factory
@@ -151,32 +167,40 @@ type BusInternal<
  * ```
  */
 export function createEventStreamBus<
-  TEvents extends EventStreamEventTypes,
+  TEvents extends object,
   TCompletionData,
   TCompletionError,
 >(config: {
   onConnect: () => void;
   onDisconnect: () => void;
+  onEventSubscribed?: (event: keyof TEvents) => void;
 }): BusInternal<TEvents, TCompletionData, TCompletionError> {
   const eventSubscribers = new Map<keyof TEvents, Set<EventHandler<unknown>>>();
   const completionSubscribers = new Set<
     CompletionHandler<TCompletionData, TCompletionError>
   >();
+  const statusSubscribers = new Set<(status: EventStreamBusStatus) => void>();
 
-  let status: EventStreamBusStatus = 'disconnected';
+  let connectionState: EventStreamBusConnectionState = {
+    status: 'disconnected',
+  };
   let result: Result<TCompletionData, TCompletionError> | undefined;
   let refCount = 0;
 
   const bus: BusInternal<TEvents, TCompletionData, TCompletionError> = {
     subscribe(event, handler) {
-      if (!eventSubscribers.has(event)) {
-        eventSubscribers.set(event, new Set());
+      let handlers = eventSubscribers.get(event);
+      if (handlers === undefined) {
+        handlers = new Set();
+        eventSubscribers.set(event, handlers);
       }
-      eventSubscribers.get(event)!.add(handler as EventHandler<unknown>);
+      const isFirstSubscriberForEvent = handlers.size === 0;
+      handlers.add(handler as EventHandler<unknown>);
       bus._onSubscribe();
+      if (isFirstSubscriberForEvent) config.onEventSubscribed?.(event);
 
       return () => {
-        eventSubscribers.get(event)?.delete(handler as EventHandler<unknown>);
+        handlers.delete(handler as EventHandler<unknown>);
         bus._onUnsubscribe();
       };
     },
@@ -184,18 +208,31 @@ export function createEventStreamBus<
     onComplete(handler) {
       completionSubscribers.add(handler);
 
-      // If already completed, call immediately
-      if (result !== undefined) {
-        handler(result);
+      const completedResult = result;
+      const holdsConnectionReference = completedResult === undefined;
+      if (holdsConnectionReference) {
+        bus._onSubscribe();
+      } else {
+        handler(completedResult);
       }
 
       return () => {
-        completionSubscribers.delete(handler);
+        if (completionSubscribers.delete(handler) && holdsConnectionReference) {
+          bus._onUnsubscribe();
+        }
+      };
+    },
+
+    onStatus(handler) {
+      statusSubscribers.add(handler);
+      handler(connectionState.status);
+      return () => {
+        statusSubscribers.delete(handler);
       };
     },
 
     get status() {
-      return status;
+      return connectionState.status;
     },
 
     get result() {
@@ -207,43 +244,81 @@ export function createEventStreamBus<
     },
 
     disconnect() {
-      if (status !== 'disconnected') {
-        status = 'disconnected';
+      if (connectionState.status !== 'disconnected') {
+        connectionState = { status: 'disconnected' };
         config.onDisconnect();
+        statusSubscribers.forEach((handler) => {
+          handler(connectionState.status);
+        });
       }
     },
 
     _onSubscribe() {
       refCount++;
-      if (refCount === 1 && status === 'disconnected') {
-        status = 'connecting';
-        config.onConnect();
-      }
+      if (refCount !== 1 || connectionState.status !== 'disconnected') return;
+      connectionState = { status: 'connecting', connectDispatched: false };
+      statusSubscribers.forEach((handler) => {
+        handler(connectionState.status);
+      });
+      queueMicrotask(() => {
+        if (
+          refCount > 0 &&
+          connectionState.status === 'connecting' &&
+          !connectionState.connectDispatched
+        ) {
+          connectionState = { status: 'connecting', connectDispatched: true };
+          config.onConnect();
+        }
+      });
     },
 
     _onUnsubscribe() {
       refCount--;
-      if (refCount === 0 && status !== 'completed' && status !== 'error') {
-        status = 'disconnected';
+      // Already closed (disconnect(), a completion or an error): not again.
+      if (
+        refCount === 0 &&
+        connectionState.status !== 'disconnected' &&
+        connectionState.status !== 'completed' &&
+        connectionState.status !== 'error'
+      ) {
+        connectionState = { status: 'disconnected' };
         config.onDisconnect();
+        statusSubscribers.forEach((handler) => {
+          handler(connectionState.status);
+        });
       }
     },
 
     _publish(event, data) {
       const handlers = eventSubscribers.get(event);
       if (handlers) {
-        handlers.forEach((h) => h(data));
+        handlers.forEach((handler) => {
+          handler(data);
+        });
       }
     },
 
     _setStatus(newStatus) {
-      status = newStatus;
+      connectionState =
+        newStatus === 'connecting'
+          ? { status: 'connecting', connectDispatched: true }
+          : { status: newStatus };
+      statusSubscribers.forEach((handler) => {
+        handler(connectionState.status);
+      });
     },
 
     _complete(completionResult) {
       result = completionResult;
-      status = completionResult.type === 'Ok' ? 'completed' : 'error';
-      completionSubscribers.forEach((h) => h(completionResult));
+      connectionState = {
+        status: completionResult.type === 'Ok' ? 'completed' : 'error',
+      };
+      completionSubscribers.forEach((handler) => {
+        handler(completionResult);
+      });
+      statusSubscribers.forEach((handler) => {
+        handler(connectionState.status);
+      });
     },
   };
 
@@ -261,48 +336,48 @@ export function createEventStreamBus<
  */
 export type EventStreamBusManager = {
   /**
-   * Get or create a bus for a specific route+args
+   * Get or create the bus owned by an exact route object and route+args key.
    */
-  getBus<
-    TEvents extends EventStreamEventTypes,
-    TCompletionData,
-    TCompletionError,
-  >(
+  getBus<R extends AnyEventStreamRoute>(
+    route: R,
     key: string,
-    factory: () => BusInternal<TEvents, TCompletionData, TCompletionError>,
-  ): BusInternal<TEvents, TCompletionData, TCompletionError>;
+    factory: () => EventStreamRouteBusInternal<R>,
+  ): EventStreamRouteBusInternal<R>;
 
-  /**
-   * Remove a bus when it's no longer needed
-   */
+  /** Remove a bus when it is no longer needed. */
   removeBus(key: string): void;
 
-  /**
-   * Get the number of active buses
-   */
+  /** Get the number of active buses. */
   readonly busCount: number;
+};
+
+type ManagedBusEntry = {
+  readonly route: AnyEventStreamRoute;
+  readonly bus: unknown;
 };
 
 /**
  * Create a bus manager
  */
 export function createEventStreamBusManager(): EventStreamBusManager {
-  const buses = new Map<
-    string,
-    BusInternal<EventStreamEventTypes, unknown, unknown>
-  >();
+  const buses = new Map<string, ManagedBusEntry>();
 
   return {
-    getBus(key, factory) {
-      if (!buses.has(key)) {
+    getBus(route, key, factory) {
+      const existing = buses.get(key);
+      if (existing === undefined) {
         const bus = factory();
-        buses.set(
-          key,
-          bus as BusInternal<EventStreamEventTypes, unknown, unknown>,
+        buses.set(key, { route, bus });
+        return bus;
+      }
+      if (existing.route !== route) {
+        throw new Error(
+          `EventStream bus key collision for route "${route.name}"`,
         );
       }
-      // biome-ignore lint/suspicious/noExplicitAny: Required for type inference
-      return buses.get(key) as any;
+      // Route object identity is the runtime witness that the cached bus was
+      // produced from this exact route's event and completion validators.
+      return existing.bus as EventStreamRouteBusInternal<typeof route>;
     },
 
     removeBus(key) {
@@ -322,28 +397,121 @@ export function createEventStreamBusManager(): EventStreamBusManager {
 /**
  * Extract events type from a bus
  */
-export type BusEvents<T> = T extends EventStreamBus<infer E, unknown, unknown>
-  ? E
-  : never;
+export type BusEvents<T> =
+  T extends EventStreamBus<infer E, unknown, unknown> ? E : never;
 
 /**
  * Extract completion data type from a bus
  */
-export type BusCompletionData<T> = T extends EventStreamBus<
-  EventStreamEventTypes,
-  infer D,
-  unknown
->
-  ? D
-  : never;
+export type BusCompletionData<T> =
+  T extends EventStreamBus<object, infer D, unknown> ? D : never;
 
 /**
  * Extract completion error type from a bus
  */
-export type BusCompletionError<T> = T extends EventStreamBus<
-  EventStreamEventTypes,
-  unknown,
-  infer E
->
-  ? E
-  : never;
+export type BusCompletionError<T> =
+  T extends EventStreamBus<object, unknown, infer E> ? E : never;
+
+// ============================================================================
+// Reading a bus in order
+// ============================================================================
+
+/** One event of a bus, its name and its data paired. */
+export type BusEventOf<
+  TEvents extends object,
+  K extends Extract<keyof TEvents, string>,
+> = {
+  [E in K]: { readonly event: E; readonly data: TEvents[E] };
+}[K];
+
+/** How a bus read with {@link readEventStreamBus} ended. */
+export type EventStreamBusEnd<TCompletionData, TCompletionError> =
+  | {
+      readonly type: 'complete';
+      readonly result: Result<TCompletionData, TCompletionError>;
+    }
+  /** The stream failed or ended without its completion frame. */
+  | { readonly type: 'error' }
+  | { readonly type: 'aborted' };
+
+/**
+ * A bus's events, in order, as an async generator for a server-side caller
+ * (one service reading another's event stream): it yields each event of
+ * `events` and returns how the stream ended. Returning, or `signal`
+ * aborting (even while the reader is not pulling), disconnects the bus.
+ */
+export async function* readEventStreamBus<
+  TEvents extends object,
+  TCompletionData,
+  TCompletionError,
+  const K extends Extract<keyof TEvents, string>,
+>(
+  bus: EventStreamBus<TEvents, TCompletionData, TCompletionError>,
+  events: readonly K[],
+  signal?: AbortSignal,
+): AsyncGenerator<
+  BusEventOf<TEvents, K>,
+  EventStreamBusEnd<TCompletionData, TCompletionError>,
+  void
+> {
+  type Item =
+    | { readonly kind: 'event'; readonly frame: BusEventOf<TEvents, K> }
+    | {
+        readonly kind: 'end';
+        readonly end: EventStreamBusEnd<TCompletionData, TCompletionError>;
+      };
+  const queue: Item[] = [];
+  let wake: (() => void) | undefined;
+  const push = (item: Item) => {
+    queue.push(item);
+    wake?.();
+    wake = undefined;
+  };
+  // An abort closes the connection at once, whether or not the reader is
+  // still pulling (one suspended at a `yield` never reaches `finally`).
+  let closed = false;
+  const close = () => {
+    if (closed || bus.result !== undefined) return;
+    closed = true;
+    bus.disconnect();
+  };
+  const onAbort = () => {
+    push({ kind: 'end', end: { type: 'aborted' } });
+    close();
+  };
+  if (signal?.aborted === true) return { type: 'aborted' };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const unsubscribe = [
+    bus.onStatus((status) => {
+      if (status === 'error') push({ kind: 'end', end: { type: 'error' } });
+    }),
+    bus.onComplete((result) =>
+      push({ kind: 'end', end: { type: 'complete', result } }),
+    ),
+    ...events.map((event) =>
+      bus.subscribe(event, (data) =>
+        push({
+          kind: 'event',
+          frame: { event, data } as BusEventOf<TEvents, K>,
+        }),
+      ),
+    ),
+  ];
+  try {
+    while (true) {
+      const item = queue.shift();
+      if (item === undefined) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        continue;
+      }
+      if (item.kind === 'end') return item.end;
+      yield item.frame;
+    }
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    for (const stop of unsubscribe) stop();
+    close();
+  }
+}

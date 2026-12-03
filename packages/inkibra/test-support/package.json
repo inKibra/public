@@ -1,12 +1,28 @@
 {
   "name": "@inkibra/test-support",
-  "version": "0.0.1",
+  "version": "0.0.3",
+  "license": "MIT",
+  "description": "Test collaborators, DOM setup and isolated service fixtures shared by the packages here",
   "private": true,
   "type": "module",
   "main": "./index.ts",
   "types": "./index.ts",
   "exports": {
     ".": "./index.ts",
-    "./stub": "./stub.ts"
+    "./containers": "./containers.ts",
+    "./stub": "./stub.ts",
+    "./dom": "./dom.ts"
+  },
+  "scripts": {
+    "test": "bun run check:tsc && bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test:integration": "bun __tests__/integration/run-container-integration.ts"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "^0.1.69",
+    "@happy-dom/global-registrator": "catalog:",
+    "@testcontainers/postgresql": "^12.1.0",
+    "postgres": "^3.4.5",
+    "testcontainers": "catalog:"
   }
 }

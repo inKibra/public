@@ -8,6 +8,7 @@
  */
 import type { RoutePageProps } from '@inkibra/router';
 import { Link } from '@inkibra/router/react';
+import { PagePresentation } from '@inkibra/site-driver-react';
 import type { BlogPost } from '../../../shared/types';
 import { appRoutes } from '../../routes';
 
@@ -66,112 +67,182 @@ function BlogPostPage({ loaderData, navigate }: BlogPostPageProps) {
   }
 
   return (
-    <article
-      style={{
-        maxWidth: '720px',
-        margin: '0 auto',
-        padding: '48px 24px',
-        fontFamily: 'Georgia, serif',
-      }}
-    >
-      {/* Back link */}
-      <nav style={{ marginBottom: '32px' }}>
-        <Link
-          to={appRoutes.$paths.blog.getPath({})}
-          style={{
-            color: '#666',
-            textDecoration: 'none',
-            fontSize: '14px',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '4px',
-          }}
-        >
-          ← Back to all posts
-        </Link>
-      </nav>
-
-      {/* Header */}
-      <header style={{ marginBottom: '48px' }}>
-        <h1
-          style={{
-            fontSize: '42px',
-            fontWeight: '400',
-            lineHeight: 1.2,
-            margin: '0 0 24px 0',
-            color: '#1a1a1a',
-            letterSpacing: '-1px',
-          }}
-        >
-          {post.title}
-        </h1>
-        <div
-          style={{
-            fontSize: '16px',
-            color: '#666',
-            borderBottom: '1px solid #e5e5e5',
-            paddingBottom: '24px',
-          }}
-        >
-          <span style={{ fontWeight: '500' }}>{post.authorUsername}</span>
-          <span style={{ margin: '0 12px', color: '#ccc' }}>|</span>
-          <time dateTime={post.createdAt}>
-            {new Date(post.createdAt).toLocaleDateString('en-US', {
-              year: 'numeric',
-              month: 'long',
-              day: 'numeric',
-            })}
-          </time>
-        </div>
-      </header>
-
-      {/* Content */}
-      <div
-        style={{
-          fontSize: '18px',
-          lineHeight: 1.8,
-          color: '#333',
+    <>
+      <PagePresentation
+        data={{
+          title: post.title,
+          description: post.content.slice(0, 160),
+          canonicalUrl: `https://example.com/app${appRoutes.$paths.blog[
+            ':postId'
+          ].getPath({
+            postId: post.id,
+          })}`,
+          og: {
+            type: 'article',
+            imageAlt: `${post.title} article preview`,
+          },
+          sitemap: { include: true },
+          feeds: [
+            {
+              key: 'main',
+              entryId: `post:${post.id}`,
+              publishedTime: post.createdAt,
+            },
+          ],
         }}
-      >
-        {/* Split content into paragraphs */}
-        {post.content.split('\n\n').map((paragraph, index) => (
-          <p
-            key={index}
+        ogTemplate={
+          <div
             style={{
-              margin: '0 0 24px 0',
+              width: '100%',
+              height: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              justifyContent: 'space-between',
+              padding: '56px',
+              background: 'linear-gradient(135deg, #111827 0%, #1f2937 100%)',
+              color: 'white',
+              boxSizing: 'border-box',
+              fontFamily: "'Inter', system-ui, sans-serif",
             }}
           >
-            {paragraph}
-          </p>
-        ))}
-      </div>
-
-      {/* Footer */}
-      <footer
+            <div
+              style={{
+                fontSize: '20px',
+                letterSpacing: '0.16em',
+                opacity: 0.8,
+              }}
+            >
+              EXAMPLE WEB APP
+            </div>
+            <div>
+              <h1 style={{ fontSize: '82px', lineHeight: 0.96, margin: 0 }}>
+                {post.title}
+              </h1>
+              <p
+                style={{
+                  marginTop: '18px',
+                  fontSize: '32px',
+                  lineHeight: 1.2,
+                  opacity: 0.86,
+                }}
+              >
+                {post.content.slice(0, 120)}
+                {post.content.length > 120 ? '…' : ''}
+              </p>
+            </div>
+            <div style={{ fontSize: '24px', opacity: 0.7 }}>
+              {post.authorUsername} ·{' '}
+              {new Date(post.createdAt).toLocaleDateString()}
+            </div>
+          </div>
+        }
+      />
+      <article
         style={{
-          marginTop: '64px',
-          paddingTop: '32px',
-          borderTop: '1px solid #e5e5e5',
+          maxWidth: '720px',
+          margin: '0 auto',
+          padding: '48px 24px',
+          fontFamily: 'Georgia, serif',
         }}
       >
-        <button
-          type="button"
-          onClick={() => navigate(appRoutes.$paths.blog.getPath({}))}
+        {/* Back link */}
+        <nav style={{ marginBottom: '32px' }}>
+          <Link
+            to={appRoutes.$paths.blog.getPath({})}
+            style={{
+              color: '#666',
+              textDecoration: 'none',
+              fontSize: '14px',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '4px',
+            }}
+          >
+            ← Back to all posts
+          </Link>
+        </nav>
+
+        {/* Header */}
+        <header style={{ marginBottom: '48px' }}>
+          <h1
+            style={{
+              fontSize: '42px',
+              fontWeight: '400',
+              lineHeight: 1.2,
+              margin: '0 0 24px 0',
+              color: '#1a1a1a',
+              letterSpacing: '-1px',
+            }}
+          >
+            {post.title}
+          </h1>
+          <div
+            style={{
+              fontSize: '16px',
+              color: '#666',
+              borderBottom: '1px solid #e5e5e5',
+              paddingBottom: '24px',
+            }}
+          >
+            <span style={{ fontWeight: '500' }}>{post.authorUsername}</span>
+            <span style={{ margin: '0 12px', color: '#ccc' }}>|</span>
+            <time dateTime={post.createdAt}>
+              {new Date(post.createdAt).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
+            </time>
+          </div>
+        </header>
+
+        {/* Content */}
+        <div
           style={{
-            padding: '12px 24px',
-            background: 'transparent',
-            color: '#1a1a1a',
-            border: '2px solid #1a1a1a',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontSize: '14px',
-            fontWeight: '500',
+            fontSize: '18px',
+            lineHeight: 1.8,
+            color: '#333',
           }}
         >
-          ← Read more posts
-        </button>
-      </footer>
-    </article>
+          {post.content.split('\n\n').map((paragraph, index) => (
+            <p
+              key={index}
+              style={{
+                margin: '0 0 24px 0',
+              }}
+            >
+              {paragraph}
+            </p>
+          ))}
+        </div>
+
+        {/* Footer */}
+        <footer
+          style={{
+            marginTop: '64px',
+            paddingTop: '32px',
+            borderTop: '1px solid #e5e5e5',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => navigate(appRoutes.$paths.blog.getPath({}))}
+            style={{
+              padding: '12px 24px',
+              background: 'transparent',
+              color: '#1a1a1a',
+              border: '2px solid #1a1a1a',
+              borderRadius: '4px',
+              cursor: 'pointer',
+              fontSize: '14px',
+              fontWeight: '500',
+            }}
+          >
+            ← Read more posts
+          </button>
+        </footer>
+      </article>
+    </>
   );
 }
 

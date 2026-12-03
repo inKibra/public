@@ -4,7 +4,7 @@
  * Compatible with neverthrow's Result type API.
  */
 
-import type { StatusCode } from '../constants/status-code';
+import { StatusCode } from '../constants/status-code';
 
 // ============================================================================
 // Core Result Types
@@ -223,6 +223,12 @@ export namespace Result {
 
 type NonUndefined<T> = Exclude<T, undefined>;
 
+export type RedirectStatusCode =
+  | StatusCode.MULTIPLE_CHOICES
+  | StatusCode.MOVED_PERMANENTLY
+  | StatusCode.MOVED_TEMPORARILY
+  | StatusCode.SEE_OTHER;
+
 /**
  * Serializable result with status code - for API responses
  */
@@ -254,6 +260,15 @@ export namespace SerializableResult {
     meta: Metadata;
   };
 
+  export type RedirectMetadata = Readonly<{
+    location: string;
+  }>;
+
+  export type RedirectOk<
+    OkType,
+    S extends RedirectStatusCode,
+  > = OkWithStatusCodeAndMetadata<OkType, S, RedirectMetadata>;
+
   /**
    * Error result with status code
    */
@@ -273,15 +288,60 @@ export namespace SerializableResult {
     return { type: 'Ok', value, statusCode };
   }
 
-  /**
-   * Create a success result with status code and metadata
-   */
   export function toOkWithMetadata<OkType, S extends StatusCode, Metadata>(
     value: NonUndefined<OkType>,
     statusCode: S,
     meta: Metadata,
   ): OkWithStatusCodeAndMetadata<OkType, S, Metadata> {
     return { type: 'Ok', value, statusCode, meta };
+  }
+
+  export function toRedirect<OkType, S extends RedirectStatusCode>(
+    value: NonUndefined<OkType>,
+    statusCode: S,
+    meta: RedirectMetadata,
+  ): RedirectOk<OkType, S> {
+    return toOkWithMetadata(value, statusCode, meta);
+  }
+
+  export function isRedirectOkResult(
+    value: unknown,
+  ): value is RedirectOk<unknown, RedirectStatusCode> {
+    if (typeof value !== 'object' || value === null) {
+      return false;
+    }
+    if (!('type' in value) || value.type !== 'Ok') {
+      return false;
+    }
+    if (!('value' in value) || value.value === undefined) {
+      return false;
+    }
+    if (!('statusCode' in value) || !isRedirectStatusCode(value.statusCode)) {
+      return false;
+    }
+    if (
+      !('meta' in value) ||
+      typeof value.meta !== 'object' ||
+      value.meta === null
+    ) {
+      return false;
+    }
+    if (!('location' in value.meta)) {
+      return false;
+    }
+    return (
+      typeof value.meta.location === 'string' &&
+      value.meta.location.trim().length > 0
+    );
+  }
+
+  function isRedirectStatusCode(value: unknown): value is RedirectStatusCode {
+    return (
+      value === StatusCode.MULTIPLE_CHOICES ||
+      value === StatusCode.MOVED_PERMANENTLY ||
+      value === StatusCode.MOVED_TEMPORARILY ||
+      value === StatusCode.SEE_OTHER
+    );
   }
 
   /**

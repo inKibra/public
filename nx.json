@@ -1,16 +1,147 @@
 {
-  "tasksRunnerOptions": {
-    "default": {
-      "runner": "nx/tasks-runners/default",
-      "options": {
-        "cacheableOperations": []
-      }
-    }
-  },
+  "$schema": "./node_modules/nx/schemas/nx-schema.json",
+  "neverConnectToCloud": true,
   "affected": {
     "defaultBase": "origin/develop"
   },
   "cli": {
     "packageManager": "bun"
+  },
+  "namedInputs": {
+    "toolchain": [
+      {
+        "runtime": "bun --version"
+      },
+      {
+        "externalDependencies": [
+          "tsrs",
+          "oxlint",
+          "typia"
+        ]
+      },
+      "{workspaceRoot}/patches/**/*",
+      "{workspaceRoot}/bunfig.toml",
+      "{workspaceRoot}/tsconfig.json",
+      "{workspaceRoot}/.oxlintrc.json",
+      "{workspaceRoot}/scripts/lint-contracts.ts"
+    ],
+    "generated": [
+      {
+        "fileset": "{projectRoot}/styled-system/**/*",
+        "includeIgnored": true
+      }
+    ],
+    "lfsMedia": [
+      {
+        "runtime": "git ls-files --stage -- '*.mp4' '*.mov' '*.wav'"
+      }
+    ],
+    "default": [
+      "{projectRoot}/**/*",
+      "!{projectRoot}/**/*.mp4",
+      "!{projectRoot}/**/*.mov",
+      "!{projectRoot}/**/*.wav",
+      "generated",
+      "lfsMedia"
+    ],
+    "source": [
+      "default",
+      "!{projectRoot}/**/*.md"
+    ],
+    "production": [
+      "default",
+      "!{projectRoot}/**/*.test.ts",
+      "!{projectRoot}/**/*.test.tsx",
+      "!{projectRoot}/.test-results/**/*"
+    ],
+    "repositoryContext": [
+      {
+        "runtime": "node scripts/nx-root-manifest.mjs"
+      }
+    ],
+    "testEnvironment": [
+      {
+        "fileset": "{projectRoot}/.env*",
+        "includeIgnored": true
+      },
+      "testEnvironmentVariables"
+    ],
+    "testEnvironmentVariables": [
+      {
+        "env": "DATABASE_URL"
+      },
+      {
+        "env": "PG_REMOTE"
+      },
+      {
+        "env": "NODE_ENV"
+      },
+      {
+        "env": "INKIBRA_WEB_ENV"
+      },
+      {
+        "env": "INKIBRA_BRANCH_STACK_HOSTS"
+      },
+      {
+        "runtime": "node -p \"Intl.DateTimeFormat().resolvedOptions().timeZone\""
+      }
+    ],
+    "platform": [
+      {
+        "runtime": "node -p \"process.platform + '-' + process.arch\""
+      }
+    ]
+  },
+  "targetDefaults": {
+    "check:tsc": {
+      "cache": true,
+      "inputs": [
+        "source",
+        "^production",
+        "toolchain"
+      ]
+    },
+    "test": {
+      "cache": true,
+      "inputs": [
+        "default",
+        "^production",
+        "toolchain",
+        "repositoryContext",
+        "testEnvironment",
+        "platform"
+      ],
+      "outputs": [
+        "{projectRoot}/.test-results"
+      ]
+    },
+    "test:integration": {
+      "cache": true,
+      "inputs": [
+        {
+          "input": "default",
+          "projects": [
+            "@inkibra/dal-connection",
+            "@inkibra/test-support"
+          ]
+        },
+        {
+          "input": "production",
+          "projects": [
+            "@inkibra/dal-connection",
+            "@inkibra/test-support"
+          ],
+          "dependencies": true
+        },
+        "toolchain",
+        "repositoryContext",
+        {
+          "fileset": "{workspaceRoot}/packages/inkibra/*/.env*",
+          "includeIgnored": true
+        },
+        "testEnvironmentVariables",
+        "platform"
+      ]
+    }
   }
 }

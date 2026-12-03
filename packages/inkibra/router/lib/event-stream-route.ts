@@ -5,15 +5,20 @@
  * completion types, and context codec support.
  */
 
-import type { IValidation } from 'typia/lib';
+import type { IValidation } from 'typia/lib/module';
 import { encodeQuery } from '../constants/common';
 import type { EventStreamEventTypes } from '../constants/event-stream';
 import type {
+  AnyApiRoute,
+  AssertRouteCodecMap,
+  RouterRouteKind,
+} from './api-route';
+import type {
   ContextCodecMap,
-  ContextCodecMapDataTypes,
+  ContextCodecMapNonResponseDataTypes,
   ContextCodecMapResultTypes,
 } from './context-codec';
-import type { Result } from './result';
+import { Err, Ok, type Result } from './result';
 
 // ============================================================================
 // Path Parameter Types
@@ -50,7 +55,7 @@ export type EventStreamRouteNamedTypes<Path extends string> = {
   Name: string;
   PathParamsType: PathParams<Path>;
   PathQueryType: TBaseQuery;
-  EventTypes: EventStreamEventTypes;
+  EventTypes: object;
   CompletionData: unknown;
   CompletionError: unknown;
 };
@@ -73,13 +78,12 @@ export type EventStreamHandlerArguments<
 /**
  * EventStream event yielded by the handler
  */
-export type EventStreamYieldedEvent<TEventTypes extends EventStreamEventTypes> =
-  {
-    [K in keyof TEventTypes]: {
-      event: K;
-      data: TEventTypes[K];
-    };
-  }[keyof TEventTypes];
+export type EventStreamYieldedEvent<TEventTypes extends object> = {
+  [K in keyof TEventTypes]: {
+    event: K;
+    data: TEventTypes[K];
+  };
+}[keyof TEventTypes];
 
 /**
  * Completion result type - either success or error
@@ -109,18 +113,6 @@ export type EventStreamHandlerGeneratorFunction<
   unknown
 >;
 
-/**
- * EventStream handler object with name and generator function
- */
-export type EventStreamHandlerObject<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
-  TContext,
-> = {
-  name: RouteTypes['Name'];
-  fn: EventStreamHandlerGeneratorFunction<Path, RouteTypes, TContext>;
-};
-
 // ============================================================================
 // EventStream Route Schema
 // ============================================================================
@@ -131,7 +123,7 @@ export type EventStreamHandlerObject<
 export type EventStreamRouteSchema<
   TPathParams extends Record<string, PathParam> = Record<string, PathParam>,
   TPathQuery extends TBaseQuery = TBaseQuery,
-  TEventTypes extends EventStreamEventTypes = EventStreamEventTypes,
+  TEventTypes extends object = EventStreamEventTypes,
   TCompletionData = unknown,
   TCompletionError = unknown,
 > = {
@@ -146,15 +138,15 @@ export type EventStreamRouteSchema<
  * Any schema type (for generic constraints)
  */
 export type AnyEventStreamRouteSchema = EventStreamRouteSchema<
-  // biome-ignore lint/suspicious/noExplicitAny: Required for generic schema constraints
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for generic schema constraints
   any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for generic schema constraints
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for generic schema constraints
   any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for generic schema constraints
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for generic schema constraints
   any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for generic schema constraints
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for generic schema constraints
   any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for generic schema constraints
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for generic schema constraints
   any
 >;
 
@@ -172,19 +164,49 @@ export type AnyEventStreamRouteSchema = EventStreamRouteSchema<
  * });
  * ```
  */
+type CompletionValidatorField<T, K extends string> = [T] extends [void]
+  ? { [P in K]?: (input: unknown) => IValidation<T> }
+  : { [P in K]: (input: unknown) => IValidation<T> };
+type OptionalValidatedType<TSchema, TKey extends PropertyKey> =
+  TSchema extends Record<
+    TKey,
+    (input: unknown) => IValidation<infer TValidated>
+  >
+    ? TValidated
+    : void;
+
+export function defineEventStreamSchema<
+  const TSchema extends {
+    pathParams: (input: unknown) => IValidation<Record<string, PathParam>>;
+    pathQuery: (input: unknown) => IValidation<TBaseQuery>;
+    eventTypes: (input: unknown) => IValidation<object>;
+    completionData?: (input: unknown) => IValidation<unknown>;
+    completionError?: (input: unknown) => IValidation<unknown>;
+  },
+>(
+  schema: TSchema,
+): EventStreamRouteSchema<
+  ValidatedType<TSchema['pathParams']>,
+  ValidatedType<TSchema['pathQuery']>,
+  Extract<UnwrapPartial<ValidatedType<TSchema['eventTypes']>>, object>,
+  OptionalValidatedType<TSchema, 'completionData'>,
+  OptionalValidatedType<TSchema, 'completionError'>
+>;
+
 export function defineEventStreamSchema<
   TPathParams extends Record<string, PathParam>,
   TPathQuery extends TBaseQuery,
-  TEventTypes extends EventStreamEventTypes,
+  TEventTypes extends object,
   TCompletionData = void,
   TCompletionError = void,
->(schema: {
-  pathParams: (input: unknown) => IValidation<TPathParams>;
-  pathQuery: (input: unknown) => IValidation<TPathQuery>;
-  eventTypes: (input: unknown) => IValidation<Partial<TEventTypes>>;
-  completionData?: (input: unknown) => IValidation<TCompletionData>;
-  completionError?: (input: unknown) => IValidation<TCompletionError>;
-}): EventStreamRouteSchema<
+>(
+  schema: {
+    pathParams: (input: unknown) => IValidation<TPathParams>;
+    pathQuery: (input: unknown) => IValidation<TPathQuery>;
+    eventTypes: (input: unknown) => IValidation<Partial<TEventTypes>>;
+  } & CompletionValidatorField<TCompletionData, 'completionData'> &
+    CompletionValidatorField<TCompletionError, 'completionError'>,
+): EventStreamRouteSchema<
   TPathParams,
   TPathQuery,
   TEventTypes,
@@ -208,7 +230,7 @@ export function defineEventStreamSchema<
   TContract extends {
     pathParams: Record<string, PathParam>;
     pathQuery: TBaseQuery;
-    eventTypes: EventStreamEventTypes;
+    eventTypes: object;
     completionData: unknown;
     completionError: unknown;
   },
@@ -220,42 +242,28 @@ export function defineEventStreamSchema<
   TContract['completionError']
 >;
 
-export function defineEventStreamSchema<
-  TPathParams extends Record<string, PathParam>,
-  TPathQuery extends TBaseQuery,
-  TEventTypes extends EventStreamEventTypes,
-  TCompletionData = void,
-  TCompletionError = void,
->(schema?: {
-  pathParams: (input: unknown) => IValidation<TPathParams>;
-  pathQuery: (input: unknown) => IValidation<TPathQuery>;
-  eventTypes: (input: unknown) => IValidation<Partial<TEventTypes>>;
-  completionData?: (input: unknown) => IValidation<TCompletionData>;
-  completionError?: (input: unknown) => IValidation<TCompletionError>;
-}): EventStreamRouteSchema<
-  TPathParams,
-  TPathQuery,
-  TEventTypes,
-  TCompletionData,
-  TCompletionError
-> {
+export function defineEventStreamSchema(schema?: {
+  pathParams: (input: unknown) => IValidation<Record<string, PathParam>>;
+  pathQuery: (input: unknown) => IValidation<TBaseQuery>;
+  eventTypes: (input: unknown) => IValidation<Partial<EventStreamEventTypes>>;
+  completionData?: (input: unknown) => IValidation<unknown>;
+  completionError?: (input: unknown) => IValidation<unknown>;
+}): AnyEventStreamRouteSchema {
   if (!schema) {
     throw new Error(
-      'defineEventStreamSchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'defineEventStreamSchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 
+  const validateVoidCompletion = (input: unknown): IValidation<void> =>
+    input === undefined
+      ? { success: true, data: undefined }
+      : { success: false, errors: [], data: input };
+
   return {
     ...schema,
-    completionData:
-      schema.completionData ??
-      ((input: unknown) => ({ success: true, data: input as TCompletionData })),
-    completionError:
-      schema.completionError ??
-      ((input: unknown) => ({
-        success: true,
-        data: input as TCompletionError,
-      })),
+    completionData: schema.completionData ?? validateVoidCompletion,
+    completionError: schema.completionError ?? validateVoidCompletion,
   };
 }
 
@@ -280,7 +288,9 @@ export type EventStreamRouteConfig<
   schema: Schema;
   /** Context codecs this route reads (handler receives decoded values) */
   contextCodec?: TContextCodec;
-};
+} & (TContextCodec extends ContextCodecMap
+  ? AssertRouteCodecMap<TContextCodec>
+  : unknown);
 
 /**
  * Extract validated type from a validator function
@@ -319,6 +329,9 @@ type EventStreamRouteTypesFromConfig<
   PathQueryType: TBaseQuery &
     InferredEventStreamRouteTypes<Name, Schema>['PathQueryType'];
 };
+
+export type EventStreamRouteKind = Extract<RouterRouteKind, 'event-stream'>;
+export type AnyRouteWithEventStreams = AnyApiRoute | AnyEventStreamRoute;
 
 /**
  * EventStream Route - represents a Server-Sent Event endpoint
@@ -378,6 +391,11 @@ export class EventStreamRoute<
     return this.#name;
   }
 
+  /** Owner route kind */
+  get routeKind(): EventStreamRouteKind {
+    return 'event-stream';
+  }
+
   /** URL path pattern */
   get path(): Path {
     return this.#path;
@@ -420,10 +438,11 @@ export class EventStreamRoute<
     authorization?: string;
   }): string {
     let fullPath = this.#path as string;
-    const queryWithAuth = args.authorization
-      ? { ...args.pathQuery, authorization: args.authorization }
-      : args.pathQuery;
-    const encodedQuery = queryWithAuth ? encodeQuery(queryWithAuth) : '';
+    const query = new URLSearchParams(encodeQuery(args.pathQuery));
+    if (args.authorization) {
+      query.set('authorization', args.authorization);
+    }
+    const encodedQuery = query.toString();
     const pathQueryStr = encodedQuery ? `?${encodedQuery}` : '';
 
     if (args.pathParams !== undefined) {
@@ -438,39 +457,6 @@ export class EventStreamRoute<
     }
 
     return `${fullPath}${pathQueryStr}`;
-  }
-
-  /**
-   * Create a typed handler object for this route
-   */
-  handle<
-    THandlerContext extends TContextCodec extends ContextCodecMap
-      ? ContextCodecMapResultTypes<TContextCodec>
-      : Record<string, never>,
-  >(
-    handlerFn: EventStreamHandlerGeneratorFunction<Path, T, THandlerContext>,
-  ): EventStreamHandlerObject<Path, T, THandlerContext> {
-    return {
-      name: this.#name,
-      fn: handlerFn,
-    };
-  }
-
-  /**
-   * Create a handler registry entry
-   */
-  setupHandler<
-    THandlerContext extends TContextCodec extends ContextCodecMap
-      ? ContextCodecMapResultTypes<TContextCodec>
-      : Record<string, never>,
-  >(
-    handlerFn: EventStreamHandlerGeneratorFunction<Path, T, THandlerContext>,
-  ): { [K in T['Name']]: EventStreamHandlerObject<Path, T, THandlerContext> } {
-    return {
-      [this.#name]: this.handle(handlerFn),
-    } as {
-      [K in T['Name']]: EventStreamHandlerObject<Path, T, THandlerContext>;
-    };
   }
 }
 
@@ -549,91 +535,208 @@ export function createEventStreamRoute<
 /**
  * Any EventStream route (for generic constraints)
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic route constraints
+// eslint-disable-next-line typescript/no-explicit-any -- Required for generic route constraints
 export type AnyEventStreamRoute = EventStreamRoute<string, any, any>;
 
-/**
- * Extract types from an EventStreamRoute instance
- */
-export type EventStreamRouteTypes<R> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for flexible type extraction
-  R extends EventStreamRoute<infer _Path, infer T, any>
-    ? T extends EventStreamRouteNamedTypes<string>
-      ? {
-          PathParams: T['PathParamsType'];
-          PathQuery: T['PathQueryType'];
-          EventTypes: T['EventTypes'];
-          CompletionData: T['CompletionData'];
-          CompletionError: T['CompletionError'];
-        }
-      : never
-    : never;
+export function isEventStreamRoute<R extends AnyRouteWithEventStreams>(
+  route: R,
+): route is Extract<R, AnyEventStreamRoute> {
+  return route.routeKind === 'event-stream';
+}
 
-/**
- * Extract event types from an EventStream route
- * Returns `any` for AnyEventStreamRoute to avoid contravariance issues
- */
-export type EventStreamRouteEventTypes<R> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for flexible type extraction
-  R extends EventStreamRoute<infer _Path, infer T, any>
-    ? unknown extends T['EventTypes']
-      ? // biome-ignore lint/suspicious/noExplicitAny: Required for AnyEventStreamRoute
-        any
-      : T['EventTypes']
-    : never;
+/** Extract the owner-declared event payload map from a route validator. */
+export type EventStreamRouteEventTypes<R> = R extends {
+  validateEvent(input: unknown): IValidation<infer TPartialEvents>;
+}
+  ? UnwrapPartial<TPartialEvents>
+  : never;
 
-/**
- * Extract handler arguments from an EventStream route
- * Returns `any` for AnyEventStreamRoute to avoid contravariance issues
- */
-export type EventStreamRouteArgs<R> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for flexible type extraction
-  R extends EventStreamRoute<infer _Path, infer T, any>
-    ? unknown extends T['PathParamsType']
-      ? // biome-ignore lint/suspicious/noExplicitAny: Required for AnyEventStreamRoute
-        { pathParams: any; pathQuery: any }
-      : T extends { PathParamsType: infer P; PathQueryType: infer Q }
-        ? { pathParams: P; pathQuery: Q }
-        : never
-    : never;
+/** Extract route arguments from the owner route's path constructor. */
+export type EventStreamRouteArgs<R> = R extends {
+  constructPath(args: infer TArgs): string;
+}
+  ? TArgs extends {
+      pathParams: infer TPathParams;
+      pathQuery: infer TPathQuery;
+    }
+    ? { pathParams: TPathParams; pathQuery: TPathQuery }
+    : never
+  : never;
 
-/**
- * Extract completion types from an EventStream route
- * Returns `any` for AnyEventStreamRoute to avoid contravariance issues
- */
-export type EventStreamRouteCompletion<R> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for flexible type extraction
-  R extends EventStreamRoute<infer _Path, infer T, any>
-    ? unknown extends T['CompletionData']
-      ? // biome-ignore lint/suspicious/noExplicitAny: Required for AnyEventStreamRoute
-        EventStreamCompletion<any, any>
-      : T extends { CompletionData: infer D; CompletionError: infer E }
-        ? EventStreamCompletion<D, E>
-        : never
-    : never;
+/** Extract successful completion data from the owner validator. */
+export type EventStreamRouteCompletionData<R> = R extends {
+  validateCompletionData(input: unknown): IValidation<infer TData>;
+}
+  ? TData
+  : never;
+
+/** Extract failed completion data from the owner validator. */
+export type EventStreamRouteCompletionError<R> = R extends {
+  validateCompletionError(input: unknown): IValidation<infer TError>;
+}
+  ? TError
+  : never;
+
+/** Extract the complete public type contract from an EventStream route. */
+export type EventStreamRouteTypes<R> = {
+  PathParams: EventStreamRouteArgs<R>['pathParams'];
+  PathQuery: EventStreamRouteArgs<R>['pathQuery'];
+  EventTypes: EventStreamRouteEventTypes<R>;
+  CompletionData: EventStreamRouteCompletionData<R>;
+  CompletionError: EventStreamRouteCompletionError<R>;
+};
+
+export type EventStreamRouteCompletion<R> = EventStreamCompletion<
+  EventStreamRouteCompletionData<R>,
+  EventStreamRouteCompletionError<R>
+>;
+
+export type EventStreamWireFrame = {
+  readonly event: string;
+  readonly data: string;
+};
+
+export type EventStreamParsedEvent<R extends AnyEventStreamRoute> = {
+  [K in Extract<keyof EventStreamRouteEventTypes<R>, string>]: {
+    readonly type: 'event';
+    readonly event: K;
+    readonly data: EventStreamRouteEventTypes<R>[K];
+  };
+}[Extract<keyof EventStreamRouteEventTypes<R>, string>];
+
+export type EventStreamWireFailure = {
+  readonly type: 'invalid';
+  readonly event: string;
+  readonly reason:
+    | 'invalid-json'
+    | 'invalid-event'
+    | 'invalid-completion-discriminant'
+    | 'invalid-completion-payload';
+  readonly message: string;
+};
+
+export type ParsedEventStreamWireFrame<R extends AnyEventStreamRoute> =
+  | EventStreamParsedEvent<R>
+  | {
+      readonly type: 'completion';
+      readonly event: '__complete' | '__error';
+      readonly result: EventStreamRouteCompletion<R>;
+    }
+  | {
+      readonly type: 'control';
+      readonly event: 'connection' | 'heartbeat';
+      readonly data: unknown;
+    }
+  | EventStreamWireFailure;
+
+export function validateEventStreamRouteEvent<R extends AnyEventStreamRoute>(
+  route: R,
+  event: string,
+  data: unknown,
+): EventStreamParsedEvent<R> | EventStreamWireFailure {
+  const validation = route.validateEvent({ [event]: data });
+  if (!validation.success || !Object.hasOwn(validation.data, event)) {
+    return {
+      type: 'invalid',
+      event,
+      reason: 'invalid-event',
+      message: `EventStream event "${event}" failed route validation`,
+    };
+  }
+
+  return {
+    type: 'event',
+    event,
+    data: Reflect.get(validation.data, event),
+  } as EventStreamParsedEvent<R>;
+}
+
+export function parseEventStreamWireFrame<R extends AnyEventStreamRoute>(
+  route: R,
+  frame: EventStreamWireFrame,
+): ParsedEventStreamWireFrame<R> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(frame.data);
+  } catch {
+    return {
+      type: 'invalid',
+      event: frame.event,
+      reason: 'invalid-json',
+      message: `EventStream frame "${frame.event}" is not valid JSON`,
+    };
+  }
+
+  if (frame.event === 'connection' || frame.event === 'heartbeat') {
+    return { type: 'control', event: frame.event, data: parsed };
+  }
+
+  if (frame.event === '__complete' || frame.event === '__error') {
+    const expectedType = frame.event === '__complete' ? 'Ok' : 'Err';
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      !('type' in parsed) ||
+      parsed.type !== expectedType
+    ) {
+      return {
+        type: 'invalid',
+        event: frame.event,
+        reason: 'invalid-completion-discriminant',
+        message: `EventStream frame "${frame.event}" must contain a ${expectedType} result`,
+      };
+    }
+
+    if (expectedType === 'Ok') {
+      const validation = route.validateCompletionData(
+        'value' in parsed ? parsed.value : undefined,
+      );
+      return validation.success
+        ? {
+            type: 'completion',
+            event: frame.event,
+            result: Ok(validation.data),
+          }
+        : {
+            type: 'invalid',
+            event: frame.event,
+            reason: 'invalid-completion-payload',
+            message: 'EventStream completion data failed route validation',
+          };
+    }
+
+    const validation = route.validateCompletionError(
+      'error' in parsed ? parsed.error : undefined,
+    );
+    return validation.success
+      ? { type: 'completion', event: frame.event, result: Err(validation.data) }
+      : {
+          type: 'invalid',
+          event: frame.event,
+          reason: 'invalid-completion-payload',
+          message: 'EventStream completion error failed route validation',
+        };
+  }
+
+  return validateEventStreamRouteEvent(route, frame.event, parsed);
+}
 
 /**
  * Extract execute-context data type from an EventStream route.
  */
-export type EventStreamRouteContextType<R> = R extends EventStreamRoute<
-  infer _Path,
-  infer _T,
-  infer TContextCodec
->
-  ? TContextCodec extends ContextCodecMap
-    ? ContextCodecMapDataTypes<TContextCodec>
-    : Record<string, never>
-  : never;
+export type EventStreamRouteContextType<R> =
+  R extends EventStreamRoute<infer _Path, infer _T, infer TContextCodec>
+    ? TContextCodec extends ContextCodecMap
+      ? ContextCodecMapNonResponseDataTypes<TContextCodec>
+      : Record<string, never>
+    : never;
 
 /**
  * Extract handler-facing context result type from an EventStream route.
  */
-export type EventStreamRouteContextResultType<R> = R extends EventStreamRoute<
-  infer _Path,
-  infer _T,
-  infer TContextCodec
->
-  ? TContextCodec extends ContextCodecMap
-    ? ContextCodecMapResultTypes<TContextCodec>
-    : Record<string, never>
-  : never;
+export type EventStreamRouteContextResultType<R> =
+  R extends EventStreamRoute<infer _Path, infer _T, infer TContextCodec>
+    ? TContextCodec extends ContextCodecMap
+      ? ContextCodecMapResultTypes<TContextCodec>
+      : Record<string, never>
+    : never;

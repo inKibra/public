@@ -4,7 +4,6 @@ import { appConfigSchema } from './index.schemas';
 
 export const ExampleApp = createApp({
   appId: 'example',
-  mountPath: '/app',
   schema: appConfigSchema,
   routes: appRoutes,
   defaultConfig: {

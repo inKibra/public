@@ -1,0 +1,73 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { HttpMethod } from '../../../constants/http-method';
+import { StatusCode } from '../../../constants/status-code';
+import { createAPIRoute, defineRouteSchema } from '../../../lib/api-route';
+import { createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+import { SerializableResult } from '../../../lib/result';
+
+type AuthContext = { subject: string } | null;
+type DeviceContext = { deviceId: string };
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const emptyRecord: Record<string, never> = {};
+const routeResponse = SerializableResult.toOk({ ok: true }, StatusCode.OK);
+const routeSchema = defineRouteSchema<Record<string, never>, Record<string, never>, undefined, typeof routeResponse>({
+  pathParams: () => okValidation(emptyRecord),
+  pathQuery: () => okValidation(emptyRecord),
+  body: () => okValidation(undefined),
+  response: () => okValidation(routeResponse),
+});
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const deviceCodec = createContextCodec({
+  name: 'device',
+  scope: 'device',
+  defaultValue: { deviceId: 'device-1' },
+  schema: defineContextSchema<DeviceContext>({ dataValidator: () => okValidation<DeviceContext>({ deviceId: 'device-1' }) }),
+});
+const contextualRoute = createAPIRoute({
+  name: 'GetSession',
+  method: HttpMethod.GET,
+  path: '/api/session',
+  schema: routeSchema,
+  contextCodec: { auth: authCodec },
+});
+const deviceRoute = createAPIRoute({
+  name: 'GetDevice',
+  method: HttpMethod.GET,
+  path: '/api/device',
+  schema: routeSchema,
+  contextCodec: { device: deviceCodec },
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({ auth: authCodec, device: deviceCodec })
+  .public()
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    member: o
+      .deferred('member', {
+        context: ['auth'] as const,
+        api: {
+          getSession: contextualRoute,
+          getDevice: deviceRoute, // forbidden-addition
+        },
+        resolve: async ({ ctx }) => {
+          void ctx.auth;
+        },
+      })
+      .segments(() => ({})),
+  }));
+
+void tree;
+void deviceRoute;

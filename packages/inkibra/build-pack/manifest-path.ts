@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { getServerPackageDir } from './client-manifest';
+import { getServerPackageDir } from './server-package-dir';
 import { getServerVersion } from './version';
 
 const DEFAULT_DEPLOYMENT_ID_ENV = 'ASSET_DEPLOYMENT_ID';
@@ -22,5 +22,9 @@ export function getVersionedManifestPath(clientDir: string): string {
   const envName = getDeploymentIdEnvName();
   const deploymentId = process.env[envName] ?? DEFAULT_DEPLOYMENT_ID;
   const version = getServerVersion();
-  return `${clientDir}/manifest-${version}-${deploymentId}.json`;
+  // Served under /dist/ (where the file already lives on disk) so the single
+  // /dist/* Cloudflare route covers it — instead of one route per clientDir.
+  // Must stay in lockstep with the upload key in build-and-sync-frontends.sh
+  // and the route patterns in deployments/02-inkibra-web/index.ts.
+  return `dist/${clientDir}/manifest-${version}-${deploymentId}.json`;
 }

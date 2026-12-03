@@ -5,18 +5,23 @@
  * and handler type inference.
  */
 
-import type { IValidation } from 'typia/lib';
+import type { TypedFormData } from '@inkibra/api-base/classes/typed-form-data';
+import type { IValidation } from 'typia/lib/module';
 import { encodeQuery } from '../constants/common';
 import type { HttpMethod } from '../constants/http-method';
 import type { MimeType } from '../constants/mime-type';
 import type { StatusCode } from '../constants/status-code';
+import type { ClientTransportFailure } from './api-route-handler';
 import type {
   AssertValidCodecMap,
   ContextCodecMap,
   ContextCodecMapDataTypes,
   ContextCodecMapErrorTypes,
+  ContextCodecMapNonResponseDataTypes,
+  ContextCodecMapPlainNonResponseDataTypes,
   ContextCodecMapResultTypes,
 } from './context-codec';
+import type { AnyEventStreamRoute } from './event-stream-route';
 import type { Result, SerializableResult } from './result';
 
 // ============================================================================
@@ -79,6 +84,7 @@ export type RouteNamedTypes<Path extends string> = {
  */
 export type SingleFileInput<TMimeType extends MimeType = MimeType> = {
   allowableMimeTypes: TMimeType[];
+  required?: false;
 };
 
 /**
@@ -87,6 +93,7 @@ export type SingleFileInput<TMimeType extends MimeType = MimeType> = {
 export type MultipleFilesInput<TMimeType extends MimeType = MimeType> = {
   allowableMimeTypes: TMimeType[];
   maxCount: number;
+  required?: false;
 };
 
 /**
@@ -112,56 +119,33 @@ export type HandlerArguments<
   pathQuery: RouteTypes['PathQueryType'];
   body: RouteTypes['BodyType'];
   files: TFileInput extends FileInputDescription
-    ? { [K in keyof TFileInput]: File | File[] }
+    ? TypedFormData<TFileInput>
     : undefined;
 };
 
 /**
- * Handler result type - includes optional context creation
+ * Add a complete framework-created context map to successful exact response
+ * union members when the handler minted one.
+ */
+export type WithCreatedContext<T, TCreatedContext> = T extends {
+  readonly type: 'Ok';
+}
+  ? T & { readonly ctx?: TCreatedContext }
+  : T;
+
+/**
+ * Handler result for a route. A route that creates context may provide the
+ * complete declared codec map on its successful result.
  */
 export type HandlerResult<
   TResponse,
   TCreatesContextCodec extends ContextCodecMap | undefined,
 > = TCreatesContextCodec extends ContextCodecMap
-  ? {
-      result: TResponse;
-      context?: Partial<ContextCodecMapDataTypes<TCreatesContextCodec>>;
-    }
+  ? WithCreatedContext<
+      TResponse,
+      ContextCodecMapDataTypes<TCreatesContextCodec>
+    >
   : TResponse;
-
-/**
- * Handler function type
- */
-export type HandlerFunction<
-  Path extends string,
-  RouteTypes extends RouteNamedTypes<Path>,
-  TContext,
-  TFileInput extends FileInputDescription | undefined = undefined,
-  TCreatesContextCodec extends ContextCodecMap | undefined = undefined,
-> = (
-  args: HandlerArguments<Path, RouteTypes, TFileInput>,
-  ctx: TContext,
-) => Promise<HandlerResult<RouteTypes['ResponseType'], TCreatesContextCodec>>;
-
-/**
- * Handler object with name and function
- */
-export type HandlerObject<
-  Path extends string,
-  RouteTypes extends RouteNamedTypes<Path>,
-  TContext,
-  TFileInput extends FileInputDescription | undefined = undefined,
-  TCreatesContextCodec extends ContextCodecMap | undefined = undefined,
-> = {
-  name: RouteTypes['Name'];
-  fn: HandlerFunction<
-    Path,
-    RouteTypes,
-    TContext,
-    TFileInput,
-    TCreatesContextCodec
-  >;
-};
 
 // ============================================================================
 // API Route Schema
@@ -185,7 +169,7 @@ export type ApiRouteSchema<
 /**
  * Any schema type (for generic constraints)
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic schema constraints
+// eslint-disable-next-line typescript/no-explicit-any -- Required for generic schema constraints
 export type AnyApiRouteSchema = ApiRouteSchema<any, any, any, any>;
 
 /**
@@ -245,7 +229,7 @@ export function defineRouteSchema(
 ): AnyApiRouteSchema {
   if (!schema) {
     throw new Error(
-      'defineRouteSchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'defineRouteSchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 
@@ -256,12 +240,16 @@ export function defineRouteSchema(
 // API Route Class
 // ============================================================================
 
-/**
- * Configuration for creating an API route
- *
- * Context codec keys MUST match the codec's `name` property.
- * This is enforced at compile time via AssertValidCodecMap.
- */
+/** Module-private authority minted only by createPublicAPIRoute. */
+const PUBLIC_API_ROUTE: unique symbol = Symbol('inkibra.router.publicApiRoute');
+declare const PUBLIC_API_ROUTE_BASE: unique symbol;
+const publicApiRoutes = new WeakSet<object>();
+
+export type PublicApiRouteBrand<TBaseRoute = unknown> = {
+  readonly [PUBLIC_API_ROUTE]: true;
+  readonly [PUBLIC_API_ROUTE_BASE]?: TBaseRoute;
+};
+
 export type ApiRouteConfig<
   Name extends string,
   Path extends string,
@@ -283,14 +271,34 @@ export type ApiRouteConfig<
   contextCodec?: TContextCodec;
   /** Context codecs this route can create (handler can return new values) */
   createsContextCodec?: TCreatesContextCodec;
+  /**
+   * A sign-in: it replaces the credentials it creates, so a stale one the
+   * request carries is read as absent rather than renewed first (a client
+   * holding a credential it cannot renew can still sign in).
+   */
+  signIn?: true;
   /** File input description (triggers FormData instead of JSON) */
   fileInput?: TFileInput;
 } & (TContextCodec extends ContextCodecMap
-  ? AssertValidCodecMap<TContextCodec>
+  ? AssertRouteCodecMap<TContextCodec>
   : unknown) &
   (TCreatesContextCodec extends ContextCodecMap
-    ? AssertValidCodecMap<TCreatesContextCodec>
+    ? AssertRouteCodecMap<TCreatesContextCodec>
     : unknown);
+
+export type PublicApiRouteConfig<
+  Name extends string,
+  Path extends string,
+  Method extends HttpMethod,
+  Schema extends AnyApiRouteSchema,
+  TFileInput extends FileInputDescription | undefined = undefined,
+> = Omit<
+  ApiRouteConfig<Name, Path, Method, Schema, undefined, undefined, TFileInput>,
+  'contextCodec' | 'createsContextCodec'
+> & {
+  contextCodec?: never;
+  createsContextCodec?: never;
+};
 
 /**
  * Extract validated type from a validator function
@@ -331,6 +339,40 @@ type RouteTypesFromConfig<
     InferredRouteTypes<Name, Schema>['ResponseType'];
 };
 
+export type ResponseMembersWithTopLevelCtx<T> = T extends unknown
+  ? 'ctx' extends keyof T
+    ? T
+    : never
+  : never;
+
+export type AssertNoTopLevelExecutionCtx<T> = [
+  ResponseMembersWithTopLevelCtx<T>,
+] extends [never]
+  ? unknown
+  : never;
+
+export type ResponseMembersWithTopLevelOrigin<T> = T extends unknown
+  ? 'origin' extends keyof T
+    ? T
+    : never
+  : never;
+
+export type AssertNoTopLevelTransportOrigin<T> = [
+  ResponseMembersWithTopLevelOrigin<T>,
+] extends [never]
+  ? unknown
+  : never;
+
+export type AssertNoRunCodecKey<C extends ContextCodecMap | undefined> =
+  Extract<keyof C, 'run'> extends never ? unknown : never;
+
+export type AssertRouteCodecMap<C extends ContextCodecMap> =
+  AssertValidCodecMap<C> & AssertNoRunCodecKey<C>;
+
+export type ApiRouteKind = 'api';
+export type RouterRouteKind = ApiRouteKind | 'event-stream';
+export type AnyRouterRoute = AnyApiRoute | AnyEventStreamRoute;
+
 /**
  * API Route - represents an HTTP endpoint
  */
@@ -341,8 +383,7 @@ export class ApiRoute<
   TCreatesContextCodec extends ContextCodecMap | undefined = undefined,
   TFileInput extends FileInputDescription | undefined = undefined,
   TContextErrors extends
-    | SerializableResult.ErrWithStatusCode<unknown, StatusCode>
-    | never = never,
+    SerializableResult.ErrWithStatusCode<unknown, StatusCode> | never = never,
 > {
   readonly #name: T['Name'];
   readonly #method: T['Method'];
@@ -359,6 +400,7 @@ export class ApiRoute<
   ) => IValidation<T['ResponseType'] | TContextErrors>;
   readonly #contextCodec: TContextCodec;
   readonly #createsContextCodec: TCreatesContextCodec;
+  readonly #signIn: boolean;
   readonly #fileInput: TFileInput;
 
   constructor(config: {
@@ -373,8 +415,10 @@ export class ApiRoute<
     ) => IValidation<T['ResponseType'] | TContextErrors>;
     contextCodec?: TContextCodec;
     createsContextCodec?: TCreatesContextCodec;
+    signIn?: true;
     fileInput?: TFileInput;
   }) {
+    this.#signIn = config.signIn === true;
     this.#name = config.name;
     this.#method = config.method;
     this.#path = config.path;
@@ -391,6 +435,11 @@ export class ApiRoute<
   /** Route name */
   get name(): T['Name'] {
     return this.#name;
+  }
+
+  /** Owner route kind */
+  get routeKind(): ApiRouteKind {
+    return 'api';
   }
 
   /** HTTP method */
@@ -411,6 +460,11 @@ export class ApiRoute<
   /** Context codecs this route can create */
   get createsContextCodec(): TCreatesContextCodec {
     return this.#createsContextCodec;
+  }
+
+  /** A sign-in (`ApiRouteConfig.signIn`). */
+  get signIn(): boolean {
+    return this.#signIn;
   }
 
   /** File input description */
@@ -493,6 +547,39 @@ export type CreatedApiRoute<
   TFileInput
 >;
 
+export type CreatedPublicApiRoute<
+  Name extends string,
+  Path extends string,
+  Method extends HttpMethod,
+  Schema extends AnyApiRouteSchema,
+  TFileInput extends FileInputDescription | undefined = undefined,
+> = CreatedApiRoute<
+  Name,
+  Path,
+  Method,
+  Schema,
+  undefined,
+  undefined,
+  TFileInput
+> &
+  PublicApiRouteBrand<
+    CreatedApiRoute<
+      Name,
+      Path,
+      Method,
+      Schema,
+      undefined,
+      undefined,
+      TFileInput
+    >
+  >;
+
+export type IsPublicApiRoute<R> = R extends PublicApiRouteBrand ? true : false;
+
+export type PublicApiRouteMap<T extends Record<string, unknown>> = {
+  [K in keyof T as T[K] extends PublicApiRouteBrand ? K : never]: T[K];
+};
+
 /**
  * Create a type-safe API route
  *
@@ -546,7 +633,13 @@ export function createAPIRoute<
     TContextCodec,
     TCreatesContextCodec,
     TFileInput
-  >,
+  > &
+    AssertNoTopLevelExecutionCtx<
+      RouteTypesFromConfig<Name, Path, Method, Schema>['ResponseType']
+    > &
+    AssertNoTopLevelTransportOrigin<
+      RouteTypesFromConfig<Name, Path, Method, Schema>['ResponseType']
+    >,
 ): CreatedApiRoute<
   Name,
   Path,
@@ -572,8 +665,53 @@ export function createAPIRoute<
     responseValidator: config.schema.response,
     contextCodec: config.contextCodec,
     createsContextCodec: config.createsContextCodec,
+    ...(config.signIn ? { signIn: config.signIn } : {}),
     fileInput: config.fileInput,
   });
+}
+
+export function createPublicAPIRoute<
+  const Name extends string,
+  const Path extends string,
+  const Method extends HttpMethod,
+  Schema extends AnyApiRouteSchema,
+  TFileInput extends FileInputDescription | undefined = undefined,
+>(
+  config: PublicApiRouteConfig<Name, Path, Method, Schema, TFileInput> &
+    AssertNoTopLevelExecutionCtx<
+      RouteTypesFromConfig<Name, Path, Method, Schema>['ResponseType']
+    > &
+    AssertNoTopLevelTransportOrigin<
+      RouteTypesFromConfig<Name, Path, Method, Schema>['ResponseType']
+    >,
+): CreatedPublicApiRoute<Name, Path, Method, Schema, TFileInput> {
+  const route = createAPIRoute<
+    Name,
+    Path,
+    Method,
+    Schema,
+    undefined,
+    undefined,
+    TFileInput
+  >(config);
+
+  Object.defineProperty(route, PUBLIC_API_ROUTE, {
+    value: true,
+    enumerable: false,
+  });
+  publicApiRoutes.add(route);
+
+  // The symbol brand is attached immediately above with defineProperty, and the
+  // base route was constructed through the same path as createAPIRoute.
+  const brandedRoute = route as CreatedPublicApiRoute<
+    Name,
+    Path,
+    Method,
+    Schema,
+    TFileInput
+  >;
+
+  return brandedRoute;
 }
 
 // ============================================================================
@@ -584,8 +722,146 @@ export function createAPIRoute<
  * Any API route (for generic constraints)
  * Must include all 6 type parameters to match ApiRoute class
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic route constraints
+// eslint-disable-next-line typescript/no-explicit-any -- Required for generic route constraints
 export type AnyApiRoute = ApiRoute<string, any, any, any, any, any>;
+
+export function isApiRoute<R extends AnyRouterRoute>(
+  route: R,
+): route is Extract<R, AnyApiRoute> {
+  return route.routeKind === 'api';
+}
+
+export function isPublicApiRoute(route: unknown): route is PublicApiRouteBrand {
+  if (typeof route !== 'object' || route === null) return false;
+  const candidate = route as {
+    contextCodec?: unknown;
+    createsContextCodec?: unknown;
+    [PUBLIC_API_ROUTE]?: unknown;
+  };
+  return (
+    publicApiRoutes.has(route) &&
+    candidate[PUBLIC_API_ROUTE] === true &&
+    candidate.contextCodec === undefined &&
+    candidate.createsContextCodec === undefined
+  );
+}
+
+export function isContextualApiRoute(route: AnyApiRoute): boolean {
+  return (
+    route.contextCodec !== undefined || route.createsContextCodec !== undefined
+  );
+}
+
+type NormalizeApiRoute<R> =
+  R extends PublicApiRouteBrand<infer TBaseRoute> ? TBaseRoute : R;
+
+type ApiRouteParts<R> = R extends unknown
+  ? NormalizeApiRoute<R> extends ApiRoute<
+      infer Path,
+      infer Types,
+      infer TContextCodec,
+      infer TCreatesContextCodec,
+      infer TFileInput,
+      infer TContextErrors
+    >
+    ? Types extends RouteNamedTypes<Path>
+      ? {
+          readonly path: Path;
+          readonly types: Types;
+          readonly contextCodec: TContextCodec;
+          readonly createsContextCodec: TCreatesContextCodec;
+          readonly fileInput: TFileInput;
+          readonly contextErrors: TContextErrors;
+        }
+      : never
+    : never
+  : never;
+
+type ApiRouteHandlerFnFromParts<TParts> = TParts extends {
+  readonly path: infer Path extends string;
+  readonly types: infer Types;
+  readonly fileInput: infer TFileInput;
+}
+  ? Types extends RouteNamedTypes<Path>
+    ? TFileInput extends FileInputDescription | undefined
+      ? (
+          args: HandlerArguments<Path, Types, TFileInput>,
+        ) => Promise<Result<unknown, unknown>>
+      : never
+    : never
+  : never;
+
+type RouteTypesFromParts<TParts> = TParts extends {
+  readonly path: infer Path extends string;
+  readonly types: infer Types;
+}
+  ? Types extends RouteNamedTypes<Path>
+    ? {
+        PathParams: Types['PathParamsType'];
+        PathQuery: Types['PathQueryType'];
+        Body: Types['BodyType'];
+        Response: Types['ResponseType'];
+      }
+    : never
+  : never;
+
+type RouteHandlerArgsFromParts<TParts> = TParts extends {
+  readonly path: infer Path extends string;
+  readonly types: infer Types;
+  readonly fileInput: infer TFileInput;
+}
+  ? Types extends RouteNamedTypes<Path>
+    ? TFileInput extends FileInputDescription | undefined
+      ? HandlerArguments<Path, Types, TFileInput>
+      : never
+    : never
+  : never;
+
+type RouteResponseFromParts<TParts> = TParts extends {
+  readonly types: {
+    readonly ResponseType: infer TResponse extends TBaseResponse;
+  };
+}
+  ? TResponse
+  : never;
+
+type RouteContextTypeFromParts<TParts> = TParts extends {
+  readonly contextCodec: infer TContextCodec;
+}
+  ? TContextCodec extends ContextCodecMap
+    ? ContextCodecMapNonResponseDataTypes<TContextCodec>
+    : Record<string, never>
+  : never;
+
+type RouteContextResultTypeFromParts<TParts> = TParts extends {
+  readonly contextCodec: infer TContextCodec;
+}
+  ? TContextCodec extends ContextCodecMap
+    ? ContextCodecMapResultTypes<TContextCodec>
+    : Record<string, never>
+  : never;
+
+type RouteContextErrorsFromParts<TParts> = TParts extends {
+  readonly contextCodec: infer TContextCodec;
+  readonly contextErrors: infer TContextErrors;
+}
+  ? | TContextErrors
+    | (TContextCodec extends ContextCodecMap
+        ? ContextCodecMapErrorTypes<TContextCodec>
+        : never)
+  : never;
+
+type RouteContextCodecMapFromParts<TParts> = TParts extends {
+  readonly contextCodec: infer TContextCodec;
+}
+  ? TContextCodec
+  : never;
+
+type RouteCreatesContextCodecMapFromParts<TParts> = TParts extends {
+  readonly createsContextCodec: infer TCreatesContextCodec;
+}
+  ? TCreatesContextCodec
+  : never;
 
 /**
  * Handler function signature for an API route
@@ -602,163 +878,87 @@ export type AnyApiRoute = ApiRoute<string, any, any, any, any, any>;
  * ```
  */
 export type ApiRouteHandlerFn<TRoute extends AnyApiRoute> =
-  TRoute extends ApiRoute<
-    infer Path extends string,
-    infer Types extends RouteNamedTypes<string>,
-    // biome-ignore lint/suspicious/noExplicitAny: Need to match any context codec types
-    any,
-    // biome-ignore lint/suspicious/noExplicitAny: Need to match any creates context codec types
-    any,
-    infer TFileInput extends FileInputDescription | undefined,
-    // biome-ignore lint/suspicious/noExplicitAny: Need to match any context errors types
-    any
-  >
-    ? (
-        args: HandlerArguments<Path, Types, TFileInput>,
-      ) => Promise<Result<unknown, unknown>>
-    : never;
+  ApiRouteHandlerFnFromParts<ApiRouteParts<TRoute>>;
 
 /**
  * Extract types from an ApiRoute instance
  */
-export type RouteTypes<R> = R extends ApiRoute<
-  infer _Path,
-  infer T extends RouteNamedTypes<string>,
-  infer _TContextCodec,
-  infer _TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? {
-      PathParams: T['PathParamsType'];
-      PathQuery: T['PathQueryType'];
-      Body: T['BodyType'];
-      Response: T['ResponseType'];
-    }
-  : never;
+export type RouteTypes<R> = RouteTypesFromParts<ApiRouteParts<R>>;
 
 /**
  * Extract handler arguments type from a route
  */
-export type RouteHandlerArgs<R> = R extends ApiRoute<
-  infer Path,
-  infer T,
-  infer _TContextCodec,
-  infer _TCreatesContextCodec,
-  infer TFileInput,
-  infer _TContextErrors
->
-  ? T extends RouteNamedTypes<Path>
-    ? HandlerArguments<Path, T, TFileInput>
-    : never
-  : never;
+export type RouteHandlerArgs<R> = RouteHandlerArgsFromParts<ApiRouteParts<R>>;
 
 /**
  * Extract response type from a route
  */
-export type RouteResponse<R> = R extends ApiRoute<
-  infer _Path,
-  infer T,
-  infer _TContextCodec,
-  infer _TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? T extends { ResponseType: infer R }
-    ? R
-    : never
-  : never;
+export type RouteResponse<R> = RouteResponseFromParts<ApiRouteParts<R>>;
 
 /**
  * Extract context data type from a route (decoded values the handler receives)
  */
-export type RouteContextType<R> = R extends ApiRoute<
-  infer _Path,
-  infer _T,
-  infer TContextCodec,
-  infer _TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? TContextCodec extends ContextCodecMap
-    ? ContextCodecMapDataTypes<TContextCodec>
-    : Record<string, never>
-  : never;
+export type RouteContextType<R> = RouteContextTypeFromParts<ApiRouteParts<R>>;
 
 /**
  * Extract handler-facing context result type from a route.
  */
-export type RouteContextResultType<R> = R extends ApiRoute<
-  infer _Path,
-  infer _T,
-  infer TContextCodec,
-  infer _TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? TContextCodec extends ContextCodecMap
-    ? ContextCodecMapResultTypes<TContextCodec>
-    : Record<string, never>
-  : never;
+export type RouteContextResultType<R> = RouteContextResultTypeFromParts<
+  ApiRouteParts<R>
+>;
 
 /**
  * Extract context error types from a route (union of all codec errors)
  */
-export type RouteContextErrors<R> = R extends ApiRoute<
-  infer _Path,
-  infer _T,
-  infer TContextCodec,
-  infer _TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? TContextCodec extends ContextCodecMap
-    ? ContextCodecMapErrorTypes<TContextCodec>
-    : never
-  : never;
+export type RouteContextErrors<R> = RouteContextErrorsFromParts<
+  ApiRouteParts<R>
+>;
 
 /**
  * Extract the context codec map from a route
  */
-export type RouteContextCodecMap<R> = R extends ApiRoute<
-  infer _Path,
-  infer _T,
-  infer TContextCodec,
-  infer _TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? TContextCodec
-  : never;
+export type RouteContextCodecMap<R> = RouteContextCodecMapFromParts<
+  ApiRouteParts<R>
+>;
+
+/**
+ * Context a browser route execution may supply directly. Signed credentials
+ * remain transport-owned and response-scoped values never enter requests.
+ */
+export type RouteClientContextType<R extends AnyApiRoute> =
+  RouteContextCodecMap<R> extends ContextCodecMap
+    ? ContextCodecMapPlainNonResponseDataTypes<RouteContextCodecMap<R>>
+    : Record<string, never>;
 
 /**
  * Extract the creates context codec map from a route
  */
-export type RouteCreatesContextCodecMap<R> = R extends ApiRoute<
-  infer _Path,
-  infer _T,
-  infer _TContextCodec,
-  infer TCreatesContextCodec,
-  infer _TFileInput,
-  infer _TContextErrors
->
-  ? TCreatesContextCodec
-  : never;
+export type RouteCreatesContextCodecMap<R> =
+  RouteCreatesContextCodecMapFromParts<ApiRouteParts<R>>;
 
+export type RouteCreatedContext<R extends AnyApiRoute> =
+  RouteCreatesContextCodecMap<R> extends ContextCodecMap
+    ? ContextCodecMapDataTypes<RouteCreatesContextCodecMap<R>>
+    : never;
 /**
- * Handler result type - includes optional context creation
- *
- * If the route has createsContextCodec, the handler can return
- * { result, context } where context contains values to write.
- * Otherwise, just return the result directly.
+ * Everything a route handler's execute can resolve with:
+ * - the route response, with a complete codec-declared created context on
+ *   successful results where the route creates context;
+ * - context enforcement failures, Result-shaped, only when the route's codecs
+ *   declare error types.
  */
-export type ApiHandlerResult<R extends AnyApiRoute> = R extends {
-  createsContextCodec: infer TC;
-}
-  ? TC extends ContextCodecMap
-    ? {
-        result: RouteResponse<R>;
-        context?: Partial<ContextCodecMapDataTypes<TC>>;
-      }
-    : RouteResponse<R>
-  : RouteResponse<R>;
+export type RouteContextErrorResult<R extends AnyApiRoute> = [
+  RouteContextErrors<R>,
+] extends [never]
+  ? never
+  : SerializableResult.ErrWithStatusCode<RouteContextErrors<R>, StatusCode>;
+
+export type ApiExecutionResult<R extends AnyApiRoute> =
+  | HandlerResult<RouteResponse<R>, RouteCreatesContextCodecMap<R>>
+  | RouteContextErrorResult<R>;
+
+export type RouteExecutionResponse<R extends AnyApiRoute> =
+  RouteResponse<R> | RouteContextErrorResult<R>;
+
+export type ClientApiExecutionResult<R extends AnyApiRoute> =
+  ApiExecutionResult<R> | RouteResponse<R> | ClientTransportFailure;

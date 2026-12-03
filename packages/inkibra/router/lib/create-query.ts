@@ -10,10 +10,13 @@
  * Execution happens via runQuery helper which binds actual handlers.
  */
 
-import type { FilterExpression } from '@inkibra/query-cache';
-import type { AnyApiRoute, RouteHandlerArgs, RouteResponse } from './api-route';
-import type { Result } from './result';
-import type { TransportLevelError } from './transport';
+import type { FilterExpression } from '@inkibra/filters';
+import type { CacheEntity, Immutable } from '@inkibra/query-cache';
+import type {
+  AnyApiRoute,
+  ClientApiExecutionResult,
+  RouteHandlerArgs,
+} from './api-route';
 
 // ============================================================================
 // Types
@@ -32,7 +35,7 @@ export type SingleSelection = {
  */
 export type ListSelection = {
   type: string;
-  filter?: Record<string, FilterExpression>;
+  filter?: FilterExpression<Record<string, unknown>>;
   sort?: 'asc' | 'desc';
   sortKey?: string;
   before?: string;
@@ -42,15 +45,37 @@ export type ListSelection = {
 
 export type Selection = SingleSelection | ListSelection;
 
+type ResponseValue<R extends AnyApiRoute> =
+  Extract<ClientApiExecutionResult<R>, { type: 'Ok' }> extends {
+    value: infer Value;
+  }
+    ? Value
+    : never;
+
+type RouteSelection<R extends AnyApiRoute> =
+  ResponseValue<R> extends readonly (infer Entity extends CacheEntity)[]
+    ? | {
+          /** Rebuild membership and order from cache entities matching `select`, including initially empty lists. */
+          projection: 'entity-list';
+          select: ListSelection & { type: Entity['type'] };
+        }
+      | {
+          /** Keep the response's membership, order and page; each listed entity shows its current cache version, including optimistic overlays. */
+          projection: 'response';
+          select: Selection;
+        }
+    : {
+        projection?: 'response';
+        select: Selection;
+      };
+
 /**
  * Handle + Select pair for a single API route in the map
  */
 export type RouteMapping<R extends AnyApiRoute, Ctx> = {
   /** Arguments to pass to the API handler */
   handle: [RouteHandlerArgs<R>, Ctx];
-  /** Cache selection for this result */
-  select: Selection;
-};
+} & RouteSelection<R>;
 
 /**
  * Query configuration
@@ -132,15 +157,13 @@ export type Query<
   readonly _definition: QueryDefinition<TApiRoutes, TArgs, TResult, TCtx>;
 };
 
-export type QueryExecutionResult<R extends AnyApiRoute> = Result<
-  RouteResponse<R>,
-  TransportLevelError
->;
+export type QueryExecutionResult<R extends AnyApiRoute> =
+  ClientApiExecutionResult<R>;
 
 export type QueryExecutionResults<
   TApiRoutes extends Record<string, AnyApiRoute>,
 > = {
-  [K in keyof TApiRoutes]: QueryExecutionResult<TApiRoutes[K]>;
+  [K in keyof TApiRoutes]: Immutable<QueryExecutionResult<TApiRoutes[K]>>;
 };
 
 // ============================================================================
@@ -184,7 +207,8 @@ const DEFAULT_CONFIG: Required<QueryConfig> = {
  *     },
  *     cards: {
  *       handle: [{ pathParams: { boardId: args.boardId } }, ctx],
- *       select: { type: 'Card', filter: { boardId: { op: 'eq', value: args.boardId } } },
+ *       projection: 'entity-list',
+ *       select: { type: 'Card', filter: { boardId: { operator: Operators.EQUAL, value: args.boardId } } },
  *     },
  *   }),
  *
@@ -240,10 +264,15 @@ export function createQuery<
     },
 
     getSelections(args, ctx) {
-      const mapping = definition.map(args, ctx);
-      return Object.values(mapping).map(
-        (m) => (m as RouteMapping<AnyApiRoute, TCtx>).select,
-      );
+      // `map` returns exactly one RouteMapping per route and `select` is
+      // required on every mapping, so the selections are just each mapping's
+      // `select`. Reading through the minimal `{ select }` shape keeps this
+      // assertion-free: RouteMapping is width-assignable to it whatever the
+      // route type is, which the previous `as RouteMapping<AnyApiRoute, TCtx>`
+      // cast was only laundering around.
+      const mappings: { [routeName: string]: { select: Selection } } =
+        definition.map(args, ctx);
+      return Object.values(mappings).map((mapping) => mapping.select);
     },
 
     _definition: definition,
@@ -259,50 +288,28 @@ export function createQuery<
 /**
  * Extract the args type from a query
  */
-export type QueryArgs<Q> = Q extends Query<
-  infer A,
-  unknown,
-  unknown,
-  Record<string, AnyApiRoute>
->
-  ? A
-  : never;
+export type QueryArgs<Q> =
+  Q extends Query<infer A, infer _R, infer _C, infer _Routes> ? A : never;
 
 /**
  * Extract the result type from a query
  */
-export type QueryResult<Q> = Q extends Query<
-  unknown,
-  infer R,
-  unknown,
-  Record<string, AnyApiRoute>
->
-  ? R
-  : never;
+export type QueryResult<Q> =
+  Q extends Query<infer _A, infer R, infer _C, infer _Routes> ? R : never;
 
 /**
  * Extract the context type from a query
  */
-export type QueryContext<Q> = Q extends Query<
-  unknown,
-  unknown,
-  infer C,
-  Record<string, AnyApiRoute>
->
-  ? C
-  : never;
+export type QueryContext<Q> =
+  Q extends Query<infer _A, infer _R, infer C, infer _Routes> ? C : never;
 
 /**
  * Extract the required API routes from a query
  */
-export type QueryApiRoutes<Q> = Q extends Query<
-  unknown,
-  unknown,
-  unknown,
-  infer R
->
-  ? R
-  : never;
+export type QueryApiRoutes<Q> =
+  Q extends Query<infer _A, infer _R, infer _C, infer TRoutes>
+    ? TRoutes
+    : never;
 
 /**
  * Check if a query's required routes are available in the provided implementations
@@ -315,5 +322,5 @@ export type QueryRoutesAvailable<
 /**
  * Any query (for generic constraints)
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic constraints
+// eslint-disable-next-line typescript/no-explicit-any -- Required for generic constraints
 export type AnyQuery = Query<any, any, any, any>;

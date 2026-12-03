@@ -1,14 +1,14 @@
 {
   "name": "@inkibra/storybook",
-  "version": "0.2.0",
+  "version": "0.3.10",
   "type": "module",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
   "description": "AST-based storybook discovery and testing utilities",
   "main": "./index.ts",
   "types": "./index.ts",
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "exports": {
     ".": "./index.ts",
     "./types": "./types.ts",
@@ -16,17 +16,23 @@
     "./config": "./config.ts",
     "./testing": "./testing/index.ts",
     "./server": "./server/index.ts",
-    "./runtime": "./runtime/index.ts"
+    "./runtime": "./runtime/index.ts",
+    "./request-controls": "./request-controls.tsx"
   },
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "test:self": "bun __tests__/self-test.ts",
     "storybook:build": "bun server/build.ts",
     "storybook:serve": "bun server/serve.ts"
   },
   "dependencies": {
-    "agentation": "^2.2.1",
-    "typescript": "catalog:"
+    "@inkibra/build-pack": "workspace:*",
+    "@types/bun": "catalog:",
+    "agentation": "catalog:",
+    "shiki": "4.4.3",
+    "tsrs": "0.23.0-ts7.1.0-beta"
   },
   "peerDependencies": {
     "@types/react": "catalog:",
@@ -36,9 +42,7 @@
   "devDependencies": {
     "@types/bun": "catalog:",
     "@types/react-dom": "catalog:",
-    "@playwright/test": "catalog:",
-    "esbuild": "catalog:",
-    "@vanilla-extract/esbuild-plugin": "^2.3.8"
+    "@playwright/test": "catalog:"
   },
   "repository": {
     "type": "git",

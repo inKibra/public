@@ -1,7 +1,8 @@
 {
   "name": "@inkibra/denzel-bun",
-  "version": "0.1.1",
-  "description": "Bun-native HTTP server for @inkibra/router with context codec providers",
+  "version": "1.0.11",
+  "license": "MIT",
+  "description": "Bun-native HTTP server and context transport for @inkibra/router",
   "main": "index.ts",
   "types": "index.ts",
   "exports": {
@@ -10,19 +11,27 @@
     "./hmr": "./lib/hmr/index.ts"
   },
   "scripts": {
-    "check:tsc": "tsc --noEmit"
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write"
   },
   "dependencies": {
+    "@inkibra/api-base": "workspace:*",
     "@inkibra/build-pack": "workspace:*",
     "@inkibra/crypto-jwt-claim": "workspace:*",
-    "@inkibra/router": "workspace:*",
+    "@inkibra/denzel-cloudflare": "workspace:*",
     "@inkibra/logger": "workspace:*",
-    "@inkibra/test-support": "workspace:*"
+    "@inkibra/router": "workspace:*",
+    "@inkibra/router-runtime": "workspace:*",
+    "@inkibra/site-driver-core": "workspace:*",
+    "@inkibra/test-support": "workspace:*",
+    "@types/bun": "catalog:",
+    "neverthrow": "catalog:"
   },
   "devDependencies": {
+    "@inkibra/test-support": "workspace:*",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "ioredis": "catalog:",
     "typia": "catalog:"
   },
   "peerDependencies": {

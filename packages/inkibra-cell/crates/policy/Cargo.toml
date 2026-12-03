@@ -1,0 +1,21 @@
+[package]
+name = "cellpolicy"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-MIT"
+publish = false
+
+# celld's Queue policy as a library a cell process loads (cloudflare/queues.ts):
+# the Bun engine's cell is not in the node's process, and the Queue cell asks
+# for its decisions synchronously, inside a transaction.
+[lib]
+name = "cellpolicy"
+path = "lib.rs"
+crate-type = ["cdylib"]
+test = false
+
+[dependencies]
+anyhow.workspace = true
+celld-logic.workspace = true
+serde_json.workspace = true

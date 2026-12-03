@@ -1,0 +1,53 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { type RoutePageProps, createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+
+type AuthContext = { subject: string } | null;
+type DeviceContext = { deviceId: string };
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const deviceCodec = createContextCodec({
+  name: 'device',
+  scope: 'device',
+  defaultValue: { deviceId: 'device-1' },
+  schema: defineContextSchema<DeviceContext>({ dataValidator: () => okValidation<DeviceContext>({ deviceId: 'device-1' }) }),
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({ auth: authCodec, device: deviceCodec })
+  .public()
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    member: o
+      .deferred('member', {
+        context: ['auth'] as const,
+        resolve: async ({ ctx, ctxResult }) => {
+          const selectedAuth: AuthContext = ctx.auth;
+          void selectedAuth;
+          void ctxResult.auth;
+        },
+      })
+      .segments((s) => ({
+        profile: s.leaf('profile').page({ component: PlainPage }),
+      })),
+  }));
+
+type DeferredChildProps = RoutePageProps<typeof tree.$pages.member.profile>;
+declare const deferredChildProps: DeferredChildProps;
+
+const auth: AuthContext = deferredChildProps.ctx.auth;
+void auth;
+void deferredChildProps.ctxResult.auth;
+void deferredChildProps.ctx.device; // forbidden-addition
+void deferredChildProps.ctxResult.device; // forbidden-addition

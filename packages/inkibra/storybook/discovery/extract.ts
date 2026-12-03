@@ -5,7 +5,8 @@
  * WITHOUT importing the file (pure static analysis).
  */
 
-import ts from 'typescript';
+import * as ts from 'tsrs/ast';
+import { withSourceFile } from '@inkibra/build-pack/tsrs-syntax';
 import type {
   CaptureLaneConfig,
   PartialCaptureLaneConfig,
@@ -228,17 +229,20 @@ export function extractVariantsFromSource(
   sourceText: string,
   filePath: string,
 ): ExtractionResult {
-  const variants: ExtractedVariant[] = [];
-  const warnings: string[] = [];
-
-  // Parse the source file
-  const sourceFile = ts.createSourceFile(
+  return withSourceFile(
     filePath,
     sourceText,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TSX,
+    (sourceFile) => extractVariantsFromSourceFile(sourceFile, filePath),
+    { jsx: true },
   );
+}
+
+function extractVariantsFromSourceFile(
+  sourceFile: ts.SourceFile,
+  filePath: string,
+): ExtractionResult {
+  const variants: ExtractedVariant[] = [];
+  const warnings: string[] = [];
 
   // Walk top-level statements looking for exports
   for (const statement of sourceFile.statements) {

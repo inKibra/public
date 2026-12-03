@@ -55,6 +55,19 @@ export type PrepareOptions = {
   devManifestPrompt?: boolean;
   devManifestPrimarySources?: DevManifestPrimarySource[];
   devManifestManualHistoryLimit?: number;
+  /**
+   * Persist the chosen dev manifest across launches AND reloads.
+   *
+   * The in-launch choice lives in a module-level variable, which a full-page
+   * reload wipes — the module re-initializes and `prepareBundle` falls through
+   * to the caller's default URL. On a dev build that default is STAGING, so a
+   * reload silently moved the app to a different environment's bundle while
+   * the person believed they were still on the manifest they picked.
+   *
+   * Enable on dev builds only. Production leaves this off and always uses its
+   * own default, so a stale dev override can never leak into a release.
+   */
+  devManifestSticky?: boolean;
 };
 
 // Store for registered startup handlers
@@ -71,6 +84,11 @@ let bundleStartInProgress = false;
 
 const DEV_MANIFEST_LAST_MANUAL_KEY = 'otaManifestLastManual';
 const DEV_MANIFEST_MANUAL_HISTORY_KEY = 'otaManifestManualHistory';
+// The manifest actually resolved for the last successful selection. Unlike the
+// two keys above (which remember MANUAL entries so the picker can offer them
+// again), this remembers the effective choice — including a primary source —
+// so a reload resumes the same manifest instead of the caller's default.
+const DEV_MANIFEST_LAST_RESOLVED_KEY = 'otaManifestLastResolved';
 const DEFAULT_MANUAL_HISTORY_LIMIT = 10;
 let devManifestOverrideInitialized = false;
 let devManifestOverrideResolved: string | undefined;
@@ -113,6 +131,36 @@ function normalizeStoredManualList(values: unknown): string[] {
     deduped.push(normalized);
   }
   return deduped;
+}
+
+function getStoredResolvedManifest(): string | undefined {
+  try {
+    const value = window.localStorage.getItem(DEV_MANIFEST_LAST_RESOLVED_KEY);
+    return value ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Remembers (or clears) the effective manifest so the next launch — including
+ * one caused by a full-page reload — resumes it. Passing `undefined` clears,
+ * which is what choosing the default must do: otherwise a dev could never get
+ * back off an override.
+ */
+function setStoredResolvedManifest(value: string | undefined, sticky: boolean) {
+  if (!sticky) {
+    return;
+  }
+  try {
+    if (!value) {
+      window.localStorage.removeItem(DEV_MANIFEST_LAST_RESOLVED_KEY);
+      return;
+    }
+    window.localStorage.setItem(DEV_MANIFEST_LAST_RESOLVED_KEY, value);
+  } catch {
+    return;
+  }
 }
 
 function getStoredLastManualOverride(): string | undefined {
@@ -436,7 +484,25 @@ async function resolveManifestUrl(
   manifestUrl: string,
   options?: PrepareOptions,
 ): Promise<string> {
+  const sticky = options?.devManifestSticky === true;
+
   if (options?.devManifestPrompt !== true) {
+    // The prompt is skipped both in production AND on a dev build that is
+    // deliberately resuming (e.g. a reload). Those must not behave the same:
+    // production has no sticky override and takes its default, while a dev
+    // resume has to land back on the manifest the person actually picked
+    // rather than silently switching to the default environment's bundle.
+    const stickyManifestUrl =
+      sticky && typeof window !== 'undefined'
+        ? getStoredResolvedManifest()
+        : undefined;
+    if (stickyManifestUrl !== undefined) {
+      console.info(
+        '[OTA] Prompt skipped; resuming the last selected manifest URL',
+        stickyManifestUrl,
+      );
+      return stickyManifestUrl;
+    }
     console.info(
       '[OTA] Dev manifest prompt disabled; using default manifest URL',
     );
@@ -474,6 +540,7 @@ async function resolveManifestUrl(
       manifestUrl,
       selection.source.manifestUrl,
     );
+    setStoredResolvedManifest(devManifestOverrideResolved, sticky);
     console.info(
       '[OTA] Selected primary manifest URL',
       selection.source.label,
@@ -491,6 +558,7 @@ async function resolveManifestUrl(
       manifestUrl,
       storedManual,
     );
+    setStoredResolvedManifest(devManifestOverrideResolved, sticky);
     console.info(
       '[OTA] Selected manual manifest URL',
       devManifestOverrideResolved,
@@ -499,6 +567,9 @@ async function resolveManifestUrl(
   }
 
   devManifestOverrideResolved = manifestUrl;
+  // Choosing the default is an explicit opt-OUT of any override: clear the
+  // sticky value so the next launch is not dragged back onto the old one.
+  setStoredResolvedManifest(undefined, sticky);
   console.info('[OTA] Falling back to provided manifest URL', manifestUrl);
   return manifestUrl;
 }
@@ -515,8 +586,8 @@ function injectScript(
   src: string,
   format: BundleFormat,
   onLoad?: () => void,
-  onError?: () => void,
-) {
+  onError?: (event: Event | string) => void,
+): HTMLScriptElement {
   const script = document.createElement('script');
   script.src = src;
   script.async = true;
@@ -531,6 +602,7 @@ function injectScript(
     script.onerror = onError;
   }
   document.head.appendChild(script);
+  return script;
 }
 
 /**
@@ -642,9 +714,67 @@ export async function prepareBundle(
 }
 
 /**
- * Start the app using the extracted bundle assets.
+ * Resolve an OTA asset URL for injection into the document.
+ *
+ * Bundle URLs produced by the plugin (`chunk.url`, `manifest.entryUrl`,
+ * `manifest.cssUrl`) are already fully-qualified `ota://localhost/...` URLs
+ * served by the plugin's registered `ota:` URI-scheme handler. Passing an
+ * already-schemed URL through `convertFileSrc` would re-encode it into an
+ * unloadable `asset://localhost/ota%3A%2F%2F...` URL, so only bare file paths
+ * are converted; schemed URLs are injected as-is.
  */
-export async function startBundle(): Promise<void> {
+function resolveBundleAssetUrl(url: string): string {
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : convertFileSrc(url);
+}
+
+export type StartBundleOptions = {
+  /**
+   * Runs after the bundle's stylesheet has loaded and before its entry module
+   * evaluates. A shell uses it to retire its own bootstrap presentation (the
+   * splash and the styles only the splash needs), so the application renders
+   * from the delivered stylesheet alone.
+   */
+  onStylesReady?: () => void | Promise<void>;
+};
+
+function loadStylesheet(href: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    link.onload = () => resolve();
+    link.onerror = () =>
+      reject(new Error(`OTA bundle stylesheet failed to load: ${href}`));
+    document.head.appendChild(link);
+  });
+}
+
+function loadClassicScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    injectScript(
+      src,
+      'iife',
+      () => resolve(),
+      (event) =>
+        reject(
+          new Error(
+            event instanceof ErrorEvent && event.message
+              ? event.message
+              : `OTA bundle script failed to load: ${src}`,
+          ),
+        ),
+    );
+  });
+}
+
+/**
+ * Start the app using the extracted bundle assets.
+ *
+ * Order: module preloads, then the stylesheet (awaited), then
+ * `onStylesReady`, then the entry. An ESM entry is loaded with `import()`,
+ * so a fetch, link or evaluation failure rejects this promise.
+ */
+export async function startBundle(options?: StartBundleOptions): Promise<void> {
   console.info('Starting bundle app...');
 
   if (!bundlePrepared) {
@@ -656,28 +786,11 @@ export async function startBundle(): Promise<void> {
 
   bundleStartInProgress = true;
 
-  const onBundleScriptLoaded = () => {
-    bundleStarted = true;
-    bundleStartInProgress = false;
-  };
-
-  const onBundleScriptError = () => {
-    bundleStartInProgress = false;
-  };
-
   try {
     const manifest = bundleUpdateInfo?.manifest;
 
     if (!manifest) {
-      console.info('Falling back to bundled script...');
-      const script = document.createElement('script');
-      script.src = './app.js';
-      script.async = true;
-      script.defer = true;
-      script.onload = onBundleScriptLoaded;
-      script.onerror = onBundleScriptError;
-      document.head.appendChild(script);
-      return;
+      throw new Error('OTA bundle manifest unavailable');
     }
 
     const format = manifest.format ?? 'esm';
@@ -686,7 +799,7 @@ export async function startBundle(): Promise<void> {
     );
 
     preloadChunks.forEach((chunk) => {
-      const href = convertFileSrc(chunk.url);
+      const href = resolveBundleAssetUrl(chunk.url);
       if (format === 'esm') {
         injectLink({ rel: 'modulepreload', href });
       } else {
@@ -695,15 +808,19 @@ export async function startBundle(): Promise<void> {
     });
 
     if (manifest.cssUrl) {
-      const href = convertFileSrc(manifest.cssUrl);
-      injectLink({ rel: 'stylesheet', href });
+      await loadStylesheet(resolveBundleAssetUrl(manifest.cssUrl));
     }
+    await options?.onStylesReady?.();
 
-    const entrySrc = convertFileSrc(manifest.entryUrl);
-    injectScript(entrySrc, format, onBundleScriptLoaded, onBundleScriptError);
-  } catch (error) {
+    const entrySrc = resolveBundleAssetUrl(manifest.entryUrl);
+    if (format === 'esm') {
+      await import(/* @vite-ignore */ entrySrc);
+    } else {
+      await loadClassicScript(entrySrc);
+    }
+    bundleStarted = true;
+  } finally {
     bundleStartInProgress = false;
-    throw error;
   }
 }
 
@@ -719,5 +836,5 @@ export function register(handler: () => void | Promise<void>): void {
   registeredStartupHandlers.push(handler);
 
   // Execute immediately if this is called after initial startup
-  handler();
+  void handler();
 }

@@ -5,7 +5,7 @@
  */
 
 import { defineAppSchema } from '@inkibra/router';
-// biome-ignore lint/style/noRestrictedImports: typia is allowed in schema files
+// eslint-disable-next-line no-restricted-imports -- typia is allowed in schema files
 import typia from 'typia';
 
 /**

@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Voltra Apple consumer config",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["extensionTargetName", "extensionBundleIdentifier", "hostBundleIdentifier", "appGroupIdentifier", "hostDeploymentTarget", "widgetDeploymentTarget", "voltraModuleName", "rendererModule", "baseXcodeGenTemplate", "generatedXcodeGenTemplate", "extensionMarketingVersion", "extensionBuildVersion", "tokenRelay", "homeScreenWidgets", "initialStates"],
+  "properties": {
+    "extensionTargetName": { "type": "string", "minLength": 1 },
+    "extensionBundleIdentifier": { "type": "string", "minLength": 1 },
+    "hostBundleIdentifier": { "type": "string", "minLength": 1 },
+    "appGroupIdentifier": { "type": "string", "pattern": "^group\\.[A-Za-z0-9.-]+$" },
+    "hostDeploymentTarget": { "type": "string", "pattern": "^26\\.0$" },
+    "widgetDeploymentTarget": { "type": "string", "pattern": "^26\\.0$" },
+    "voltraModuleName": { "const": "VoltraWidget" },
+    "rendererModule": { "type": "string", "minLength": 1 },
+    "baseXcodeGenTemplate": { "type": "string", "minLength": 1 },
+    "generatedXcodeGenTemplate": { "type": "string", "minLength": 1 },
+    "extensionMarketingVersion": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)*$" },
+    "extensionBuildVersion": { "type": "string", "pattern": "^[0-9]+(?:\\.[0-9]+)*$" },
+    "tokenRelay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deepLinkScheme", "deepLinkHost"],
+      "properties": {
+        "deepLinkScheme": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9+.-]*$" },
+        "deepLinkHost": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$" }
+      }
+    },
+    "alarmKit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sharedSourcesPath"],
+      "properties": {
+        "sharedSourcesPath": { "type": "string", "pattern": "^(?!/).+" }
+      }
+    },
+    "extensionFonts": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(?!/)(?!.*\\.\\.).+\\.(ttf|otf)$" }
+    },
+    "homeScreenWidgets": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "swiftTypeName", "displayName", "description", "supportedFamilies"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "swiftTypeName": { "type": "string", "pattern": "^[A-Z][A-Za-z0-9_]*$" },
+          "displayName": { "type": "string", "minLength": 1 },
+          "description": { "type": "string", "minLength": 1 },
+          "supportedFamilies": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "enum": ["systemSmall", "systemMedium", "systemLarge", "systemExtraLarge", "accessoryCircular", "accessoryRectangular", "accessoryInline"] }
+          }
+        }
+      }
+    },
+    "initialStates": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["renderer"],
+        "properties": { "renderer": { "type": "string", "minLength": 1 } }
+      }
+    }
+  }
+}

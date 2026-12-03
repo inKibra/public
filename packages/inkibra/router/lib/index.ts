@@ -1,48 +1,73 @@
+export type { Immutable } from '@inkibra/query-cache';
+export { copyForEditing } from '@inkibra/query-cache';
 /**
- * Core library exports (no React dependency)
+ * Core library exports: renderer-neutral, with no React at runtime.
+ * React bindings (Router, Outlet, AwaitResult, useQuery, capability hooks,
+ * event-stream hooks, app shell) are exported from '@inkibra/router/react'
+ * and its client/server entries; scripts/check-runtime-boundaries.ts
+ * enforces the split.
  */
 
 // ============================================================================
-// Query DSL (re-exported from @inkibra/query-cache)
+// Filter expression vocabulary (re-exported from @inkibra/filters, the
+// canonical implementation)
 // ============================================================================
 export type {
   FilterExpression,
+  FilterFor,
   FilterOperator,
+  Filters,
   QueryParams,
   SerializedQueryParams,
   SortDirection,
-} from '@inkibra/query-cache';
+} from '@inkibra/filters';
 export {
   fromURLSearchParams,
   matchesFilter,
   matchesFilters,
+  Operators,
   parseFilter,
   parseQueryParams,
   serializeFilter,
   serializeQueryParams,
   toURLSearchParams,
-} from '@inkibra/query-cache';
+} from '@inkibra/filters';
+export type {
+  RoutePolicyManifest,
+  RoutePolicyManifestEntry,
+  RoutePolicyRule,
+} from '@inkibra/site-driver-core/artifacts';
+export { routePolicyRulesFromManifest } from '@inkibra/site-driver-core/artifacts';
 // ============================================================================
 // API Route
 // ============================================================================
 export type {
   AnyApiRoute,
   AnyApiRouteSchema,
-  ApiHandlerResult,
+  AssertRouteCodecMap,
+  AnyRouterRoute,
+  ApiExecutionResult,
   ApiRouteConfig,
   ApiRouteHandlerFn,
+  ApiRouteKind,
   ApiRouteSchema,
+  ClientApiExecutionResult,
   CreatedApiRoute,
   FileInputDescription,
   HandlerArguments,
-  HandlerFunction,
-  HandlerObject,
   HandlerResult,
   InferredRouteTypes,
+  IsPublicApiRoute,
   MultipleFilesInput,
+  PublicApiRouteBrand,
+  PublicApiRouteConfig,
+  PublicApiRouteMap,
   RouteContextCodecMap,
+  RouteClientContextType,
   RouteContextErrors,
+  RouteContextResultType,
   RouteContextType,
+  RouteCreatedContext,
   RouteCreatesContextCodecMap,
   RouteHandlerArgs,
   RouteNamedTypes,
@@ -53,24 +78,40 @@ export type {
   TBaseResponse,
   ValidatedType,
 } from './api-route';
-export { ApiRoute, createAPIRoute, defineRouteSchema } from './api-route';
+export {
+  ApiRoute,
+  createAPIRoute,
+  createPublicAPIRoute,
+  defineRouteSchema,
+  isApiRoute,
+  isContextualApiRoute,
+  isPublicApiRoute,
+} from './api-route';
 // ============================================================================
 // API Route Handler
 // ============================================================================
 export type {
   AnyApiRouteHandler,
   ApiHandlerContext,
-  ApiHandlerResultEnvelope,
   ApiHandlerRoute,
+  ApiRouteExecuteContext,
+  ApiRouteRunExecuteContext,
+  ApiRouteRunHandlerContext,
   ApiRouteHandler,
   ApiRouteHandlerConfig,
+  ApiRouteHandlerContext,
   ApiRouteHandlerFunction,
+  ApiRouteRunContext,
+  ClientApiRouteHandler,
+  ClientTransportFailure,
 } from './api-route-handler';
 export {
+  buildApiRouteExecuteContext,
+  clientTransportFailureMessage,
   createApiRouteHandler,
-  hasApiHandlerResultEnvelope,
-  splitApiHandlerResult,
-  unwrapApiHandlerResult,
+  createClientTransportFailure,
+  isClientTransportFailure,
+  splitRouteExecutionResult,
 } from './api-route-handler';
 // ============================================================================
 // App Route
@@ -82,11 +123,13 @@ export type {
   AnyPathTreeNode,
   ApiRouteImplementations,
   ApiRouteMap,
+  ApplicationApiRouteImplementations,
   AppPath,
   AppPathConfig,
   AppRouteCollection,
   AppRouteConfig,
   AppRouteOptions,
+  ClientApiRouteImplementations,
   CombinedLoaderContext,
   EventStreamImplementations,
   EventStreamRouteMap,
@@ -131,6 +174,7 @@ export type {
   RouteQueryParams,
   RouteVirtualOutlets,
   SegmentConfig,
+  ServerApiRouteImplementations,
   UnwrappedContextData,
   VirtualOutletConfig,
   VirtualOutletMap,
@@ -149,12 +193,13 @@ export {
 // ============================================================================
 export type {
   AccCtx,
+  ApiRoutesFromMatchableTree,
   ApiRoutesFromTree,
   AppRouteNode,
+  DeferredOutletNode,
   EmptyCtx,
   EventStreamsFromTree,
   LeafNode,
-  MutationFn,
   NavigateFn,
   OutletNode,
   OutletsMap,
@@ -166,34 +211,25 @@ export type {
   PathSegment,
   QuerySchema,
   RoutePageProps,
-  RunQueryFn,
+  RoutePlaceholderComponent,
+  RouteSkeletonProps,
+  RoutePagePresentationBase,
   SegmentNode,
 } from './app-routes';
 export {
+  collectTreeApiRoutes,
   createAppRouteTree,
   PARENT,
   parseNamespacedQuery,
   serializeNamespacedQuery,
 } from './app-routes';
-// App Shell (SSR/Hydration)
-export type { InitialLoaderData, RenderContextValue } from './app-shell';
-export {
-  AppShell,
-  collectSyncChunkUrls,
-  hydrate,
-  RenderContextProvider,
-  runServerSideRender,
-  useRenderContext,
-} from './app-shell';
-// ============================================================================
-// AwaitResult Component
-// ============================================================================
+export { collectSyncChunkUrls } from './app-shell-preload';
 export type {
-  AwaitResultProps,
-  QueryPhase,
-  QueryState,
-} from './await-result';
-export { AwaitResult } from './await-result';
+  InitialLoaderData,
+  StartupCapabilities,
+} from './app-shell-shared';
+export type { RouterHref } from './router-href';
+export { appendRouterSearchParams } from './router-href';
 // ============================================================================
 // Capability System
 // ============================================================================
@@ -207,22 +243,36 @@ export type {
   CapabilityParams,
   CapabilityReturn,
   CapabilitySchema,
+  CapabilitySlot,
+  CapabilitySlotMap,
+  ClientCapabilityProviderFactories,
+  ClientCapabilityProviderMap,
   RequestedCapabilitiesMap,
-  UseCapabilityImplementation,
   Validator,
 } from './capability';
 export {
+  CapabilityUnavailableError,
   createCapability,
   createCapabilityDefinition,
-  createCapabilityImplementation,
+  createCapabilitySlot,
+  createClientCapabilityProvider,
+  createRuntimeCapabilitySlot,
   defineCapabilitySchema,
   isCapabilityDefinition,
+  requireCapability,
 } from './capability';
+export type {
+  CapabilityLintDiagnostic,
+  CapabilityLintRule,
+} from './capability-lint';
+export { lintCapabilityUsage } from './capability-lint';
 // ============================================================================
 // Context Codec
 // ============================================================================
 export type {
   AnyContextCodec,
+  AnyPlainContextCodec,
+  AnySignedContextCodec,
   AssertValidCodecMap,
   ContextCodec,
   ContextCodecConfig,
@@ -230,20 +280,35 @@ export type {
   ContextCodecErrorType,
   ContextCodecMap,
   ContextCodecMapDataTypes,
+  ContextTransportKeys,
+  ContextCodecMapPlainNonResponseDataTypes,
+  ContextCodecMapPlainNonResponseCodecs,
   ContextCodecMapErrorTypes,
+  ContextCodecMapContextType,
+  ContextCodecMapNonResponseDataTypes,
   ContextCodecMapResultTypes,
   ContextCodecMapWarningTypes,
   ContextCodecName,
+  ContextCodecResult,
+  ContextDecodeFailure,
   ContextDecodeWarning,
   ContextDecodeWarningsByCodec,
   ContextEnforceDecision,
   ContextEnforcer,
   ContextResult,
   ContextSecurityMode,
+  ContextSigningRuntimeInput,
+  PlainContextCodec,
+  ReadContextFn,
+  SignedContextCodec,
   ValidatedContextCodecMap,
 } from './context-codec';
 export {
   CONTEXT_DECODE_WARNINGS_SYMBOL,
+  STALE_CONTEXT_HEADER,
+  contextTransportKeys,
+  forEachContextCodec,
+  mapContextCodecValuesAsync,
   createContextCodec,
   enforce,
   resolveContextResult,
@@ -260,10 +325,10 @@ export type {
 export { defineContextSchema } from './context-schema';
 export type {
   AppDefinition,
+  PrepareConfigInput,
   PreparedAppConfig,
-  PrepareOptions,
 } from './create-app';
-export { createApp, prepare } from './create-app';
+export { createApp, prepare, restore } from './create-app';
 // ============================================================================
 // Define App (Canonical - Fluent Builder)
 // ============================================================================
@@ -275,18 +340,26 @@ export type {
   InferRoutes,
   LoaderDataMap,
 } from './create-app-shared';
-export { defineAppSchema, getMetaProperties } from './create-app-shared';
+export {
+  defineAppSchema,
+  getMetaProperties,
+  readMountPathMeta,
+} from './create-app-shared';
 export type {
   AnyMutation,
   Mutation,
   MutationArgs,
+  MutationApiRoutes,
   MutationContext,
   MutationDefinition,
   MutationMapping,
   MutationResult,
+  OptimisticRead,
+  OptimisticUpdate,
   OptimisticUpdateFn,
+  OptimisticUpdatesFn,
 } from './create-mutation';
-export { createMutation } from './create-mutation';
+export { createMutation, optimisticUpdate } from './create-mutation';
 // ============================================================================
 // Query System
 // ============================================================================
@@ -294,6 +367,7 @@ export type {
   AnyQuery,
   ListSelection,
   Query,
+  QueryApiRoutes,
   QueryArgs,
   QueryConfig,
   QueryContext,
@@ -327,10 +401,13 @@ export {
 export type {
   ChannelCompletion,
   ChannelCompletionType,
+  ChannelEvent,
   ChannelEvents,
   ChannelMessage,
   EventStreamChannel,
   EventStreamChannelFactory,
+  EventStreamChannelWireMessage,
+  EventStreamRouteChannel,
 } from './event-stream-channel';
 export {
   createInMemoryChannelFactory,
@@ -341,9 +418,12 @@ export {
 // ============================================================================
 export type {
   AnyEventStreamHandler,
+  EventStreamExecuteContext,
   EventStreamHandler,
   EventStreamHandlerConfig,
+  EventStreamHandlerContext,
   EventStreamHandlerFunction,
+  EventStreamRunContext,
   HandlerContext,
   HandlerRoute,
 } from './event-stream-handler';
@@ -354,15 +434,17 @@ export { createEventStreamHandler } from './event-stream-handler';
 export type {
   AnyEventStreamRoute,
   AnyEventStreamRouteSchema,
+  AnyRouteWithEventStreams,
   CreatedEventStreamRoute,
   EventStreamCompletion,
   EventStreamHandlerArguments,
   EventStreamHandlerGeneratorFunction,
-  EventStreamHandlerObject,
+  EventStreamParsedEvent,
   EventStreamRouteArgs,
   EventStreamRouteCompletion,
   EventStreamRouteConfig,
   EventStreamRouteEventTypes,
+  EventStreamRouteKind,
   EventStreamRouteNamedTypes,
   EventStreamRouteSchema,
   EventStreamRouteTypes,
@@ -373,6 +455,8 @@ export {
   createEventStreamRoute,
   defineEventStreamSchema,
   EventStreamRoute,
+  isEventStreamRoute,
+  validateEventStreamRouteEvent,
 } from './event-stream-route';
 // ============================================================================
 // Fetch Provider
@@ -382,9 +466,11 @@ export type {
   FetchTransport,
   FetchTransportConfig,
   InitialStorageData,
+  StaleContextExchange,
   StorageAdapter,
 } from './fetch-provider';
 export {
+  createContextStorageKey,
   createFetchTransport,
   createLocalStorageAdapter,
   createMemoryStorageAdapter,
@@ -394,37 +480,6 @@ export {
   implementEventStreamRoutes,
 } from './fetch-provider';
 // ============================================================================
-// HMR Client (Hot Module Replacement - Dev Only)
-// ============================================================================
-export {
-  connectHmr,
-  disconnectHmr,
-  getHmrConnectionState,
-  isHmrConnected,
-} from './hmr-client';
-// ============================================================================
-// Loaders
-// ============================================================================
-export type {
-  AnyIsomorphicLoader,
-  AnyLoader,
-  AnyServerLoader,
-  IsomorphicLoaderConfig,
-  IsomorphicLoaderResult,
-  ServerLoaderConfig,
-  ServerLoaderResult,
-} from './loaders';
-export {
-  defineIsomorphicLoader,
-  defineServerLoader,
-  executeLoaderOnClient,
-  executeLoaderOnServer,
-  extractOkValue,
-  isIsomorphicLoader,
-  isServerLoader,
-  updateCacheWithResult,
-} from './loaders';
-// ============================================================================
 // Location Sources
 // ============================================================================
 export type { LocationSource } from './location-source';
@@ -433,24 +488,41 @@ export {
   createSegmentSource,
   createVirtualSource,
 } from './location-source';
+export { PublicSsrExecutionError } from './public-route-runtime';
 export { buildQueryKey, QueryClient } from './query-client';
+export type { QueryClientSnapshot } from './query-client';
 // ============================================================================
 // Query Runtime
 // ============================================================================
 export type {
   ApiImplementationsMap,
+  AvailableRoutesFromImplementations,
   BoundMutation,
-  CanRunMutation,
-  CanRunQuery,
-  HasRequiredRoutes,
   MutationBindOptions,
+  MutationFn,
   MutationRunOptions,
   QueryResultTuple,
+  QueryRuntime,
   QueryRuntimeContext,
+  RunQueryFn,
   RunQueryOptions,
+  SkipQuery,
   WithQueryRuntime,
 } from './query-runtime';
-export { createQueryRuntime, QUERY_RUNTIME, useQuery } from './query-runtime';
+export {
+  cachedReads,
+  createQueryRuntime,
+  pageQueryRuntime,
+  QUERY_RUNTIME,
+  skipQuery,
+} from './query-runtime';
+export type {
+  QueryView,
+  QueryViewAnswers,
+  QueryViewRead,
+  QueryViewResult,
+} from './query-view';
+export { defineQueryView, observeQueryView, viewRead } from './query-view';
 // ============================================================================
 // Result Types
 // ============================================================================
@@ -479,10 +551,34 @@ export {
   unwrapErr,
   unwrapOr,
 } from './result';
-// ============================================================================
-// Router Components
-// ============================================================================
-export * from './router';
+export type { MatchedDeferred, MatchRouteShape } from './route-matcher';
+export type {
+  ApiOriginRoutePolicy,
+  ApiOriginRoutePolicyInput,
+  RoutePolicyInspectionMetadata,
+  SsrOriginRoutePolicy,
+  SsrOriginRoutePolicyInput,
+} from './route-policy';
+export {
+  deriveApiOriginRoutePolicy,
+  deriveSsrOriginRoutePolicy,
+} from './route-policy';
+export type {
+  AssertNoDuplicateApiRoutes,
+  CreateRoutePolicyManifestInput,
+  DuplicateApiRouteSignatures,
+  MapRouteSignatures,
+  RoutePolicyApiRouteMap,
+  RoutePolicyApp,
+  RoutePolicyEventStreamRouteMap,
+  RouteSignatureOf,
+} from './route-policy-manifest';
+export {
+  collectApiRoutePolicyEntries,
+  collectAppRoutePolicyEntries,
+  createRoutePolicyManifest,
+  mergeApiRouteMaps,
+} from './route-policy-manifest';
 // ============================================================================
 // Storage Driver
 // ============================================================================
@@ -499,6 +595,7 @@ export type {
   RouteComponent,
   StaticComponentRef,
   StrategyComponentRef,
+  StrategyPresentationModule,
   SyncComponentRef,
 } from './strategy';
 export {
@@ -521,28 +618,11 @@ export {
   strategy,
 } from './strategy';
 // ============================================================================
-// Transaction Cycle
-// ============================================================================
-export type {
-  EffectContext,
-  EffectIntent,
-  EffectPreview,
-  TransactionCycle,
-  TransactionCycleMode,
-  TransactionRuntime,
-} from './transaction-cycle';
-export {
-  createInMemoryTransactionRuntime,
-  createNoopEffectContext,
-} from './transaction-cycle';
-// ============================================================================
 // Transport Layer
 // ============================================================================
 export type {
-  ContextLevelError,
   NetworkError,
   ParseError,
-  RouteResult,
   ServerError,
   StorageScope,
   TimeoutError,
@@ -550,18 +630,4 @@ export type {
   TransportLevelError,
   ValidationError,
 } from './transport';
-export {
-  createContextError,
-  TransportError,
-} from './transport';
-// ============================================================================
-// EventStream Hooks
-// ============================================================================
-export type {
-  EventStreamError,
-  EventStreamStatus,
-  LiveReducer,
-  UseLiveOptions,
-  UseLiveReturn,
-} from './use-event-stream-hooks';
-export { useLive } from './use-event-stream-hooks';
+export { TransportError } from './transport';

@@ -1,0 +1,22 @@
+{
+  "started": "2026-11-12T18:51:09.689Z",
+  "sharp": "0.35.5",
+  "libvips": "8.18.7",
+  "photosBundleKiB": 63,
+  "photograph": {
+    "megapixels": 12.2,
+    "inputMiB": 3.6,
+    "outputKiB": 272,
+    "resizeMs": {
+      "median": 130,
+      "slowest": 135
+    }
+  },
+  "heicMs": [
+    118,
+    118,
+    118
+  ],
+  "failures": [],
+  "finished": "2026-11-12T18:51:16.200Z"
+}

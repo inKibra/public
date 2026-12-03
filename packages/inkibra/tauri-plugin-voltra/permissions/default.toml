@@ -1,0 +1,10 @@
+[default]
+description = "Default permissions for the Voltra plugin"
+permissions = [
+    "allow-get-live-activity-availability",
+    "allow-encode-live-activity-state",
+    "allow-start-live-activity",
+    "allow-update-live-activity",
+    "allow-end-live-activity",
+    "allow-set-widget-state"
+]

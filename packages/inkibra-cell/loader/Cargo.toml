@@ -1,0 +1,21 @@
+# The node's loader helper (docs/environments.md, "Worker Loader"): code a
+# Worker loads at runtime runs here, in a process with no secrets, no
+# database and no network, on dquickts (dquickts/, vendored).
+[package]
+name = "inkibra-cell-loader"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-MIT"
+publish = false
+
+[[bin]]
+name = "cell-loaderd"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+cc = "1"

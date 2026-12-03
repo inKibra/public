@@ -117,42 +117,41 @@ const LoginPage = ({ navigate, apiImplementations }: LoginPageProps) => {
     setError(null);
     setIsLoading(true);
 
-    try {
-      const result = await apiImplementations.login.execute(
-        {
-          pathParams: {},
-          pathQuery: {},
-          body: { username: username.trim() },
-          files: undefined,
-        },
-        {},
-      );
+    const result = await apiImplementations.login.execute(
+      {
+        pathParams: {},
+        pathQuery: {},
+        body: { username: username.trim() },
+        files: undefined,
+      },
+      {},
+    );
 
-      if (result.result.type === 'Err') {
-        if (
-          result.result.error &&
-          typeof result.result.error === 'object' &&
-          'type' in result.result.error &&
-          (result.result.error as { type?: string }).type === 'InvalidUsername'
-        ) {
-          setError('Username must be 3-20 alphanumeric characters');
-        } else {
-          setError('Login failed. Please try again.');
-        }
-        setIsLoading(false);
-        return;
-      }
-
+    if (result.type === 'Ok') {
       // Success - navigate to boards
       if (navigate) {
         navigate(appRoutes.$paths.boards.getPath({}));
       } else {
         window.location.href = '/app' + appRoutes.$paths.boards.getPath({});
       }
-    } catch {
-      setError('Network error. Please try again.');
-      setIsLoading(false);
+      return;
     }
+
+    switch (result.error.type) {
+      case 'InvalidUsername':
+        setError('Username must be 3-20 alphanumeric characters');
+        break;
+      case 'TransportError':
+      case 'ParseError':
+      case 'ValidationError':
+        setError('Network error. Please try again.');
+        break;
+      default:
+        setError('Login failed. Please try again.');
+        break;
+    }
+
+    setIsLoading(false);
   };
 
   return (

@@ -1,19 +1,19 @@
 {
   "name": "@inkibra/tauri-plugin-haptic-feedback",
-  "version": "0.1.5",
+  "version": "0.4.0",
   "author": "You",
-  "description": "",
+  "description": "Haptic feedback patterns for Tauri iOS apps",
   "license": "MIT",
   "type": "module",
   "main": "./build/index.js",
   "types": "./index.ts",
   "scripts": {
-    "build": "npx tsc",
+    "build": "bun build ./index.ts --outdir build --target browser --packages external",
     "clean": "rm -rf build",
-    "prepublishOnly": "npm run clean && npx tsc"
+    "prepublishOnly": "npm run clean && bun run build"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.5.0"
+    "@tauri-apps/api": "catalog:"
   },
   "repository": {
     "type": "git",

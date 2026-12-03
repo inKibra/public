@@ -1,0 +1,18 @@
+// NOTE: this fixture is MATERIALIZED into __tests__/materialized-*/ before it is
+// compiled — relative imports resolve from THAT directory, not from fixtures/.
+
+import { defineHost, mount } from '../../lib/host-graph/index';
+
+const raw = mount.raw({
+  routeClass: 'public-ssr',
+  render: async () => new Response('ok'),
+});
+
+const host = defineHost({
+  mounts: {
+    '/feeds-page': raw,
+    '/favicon.ico': raw,
+  },
+});
+
+void host;

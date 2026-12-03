@@ -1,0 +1,53 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { HttpMethod } from '../../../constants/http-method';
+import { StatusCode } from '../../../constants/status-code';
+import { createPublicAPIRoute, defineRouteSchema } from '../../../lib/api-route';
+import { type RoutePageProps, createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+import { SerializableResult } from '../../../lib/result';
+
+type AuthContext = { subject: string } | null;
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const emptyRecord: Record<string, never> = {};
+const routeResponse = SerializableResult.toOk({ ok: true }, StatusCode.OK);
+const routeSchema = defineRouteSchema<Record<string, never>, Record<string, never>, undefined, typeof routeResponse>({
+  pathParams: () => okValidation(emptyRecord),
+  pathQuery: () => okValidation(emptyRecord),
+  body: () => okValidation(undefined),
+  response: () => okValidation(routeResponse),
+});
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const publicRoute = createPublicAPIRoute({
+  name: 'PublicPing',
+  method: HttpMethod.GET,
+  path: '/api/public-ping',
+  schema: routeSchema,
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({ auth: authCodec })
+  .public()
+  .api({ pub: publicRoute })
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    main: o.outlet('main').segments((s) => ({
+      child: s.leaf('child').api({ pub: publicRoute }).page({ component: PlainPage }),
+    })),
+  }));
+
+type OrdinaryChildProps = RoutePageProps<typeof tree.$pages.main.child>;
+declare const ordinaryChildProps: OrdinaryChildProps;
+
+void ordinaryChildProps.apiRoutes.pub.name;
+void ordinaryChildProps.apiImplementations.pub.execute;

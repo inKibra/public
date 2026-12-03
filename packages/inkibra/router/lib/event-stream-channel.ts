@@ -8,13 +8,14 @@
  * Supports the `using` syntax for automatic cleanup via Symbol.asyncDispose.
  */
 
-import type { EventStreamEventTypes } from '../constants/event-stream';
 import type {
   AnyEventStreamRoute,
   EventStreamRouteArgs,
-  EventStreamRouteCompletion,
+  EventStreamRouteCompletionData,
+  EventStreamRouteCompletionError,
   EventStreamRouteEventTypes,
 } from './event-stream-route';
+import { validateEventStreamRouteEvent } from './event-stream-route';
 import type { Result } from './result';
 
 // ============================================================================
@@ -29,17 +30,33 @@ export type ChannelCompletion<TData, TError> = {
   error: TError;
 };
 
-/**
- * Message types sent through a channel
- */
+export type ChannelEvent<TEvents extends object> = {
+  [K in Extract<keyof TEvents, string>]: {
+    readonly event: K;
+    readonly data: TEvents[K];
+  };
+}[Extract<keyof TEvents, string>];
+
 export type ChannelMessage<
-  TEvents,
+  TEvents extends object,
   TCompletion extends ChannelCompletion<unknown, unknown>,
 > =
-  | { type: 'event'; event: keyof TEvents; data: TEvents[keyof TEvents] }
+  | ({ readonly type: 'event' } & ChannelEvent<TEvents>)
   | {
-      type: 'complete';
-      result: Result<TCompletion['data'], TCompletion['error']>;
+      readonly type: 'complete';
+      readonly result: Result<TCompletion['data'], TCompletion['error']>;
+    };
+
+/** JSON envelope shared by external EventStream channel transports. */
+export type EventStreamChannelWireMessage =
+  | {
+      readonly type: 'event';
+      readonly event: string;
+      readonly data: unknown;
+    }
+  | {
+      readonly type: 'complete';
+      readonly result: unknown;
     };
 
 /**
@@ -49,13 +66,16 @@ export type ChannelMessage<
  * @template TCompletion - Completion type (data and error)
  */
 export type EventStreamChannel<
-  TEvents extends EventStreamEventTypes,
+  TEvents extends object,
   TCompletion extends ChannelCompletion<unknown, unknown>,
 > = {
   /**
    * Publish an event to all subscribers
    */
-  publish<K extends keyof TEvents>(event: K, data: TEvents[K]): Promise<void>;
+  publish<K extends Extract<keyof TEvents, string>>(
+    event: K,
+    data: TEvents[K],
+  ): Promise<void>;
 
   /**
    * Complete the channel with a result (success or error)
@@ -69,10 +89,7 @@ export type EventStreamChannel<
    * Async iterator for consuming events
    * Yields events until completion, then returns
    */
-  [Symbol.asyncIterator](): AsyncIterableIterator<{
-    event: keyof TEvents;
-    data: TEvents[keyof TEvents];
-  }>;
+  [Symbol.asyncIterator](): AsyncIterableIterator<ChannelEvent<TEvents>>;
 
   /**
    * Cleanup when done (unsubscribe, close connections)
@@ -81,40 +98,124 @@ export type EventStreamChannel<
   [Symbol.asyncDispose](): Promise<void>;
 };
 
-/**
- * EventStream Channel Factory - creates channels for routes
- */
-type CompletionFromRoute<R extends AnyEventStreamRoute> =
-  EventStreamRouteCompletion<R> extends Result<infer D, infer E>
-    ? ChannelCompletion<D, E>
-    : ChannelCompletion<unknown, unknown>;
+declare const EVENT_STREAM_CHANNEL_CONTRACT: unique symbol;
+
+type EventStreamChannelContract<R extends AnyEventStreamRoute> = {
+  readonly route: R;
+  readonly events: EventStreamRouteEventTypes<R>;
+  readonly completionData: EventStreamRouteCompletionData<R>;
+  readonly completionError: EventStreamRouteCompletionError<R>;
+};
+
+type CompletionFromRoute<R extends AnyEventStreamRoute> = ChannelCompletion<
+  EventStreamRouteCompletionData<R>,
+  EventStreamRouteCompletionError<R>
+>;
+
+export type EventStreamRouteChannel<R extends AnyEventStreamRoute> =
+  EventStreamChannel<EventStreamRouteEventTypes<R>, CompletionFromRoute<R>> & {
+    readonly [EVENT_STREAM_CHANNEL_CONTRACT]?: EventStreamChannelContract<R>;
+  };
 
 export type EventStreamChannelFactory = {
-  /**
-   * Get a channel for a specific route and args
-   * Same route + args = same channel (for pub/sub)
-   */
   get<R extends AnyEventStreamRoute>(
     route: R,
     args: EventStreamRouteArgs<R>,
-  ): EventStreamChannel<
-    EventStreamRouteEventTypes<R> extends EventStreamEventTypes
-      ? EventStreamRouteEventTypes<R>
-      : EventStreamEventTypes,
-    CompletionFromRoute<R>
-  >;
+  ): EventStreamRouteChannel<R>;
 };
 
 // ============================================================================
 // In-Memory Channel Implementation
 // ============================================================================
 
-type Subscriber = (
-  msg: ChannelMessage<
-    EventStreamEventTypes,
-    ChannelCompletion<unknown, unknown>
-  >,
-) => void;
+type RuntimeChannelMessage =
+  | { readonly type: 'event'; readonly event: string; readonly data: unknown }
+  | { readonly type: 'complete' };
+
+type RuntimeChannelSubscriber = (message: RuntimeChannelMessage) => void;
+
+type RuntimeChannelCore = {
+  readonly subscribers: Set<RuntimeChannelSubscriber>;
+  completed: boolean;
+};
+
+function bindInMemoryChannel<R extends AnyEventStreamRoute>(
+  route: R,
+  core: RuntimeChannelCore,
+): EventStreamRouteChannel<R> {
+  let subscriber: RuntimeChannelSubscriber | undefined;
+
+  return {
+    async publish(event, data) {
+      if (core.completed) {
+        throw new Error('Cannot publish to completed channel');
+      }
+      const message: RuntimeChannelMessage = {
+        type: 'event',
+        event,
+        data,
+      };
+      core.subscribers.forEach((handler) => {
+        handler(message);
+      });
+    },
+
+    async complete() {
+      if (core.completed) {
+        throw new Error('Channel already completed');
+      }
+      core.completed = true;
+      core.subscribers.forEach((handler) => {
+        handler({ type: 'complete' });
+      });
+    },
+
+    async *[Symbol.asyncIterator]() {
+      const queue: RuntimeChannelMessage[] = [];
+      let resolve: (() => void) | undefined;
+      subscriber = (message) => {
+        queue.push(message);
+        resolve?.();
+      };
+      core.subscribers.add(subscriber);
+
+      try {
+        while (true) {
+          const message = queue.shift();
+          if (message === undefined) {
+            await new Promise<void>((next) => {
+              resolve = next;
+            });
+            continue;
+          }
+          if (message.type === 'complete') return;
+
+          const parsed = validateEventStreamRouteEvent(
+            route,
+            message.event,
+            message.data,
+          );
+          if (parsed.type === 'invalid') {
+            throw new Error(parsed.message);
+          }
+          yield parsed;
+        }
+      } finally {
+        if (subscriber !== undefined) {
+          core.subscribers.delete(subscriber);
+          subscriber = undefined;
+        }
+      }
+    },
+
+    async [Symbol.asyncDispose]() {
+      if (subscriber !== undefined) {
+        core.subscribers.delete(subscriber);
+        subscriber = undefined;
+      }
+    },
+  };
+}
 
 /**
  * Create an in-memory channel factory
@@ -136,106 +237,17 @@ type Subscriber = (
  * ```
  */
 export function createInMemoryChannelFactory(): EventStreamChannelFactory {
-  const channels = new Map<string, Set<Subscriber>>();
-
-  function getChannelKey(route: AnyEventStreamRoute, args: unknown): string {
-    return `${route.name}:${JSON.stringify(args)}`;
-  }
+  const channelCores = new Map<string, RuntimeChannelCore>();
 
   return {
     get(route, args) {
-      const key = getChannelKey(route, args);
-
-      if (!channels.has(key)) {
-        channels.set(key, new Set());
+      const key = `${route.name}:${stableStringify(args)}`;
+      let core = channelCores.get(key);
+      if (core === undefined) {
+        core = { subscribers: new Set(), completed: false };
+        channelCores.set(key, core);
       }
-
-      const subscribers = channels.get(key)!;
-      let handler: Subscriber | null = null;
-      let isCompleted = false;
-
-      const channel: EventStreamChannel<
-        EventStreamEventTypes,
-        ChannelCompletion<unknown, unknown>
-      > = {
-        async publish(event, data) {
-          if (isCompleted) {
-            throw new Error('Cannot publish to completed channel');
-          }
-          const message: ChannelMessage<
-            EventStreamEventTypes,
-            ChannelCompletion<unknown, unknown>
-          > = {
-            type: 'event',
-            event,
-            data,
-          };
-          subscribers.forEach((h) => h(message));
-        },
-
-        async complete(result) {
-          if (isCompleted) {
-            throw new Error('Channel already completed');
-          }
-          isCompleted = true;
-          const message: ChannelMessage<
-            EventStreamEventTypes,
-            ChannelCompletion<unknown, unknown>
-          > = {
-            type: 'complete',
-            result,
-          };
-          subscribers.forEach((h) => h(message));
-        },
-
-        async *[Symbol.asyncIterator]() {
-          const queue: ChannelMessage<
-            EventStreamEventTypes,
-            ChannelCompletion<unknown, unknown>
-          >[] = [];
-          let resolve: (() => void) | null = null;
-          let done = false;
-
-          handler = (msg) => {
-            queue.push(msg);
-            resolve?.();
-          };
-          subscribers.add(handler);
-
-          try {
-            while (!done) {
-              const msg = queue.shift();
-              if (msg) {
-                if (msg.type === 'event') {
-                  yield { event: msg.event, data: msg.data };
-                } else if (msg.type === 'complete') {
-                  done = true;
-                  return;
-                }
-              } else {
-                await new Promise<void>((r) => {
-                  resolve = r;
-                });
-              }
-            }
-          } finally {
-            if (handler) {
-              subscribers.delete(handler);
-              handler = null;
-            }
-          }
-        },
-
-        async [Symbol.asyncDispose]() {
-          if (handler) {
-            subscribers.delete(handler);
-            handler = null;
-          }
-        },
-      };
-
-      // biome-ignore lint/suspicious/noExplicitAny: Required for flexible typing
-      return channel as any;
+      return bindInMemoryChannel(route, core);
     },
   };
 }
@@ -276,19 +288,13 @@ export function stableStringify(obj: unknown): string {
 /**
  * Extract events type from a channel
  */
-export type ChannelEvents<T> = T extends EventStreamChannel<
-  infer E,
-  ChannelCompletion<unknown, unknown>
->
-  ? E
-  : never;
+export type ChannelEvents<T> =
+  T extends EventStreamChannel<infer E, ChannelCompletion<unknown, unknown>>
+    ? E
+    : never;
 
 /**
  * Extract completion type from a channel
  */
-export type ChannelCompletionType<T> = T extends EventStreamChannel<
-  EventStreamEventTypes,
-  infer C
->
-  ? C
-  : never;
+export type ChannelCompletionType<T> =
+  T extends EventStreamChannel<object, infer C> ? C : never;

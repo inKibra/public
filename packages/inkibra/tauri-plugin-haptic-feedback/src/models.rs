@@ -2,28 +2,6 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum HapticVibratePattern {
-    Short,
-    Medium,
-    Long,
-    Custom(CustomPattern),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CustomPattern {
-    pub durations: Vec<u64>,
-    pub intensities: Vec<f64>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct HapticVibrateRequest {
-    pub pattern: HapticVibratePattern,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub enum ImpactFeedbackStyle {
     Light,
     Medium,
@@ -34,6 +12,20 @@ pub enum ImpactFeedbackStyle {
 #[serde(rename_all = "camelCase")]
 pub struct ImpactFeedbackRequest {
     pub style: ImpactFeedbackStyle,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationFeedbackStyle {
+    Success,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationFeedbackRequest {
+    pub style: NotificationFeedbackStyle,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

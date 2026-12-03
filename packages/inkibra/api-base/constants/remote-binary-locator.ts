@@ -3,8 +3,8 @@ import {
   Brand,
   type BrandRegex,
 } from '@inkibra/observable-cache';
-import type { tags } from 'typia/lib';
-import { MimeType } from './mime-type';
+import type { tags } from 'typia/lib/module';
+import { MimeType, getMimeTypeFromExtension } from './mime-type';
 
 /**
  * @deprecated use RemoteBinaryLocatorRequest and Utils
@@ -40,6 +40,18 @@ export type RemoteBinaryLocatorRequest<
   readonly mediaType: 'media' | 'images' | 'video';
   readonly expires?: string & tags.Format<'date-time'>;
 };
+export function isRemoteBinaryLocatorRequestOf<
+  const TContent extends string,
+  TMime extends MimeType,
+>(
+  request: RemoteBinaryLocatorRequest<string, TMime>,
+  contentType: TContent,
+): request is RemoteBinaryLocatorRequest<TContent, TMime> {
+  return (
+    request.type === `RemoteBinaryLocatorRequest<${contentType}>` &&
+    request.contentType === contentType
+  );
+}
 
 export type RemoteBinaryLocatorAccessTokenPayload<
   Type extends string,
@@ -126,7 +138,18 @@ export namespace RemoteBinaryLocatorUtil {
       case MimeType.AUDIO_WAV:
         return 'wav';
       case MimeType.AUDIO_MP4:
+      case MimeType.AUDIO_MPEG4:
         return 'm4a';
+      case MimeType.AUDIO_WEBM:
+        return 'webm';
+      case MimeType.AUDIO_OGG:
+        return 'ogg';
+      case MimeType.AUDIO_FLAC:
+        return 'flac';
+      case MimeType.AUDIO_AAC:
+        return 'aac';
+      case MimeType.AUDIO_CAF:
+        return 'caf';
       case MimeType.VIDEO_MP4:
         return 'mp4';
       case MimeType.APPLICATION_PDF:
@@ -225,28 +248,37 @@ export namespace RemoteBinaryLocatorUtil {
   >(params: {
     contentType: Type;
     bucket: string;
-    date: string & tags.Format<'date-time'>;
+    date: Date | (string & tags.Format<'date-time'>);
     ownerId: 'system' | ({} & string);
     privacyLevel: 'public' | 'private';
     contentMimeType: TMimeType;
     contentHash: string;
     mediaType: 'media' | 'images' | 'video';
-    expires?: string & tags.Format<'date-time'>;
+    expires?: Date | (string & tags.Format<'date-time'>);
     id?: Brand<'nkfileloc'>;
   }): RemoteBinaryLocatorRequest<Type, TMimeType> {
     return {
       id: params.id ?? Brand.createId2('nkfileloc'),
       type: getTypeString(params.contentType),
       bucket: params.bucket,
-      date: params.date,
+      date: toDateTimeString(params.date),
       ownerId: params.ownerId,
       privacyLevel: params.privacyLevel,
       contentMimeType: params.contentMimeType,
       contentType: params.contentType,
       contentHash: params.contentHash,
       mediaType: params.mediaType,
-      expires: params.expires,
+      expires: params.expires ? toDateTimeString(params.expires) : undefined,
     };
+  }
+
+  function toDateTimeString(
+    date: Date | (string & tags.Format<'date-time'>),
+  ): string & tags.Format<'date-time'> {
+    if (date instanceof Date) {
+      return date.toISOString() as string & tags.Format<'date-time'>;
+    }
+    return date;
   }
 
   export function createSignedRequest<
@@ -278,47 +310,6 @@ export namespace RemoteBinaryLocatorUtil {
       );
     }
     return buildPublicCdnUrl(cdnDomain, request, { signedRequest });
-  }
-
-  /**
-   * Get MIME type from file extension
-   * @param extension - The file extension (without the dot)
-   * @returns The corresponding MIME type or null if not recognized
-   */
-  function getMimeTypeFromExtension(extension: string): MimeType | null {
-    switch (extension.toLowerCase()) {
-      case 'jpg':
-      case 'jpeg':
-        return MimeType.IMAGE_JPEG;
-      case 'png':
-        return MimeType.IMAGE_PNG;
-      case 'webp':
-        return MimeType.IMAGE_WEBP;
-      case 'mp3':
-        return MimeType.AUDIO_MPEG;
-      case 'wav':
-        return MimeType.AUDIO_WAV;
-      case 'm4a':
-        return MimeType.AUDIO_MP4;
-      case 'mp4':
-        return MimeType.VIDEO_MP4;
-      case 'pdf':
-        return MimeType.APPLICATION_PDF;
-      case 'json':
-        return MimeType.APPLICATION_JSON;
-      case 'html':
-        return MimeType.TEXT_HTML;
-      case 'css':
-        return MimeType.TEXT_CSS;
-      case 'js':
-        return MimeType.TEXT_JAVASCRIPT;
-      case 'xml':
-        return MimeType.TEXT_XML;
-      case 'txt':
-        return MimeType.TEXT_PLAIN;
-      default:
-        return null;
-    }
   }
 
   /**
@@ -444,12 +435,12 @@ export namespace RemoteBinaryLocatorUtil {
     }
 
     // Validate that the ID is a valid Brand ID format
-    if (!parsed.id.startsWith('nkfileloc_')) {
+    if (!Brand.idMatchesType(parsed.id, 'nkfileloc')) {
       return null;
     }
 
     return createRequest<Type, TMimeType>({
-      id: parsed.id as Brand<'nkfileloc'>,
+      id: parsed.id,
       contentType: parsed.contentType as Type,
       bucket,
       date: parsed.date as string & tags.Format<'date-time'>,
@@ -477,3 +468,27 @@ export namespace RemoteBinaryLocatorUtil {
 export type ToRemoteBinaryLocator<
   TRequest extends RemoteBinaryLocatorRequest<string, MimeType>,
 > = RemoteBinaryLocator<TRequest['contentMimeType'], TRequest['contentType']>;
+
+/**
+ * Format the content of a `remote-binary-locator` link file from a locator
+ * request. Pure string builder; lives here (next to
+ * {@link RemoteBinaryLocatorRequest}) so lower-layer packages can produce
+ * locator link content without depending on higher-layer packages.
+ */
+export function createRemoteBinaryLocatorLinkContent(args: {
+  locatorRequest: RemoteBinaryLocatorRequest<string>;
+  alt?: string;
+  notes?: string;
+}): string {
+  const lines = [
+    'kind: remote-binary-locator',
+    `locator: ${JSON.stringify(args.locatorRequest)}`,
+  ];
+  if (args.alt) {
+    lines.push(`alt: ${JSON.stringify(args.alt)}`);
+  }
+  if (args.notes) {
+    lines.push(`notes: ${JSON.stringify(args.notes)}`);
+  }
+  return lines.join('\n');
+}

@@ -1,51 +1,28 @@
-/**
- * Auth Backend
- *
- * Authentication API handlers with typed implementations.
- */
-
-import { createBackend } from '@inkibra/denzel-bun';
+import { defineBackend } from '@inkibra/denzel-bun';
 import type { RedisClient } from 'bun';
+import { authRoutes } from '../../api/routes';
 import {
-  getCurrentUserHandlerProvider,
-  loginHandlerProvider,
-  logoutHandlerProvider,
+  createGetCurrentUserHandler,
+  createLoginHandler,
+  createLogoutHandler,
 } from '../handlers/auth-handlers';
 
-// ============================================================================
-// Dependencies
-// ============================================================================
-
 export type AuthBackendDeps = {
-  redis: RedisClient;
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>;
 };
 
-// ============================================================================
-// Create Auth Backend
-// ============================================================================
+export const authBackendDecl = defineBackend({
+  name: 'auth',
+  apiRoutes: authRoutes,
+  handlers: (deps: AuthBackendDeps) => createAuthBackend(deps),
+});
 
-/**
- * Create the auth backend with typed handlers
- *
- * Uses explicit keys (not spread) to preserve type information.
- *
- * Usage:
- * ```typescript
- * const { login } = authBackend.apiHandlers.login.with({});
- * const { getCurrentUser } = authBackend.apiHandlers.getCurrentUser.with({ session });
- * ```
- */
 export function createAuthBackend(deps: AuthBackendDeps) {
-  const backend = createBackend({
+  return {
     apiHandlers: {
-      login: loginHandlerProvider(deps),
-      logout: logoutHandlerProvider(deps),
-      getCurrentUser: getCurrentUserHandlerProvider(deps),
+      login: createLoginHandler(deps),
+      logout: createLogoutHandler(deps),
+      getCurrentUser: createGetCurrentUserHandler(deps),
     },
-  });
-
-  return backend;
+  };
 }
-
-// Type for the auth backend
-export type AuthBackend = ReturnType<typeof createAuthBackend>;

@@ -1,0 +1,516 @@
+{
+  "voltra": {
+    "package": "@use-voltra/ios-client",
+    "version": "2.1.1",
+    "commit": "e060701f167dd82fa2fc075e55252a622396026d",
+    "repository": "https://github.com/callstackincubator/voltra",
+    "tarball": "https://registry.npmjs.org/@use-voltra/ios-client/-/ios-client-2.1.1.tgz",
+    "tarballSha512": "0e26bd2c1f6e1a5fd9e18e895584cb6857b6a018ebf34d8af85ec53f45d932b2fcb0ee91730835533dd21f97a0c781d0e221bd5c0e0c45f2a66b8410d32f57c6",
+    "tarballIntegrity": "sha512-Dia9LB9uGl/Z4Y6JVYTLaFe2oBjr802K+F7FP0XZMrL8sO6Rcwg1Uz3SH5egx4HQ4iG9XA4MRfKma4QQ0y9Xxg=="
+  },
+  "podspec": {
+    "path": "ios/VoltraWidget.podspec",
+    "sourceFileGlobs": [
+      "ui/**/*.swift",
+      "shared/**/*.swift",
+      "target/**/*.swift"
+    ],
+    "expectedSwiftFileCount": 98,
+    "moduleName": "VoltraWidget",
+    "staticFramework": true,
+    "deploymentTarget": "16.4",
+    "swiftVersion": "5.9"
+  },
+  "files": [
+    {
+      "path": "shared/BrotliCompression.swift",
+      "sha256": "2b754c80bb49cbe05c0f1872e85ea6065eed4e97f192f3612ab8c087f833b022",
+      "bytes": 2862
+    },
+    {
+      "path": "shared/ComponentTypeID.swift",
+      "sha256": "0d983f5da9c0c075ca83a7305b38a9e5eddba39d41c91f319ca249ec07bc5cfe",
+      "bytes": 2973
+    },
+    {
+      "path": "shared/Data+hexString.swift",
+      "sha256": "82f138bf6f34a8904115c783ade9aead2e7089fbb6a9dc53b5b8bff0adcdb7cd",
+      "bytes": 180
+    },
+    {
+      "path": "shared/Date+toTimerInterval.swift",
+      "sha256": "d19cd19d3125e004787668318b7ba800b49a9bd0ed7f9858b6c3c8904798c434",
+      "bytes": 832
+    },
+    {
+      "path": "shared/JSONValue.swift",
+      "sha256": "172a6d1ea605736feead49d918d3ab9f5ed97551fd292b4ad793e959431da7cb",
+      "bytes": 3560
+    },
+    {
+      "path": "shared/ShortNames.swift",
+      "sha256": "8588ed739851ecefd88ebcdbe932a09639432d0ea35dbc04ce9da17f5a7ad100",
+      "bytes": 5049
+    },
+    {
+      "path": "shared/VoltraAttributes.swift",
+      "sha256": "17c48ec01d0c510e096fec91f3e7ee9ab98ad3609d408e2807a5576c6d31d8d7",
+      "bytes": 1543
+    },
+    {
+      "path": "shared/VoltraConfig.swift",
+      "sha256": "696a1ef05e5007e0fdaed888ab63a2ed6c61535f5d299abf6287f776bd7e8be8",
+      "bytes": 828
+    },
+    {
+      "path": "shared/VoltraConstants.swift",
+      "sha256": "de7ef201c39098eed530f64eb679073932ccd6c7ffef1afa7c553665d698791d",
+      "bytes": 1889
+    },
+    {
+      "path": "shared/VoltraElement.swift",
+      "sha256": "d2f5bb3d76e6981fd09c62dd353997e77d85de58cb2410db30569969c9482bd5",
+      "bytes": 4661
+    },
+    {
+      "path": "shared/VoltraEvent.swift",
+      "sha256": "e5220781ccc38b295f1ae38f84a5d56f03506dcb2a2ed51682a56b7d54bb93e7",
+      "bytes": 1992
+    },
+    {
+      "path": "shared/VoltraEventBus.swift",
+      "sha256": "6bb2fa2d46575085c1ce37d2857e72945d171785ee26a1deca81db5fecc37e83",
+      "bytes": 2803
+    },
+    {
+      "path": "shared/VoltraImageStore.swift",
+      "sha256": "d303a2cd0587985e942177602264b0c6a681c495b340df27b41e0fdf3a09ba2f",
+      "bytes": 4112
+    },
+    {
+      "path": "shared/VoltraInitialStateLocale.swift",
+      "sha256": "bacc60798ca478c0637a91fa6c345f0b168b8727861043b1df0cad0769c4c72d",
+      "bytes": 1427
+    },
+    {
+      "path": "shared/VoltraInteractionIntent.swift",
+      "sha256": "c70b5100a1cbef8e34569937added0804213922d711241f2848d5c0a1fb0b878",
+      "bytes": 1019
+    },
+    {
+      "path": "shared/VoltraJSRenderer.swift",
+      "sha256": "84b9dbd073a57e130f323c5ca18143844063d2467c633ddcf4cc515a3b7dcad3",
+      "bytes": 8030
+    },
+    {
+      "path": "shared/VoltraKeychainHelper.swift",
+      "sha256": "8d8c54fbcfddf5cee6baad614889b8b8b93911ad820ea4054c411a8c00c5d14c",
+      "bytes": 5541
+    },
+    {
+      "path": "shared/VoltraLiveActivityPayload.swift",
+      "sha256": "7505c3b1d1c09c06a2fe36ed01f8a4e9f16f8fc47e339f3e19c6a1119e76d222",
+      "bytes": 4078
+    },
+    {
+      "path": "shared/VoltraLogger.swift",
+      "sha256": "82843c85294a6027c867a9fcef17e95f85229e4eea40899d319823e92efec251",
+      "bytes": 1207
+    },
+    {
+      "path": "shared/VoltraNode.swift",
+      "sha256": "c016255753c77224acc2434d69b8d572d6e02280d5186922d12c0ed97520b0d1",
+      "bytes": 5191
+    },
+    {
+      "path": "shared/VoltraPayloadMigrator.swift",
+      "sha256": "55ec2bf3986ffba4800fc923ac2a490674bbf4570896e8e4c0654ef2d89a3363",
+      "bytes": 2030
+    },
+    {
+      "path": "shared/VoltraPersistentEventQueue.swift",
+      "sha256": "dee1a88986c02c57af96fc21755297a80b32892cc1046291c3c8fd7c2335ee69",
+      "bytes": 2534
+    },
+    {
+      "path": "shared/VoltraRefreshIntent.swift",
+      "sha256": "8a7649a7a7350327fd49f4f81dcf83e8cf4f792271fe19a025f8b3320ee42ff3",
+      "bytes": 830
+    },
+    {
+      "path": "shared/VoltraRegion.swift",
+      "sha256": "dac8a3887c8af1d8fd49d013f5c89fb99f043b193e840c0db807dd3bbe53ea03",
+      "bytes": 952
+    },
+    {
+      "path": "shared/VoltraWidgetDefaults.swift",
+      "sha256": "fa7c6b19f87f43b7424a013f2ceed753d833115d2477b9ae6f674932ad8710aa",
+      "bytes": 5108
+    },
+    {
+      "path": "shared/VoltraWidgetServerFetcher.swift",
+      "sha256": "75999903d835c8d4ef4fc7d85bbfd15c084f0aeac8285c6be2dac3b85fcacc84",
+      "bytes": 5466
+    },
+    {
+      "path": "target/VoltraClientWidgetRuntime.swift",
+      "sha256": "f62028fccb8f6edea9efd6be53b459279036979c5d6535a44fc7dd979d79295c",
+      "bytes": 14893
+    },
+    {
+      "path": "target/VoltraHomeWidget.swift",
+      "sha256": "e0b1d7223df8b8940fafcac4ae9f82f0d4c4d5f626561ca1ee81f75704104d05",
+      "bytes": 18163
+    },
+    {
+      "path": "target/VoltraWidget.swift",
+      "sha256": "d48f743b3d3515fd65c171d7bf8adcc2f55fb872562441e7138520ee9dc91e89",
+      "bytes": 6001
+    },
+    {
+      "path": "ui/Extensions/View.modifiers.swift",
+      "sha256": "7dcf3d98d973788e1aa30b570f488d618e5660e8442cf963f8a259ca49b8b108",
+      "bytes": 789
+    },
+    {
+      "path": "ui/Extensions/VoltraNode+Parameters.swift",
+      "sha256": "468a301230729715b8149b65de005e02b045b100a406a341b755ad2a1d85c730",
+      "bytes": 781
+    },
+    {
+      "path": "ui/Generated/Parameters/ButtonParameters.swift",
+      "sha256": "f855bee4f958c7562d1544c06003f7e2a4bf9f6a9412e6b253ce3ffcd38939f4",
+      "bytes": 369
+    },
+    {
+      "path": "ui/Generated/Parameters/ChartParameters.swift",
+      "sha256": "9ae6c92e50e59917f604c81f10a07585c6cbef8e417f478939b88078b6e0c867",
+      "bytes": 847
+    },
+    {
+      "path": "ui/Generated/Parameters/CircularProgressViewParameters.swift",
+      "sha256": "dd9de911388ee3b5cf9a6da0ab4ef09eae4104483e1ab76731042e019fbacba8",
+      "bytes": 1919
+    },
+    {
+      "path": "ui/Generated/Parameters/ComponentParameters.swift",
+      "sha256": "d5d5134f7e4833886d20709d3b815b73c643ebdfee22f2b5762c5c85e98d00bc",
+      "bytes": 364
+    },
+    {
+      "path": "ui/Generated/Parameters/DividerParameters.swift",
+      "sha256": "0bff5eb94e740231510a396399d44fd5250d3f047db046b50364b563d811fe74",
+      "bytes": 290
+    },
+    {
+      "path": "ui/Generated/Parameters/GaugeParameters.swift",
+      "sha256": "f366486090989159fb03d316c0cbec6b4ca864875a1f850c9fa67658af0b21d9",
+      "bytes": 1659
+    },
+    {
+      "path": "ui/Generated/Parameters/GlassContainerParameters.swift",
+      "sha256": "5ca265bedde8e4870527c24ce142908f398b799c1d51f3d455a105e5dd9c34cb",
+      "bytes": 395
+    },
+    {
+      "path": "ui/Generated/Parameters/GroupBoxParameters.swift",
+      "sha256": "25f4d5de946164cb19f604a163ba07e0287883f22beb2754072828e0df387441",
+      "bytes": 304
+    },
+    {
+      "path": "ui/Generated/Parameters/HStackParameters.swift",
+      "sha256": "1ecd91c69415bb2ed2daaa18a159c9a1a41f4534966606d6e18c15c922c50c14",
+      "bytes": 1039
+    },
+    {
+      "path": "ui/Generated/Parameters/ImageParameters.swift",
+      "sha256": "1eadc8110abc084f7e59cf14b7856e14831883d4a566aea0e53fd932575da363",
+      "bytes": 1431
+    },
+    {
+      "path": "ui/Generated/Parameters/LabelParameters.swift",
+      "sha256": "e184c4cd7ec1cc19d26f6d6a55f6d903627e4eb926b576c8057dd6fbbd0bb1ed",
+      "bytes": 431
+    },
+    {
+      "path": "ui/Generated/Parameters/LinearGradientParameters.swift",
+      "sha256": "853f6013eb259bc75bcb443a2c37e9436fc4049bf8eefdf7b9464b5bc95cb475",
+      "bytes": 791
+    },
+    {
+      "path": "ui/Generated/Parameters/LinearProgressViewParameters.swift",
+      "sha256": "c05b30196e44f5df92dcb77e338bf6f77e2b80cad5871ee6d8140bfd266c386d",
+      "bytes": 2080
+    },
+    {
+      "path": "ui/Generated/Parameters/LinkParameters.swift",
+      "sha256": "b31f2e2fe65842a73a478f6f9bbfdec132d2ea3a09758a05e0d44797ff9dae13",
+      "bytes": 394
+    },
+    {
+      "path": "ui/Generated/Parameters/MaskParameters.swift",
+      "sha256": "d53fac77d4bf85bbc6830f77f42b70a7d1daa71e22375366c06b65e7a2be99fc",
+      "bytes": 322
+    },
+    {
+      "path": "ui/Generated/Parameters/SpacerParameters.swift",
+      "sha256": "3d20410ff6912740c74ac6a7e367969b82ee5d8fdcda2d81dbebb201bcb4c14a",
+      "bytes": 341
+    },
+    {
+      "path": "ui/Generated/Parameters/SymbolParameters.swift",
+      "sha256": "5efe30c00b1c9286303dfd1fa572beb0348dad82d37d0d4e7ada93f91a369727",
+      "bytes": 1656
+    },
+    {
+      "path": "ui/Generated/Parameters/TextParameters.swift",
+      "sha256": "43969be1b021bb2cb85066871dcab52a7ce1fee0dae0f20811d36418efa3a9f2",
+      "bytes": 451
+    },
+    {
+      "path": "ui/Generated/Parameters/TimerParameters.swift",
+      "sha256": "ea9dc8d74bf99680677c5ff0006a2e880dc82fbdf2cd068b3a89ebde1a571474",
+      "bytes": 1811
+    },
+    {
+      "path": "ui/Generated/Parameters/ToggleParameters.swift",
+      "sha256": "19b33d5a04809bc613618d943dd079d0957f52b2c033f9e8043d145c80694946",
+      "bytes": 631
+    },
+    {
+      "path": "ui/Generated/Parameters/VStackParameters.swift",
+      "sha256": "5840ec6f79e7c267cf0465b30bded4a8623c29b72f31313fb87b903ee5a06da3",
+      "bytes": 1039
+    },
+    {
+      "path": "ui/Generated/Parameters/ViewParameters.swift",
+      "sha256": "23f863fc0017b0f1141b667ab28bb0733d5add46af0a5ee7f29a0210c330191e",
+      "bytes": 338
+    },
+    {
+      "path": "ui/Generated/Parameters/ZStackParameters.swift",
+      "sha256": "db93190fa3a1240f292f13935c38dc0979958c1ad086376723fb2345f671940d",
+      "bytes": 355
+    },
+    {
+      "path": "ui/Helpers/VoltraDeepLinkResolver.swift",
+      "sha256": "e3712e89ef1ae499cae70f941da6a1c8916b61b36e24b641abc55c57ee7abeea",
+      "bytes": 1317
+    },
+    {
+      "path": "ui/Helpers/VoltraProgressDriver.swift",
+      "sha256": "8e394a954ced2b7ea8c62c5a202a8ec2c98d6a01f5a9a959e143186cef3ddbfa",
+      "bytes": 1897
+    },
+    {
+      "path": "ui/Layout/FlexContainerHelper.swift",
+      "sha256": "082b047addc3485be5a57f3d5bb558f918319960fe9d6a7a7a771ab755a57200",
+      "bytes": 3954
+    },
+    {
+      "path": "ui/Layout/VoltraFlexStackLayout.swift",
+      "sha256": "60e03e8640546160b48cc503203a48ec3b174246282c1ce2658653318531f174",
+      "bytes": 14511
+    },
+    {
+      "path": "ui/Protocols/VoltraView.swift",
+      "sha256": "87320000a3ccce8161a2b1d384f488ca849f5a5c2b903662c5ea436c26257c95",
+      "bytes": 750
+    },
+    {
+      "path": "ui/Style/BackgroundValue.swift",
+      "sha256": "5543e49604237d3fac1bf96af123a178555ee6d7be253f9f111a56fdffd08c4f",
+      "bytes": 591
+    },
+    {
+      "path": "ui/Style/CompositeStyle.swift",
+      "sha256": "0bb0932ef6f2d440f862bc8222a756dbc6c9d4e24e3becf72185dd6e15aab182",
+      "bytes": 3141
+    },
+    {
+      "path": "ui/Style/DecorationStyle.swift",
+      "sha256": "72f3bff8011b99a5d0e63f45d5c1d16080ecb1c53bde2004157c56cc0ce2d636",
+      "bytes": 6689
+    },
+    {
+      "path": "ui/Style/FlexEnvironment.swift",
+      "sha256": "357e8b601f787fe1207c0b708a51f153dea4715df12354688b621b1a6d7748e8",
+      "bytes": 793
+    },
+    {
+      "path": "ui/Style/FontVariant.swift",
+      "sha256": "266c57033b419a0851d391085962c168affc4c5bf05e13db36055aba7133d133",
+      "bytes": 111
+    },
+    {
+      "path": "ui/Style/GlassEffect.swift",
+      "sha256": "a4df450db0c1e1c58c4dac86f7fd655506807b93e5b2852528eb48e5c54f2dab",
+      "bytes": 77
+    },
+    {
+      "path": "ui/Style/JSColorParser.swift",
+      "sha256": "81411182453d14d30ab25177d011c0c6546be8d6c6a188311f18904e67921864",
+      "bytes": 16179
+    },
+    {
+      "path": "ui/Style/JSGradientParser.swift",
+      "sha256": "f057fc9f9657ec78e32bcd8e65d94df977158737b884283cc258e6043d06f87a",
+      "bytes": 20074
+    },
+    {
+      "path": "ui/Style/JSStyleParser.swift",
+      "sha256": "bbe88552204c1614236d64013881b19787a0a39bafd623b902d7af560a6d025b",
+      "bytes": 7180
+    },
+    {
+      "path": "ui/Style/LayoutStyle.swift",
+      "sha256": "d826bf763d231e2f79c19c7d554830e1cee887d124a1d0c3735e64026424cd9f",
+      "bytes": 5569
+    },
+    {
+      "path": "ui/Style/Overflow.swift",
+      "sha256": "92363d4c34faa22eeac432c8f13e2a0c212ce0a2fc388aac1c379bcc2815859f",
+      "bytes": 47
+    },
+    {
+      "path": "ui/Style/RenderingStyle.swift",
+      "sha256": "2c0bac79d510a3b100a65562f32294c803a1233b9acf691bba2b5923e54705ce",
+      "bytes": 876
+    },
+    {
+      "path": "ui/Style/StyleConverter.swift",
+      "sha256": "df53996c6bf0e0c732c465b9ce385a7b5e34bc8ec561f506bbed929537b47104",
+      "bytes": 6744
+    },
+    {
+      "path": "ui/Style/TextDecoration.swift",
+      "sha256": "46be9d17df4da6c75d0870c37db937d54ead2596ffc535cb16647e72ad5d5700",
+      "bytes": 149
+    },
+    {
+      "path": "ui/Style/TextStyle.swift",
+      "sha256": "5fe54dd33d876368f8afee5c0ad708cc7ab1c0b0b1e895717d77ca8d5d068025",
+      "bytes": 1527
+    },
+    {
+      "path": "ui/Style/View+applyStyle.swift",
+      "sha256": "641f9e9159f92a5c0aff0af23921bd05871c947af86a76fe81765caf4450121d",
+      "bytes": 1289
+    },
+    {
+      "path": "ui/Views/VoltraButton.swift",
+      "sha256": "7c40f1312d71c92d8db3d290fc0134ceb10fd850353032013221fdff3bf4cf55",
+      "bytes": 1437
+    },
+    {
+      "path": "ui/Views/VoltraChart.swift",
+      "sha256": "55f40b79c1ef83480cc01f5f3a0baa029774809b381551c25f1df93647c8d2fa",
+      "bytes": 31568
+    },
+    {
+      "path": "ui/Views/VoltraCircularProgressView.swift",
+      "sha256": "82e1a62977309c22de7479b0d50e232692ee44abb0746a1cfc80b4b44307d10f",
+      "bytes": 3229
+    },
+    {
+      "path": "ui/Views/VoltraDivider.swift",
+      "sha256": "e893333ba42c0b2b6fce2d4cccc6d53d68ad7ae43ee61f867f646efa36aa5791",
+      "bytes": 302
+    },
+    {
+      "path": "ui/Views/VoltraFlexView.swift",
+      "sha256": "979100ef90d703da8e828b4eb21d62f20f2a10dfadf0d59774e878bf8f9ec6a1",
+      "bytes": 956
+    },
+    {
+      "path": "ui/Views/VoltraGauge.swift",
+      "sha256": "6d3ef4b8bfd18869317ab2accda4efb9e4fd1943fa69778045dce61df60bf2d9",
+      "bytes": 1915
+    },
+    {
+      "path": "ui/Views/VoltraGlassContainer.swift",
+      "sha256": "8f681912ab18576787608d5fcb427dc41b536a3c64bff93a97c086f8b2322304",
+      "bytes": 802
+    },
+    {
+      "path": "ui/Views/VoltraGroupBox.swift",
+      "sha256": "291946085d8097948c6e8db2bfbda6c8d7e74d2eccff2be6abda225fd360300e",
+      "bytes": 525
+    },
+    {
+      "path": "ui/Views/VoltraHStack.swift",
+      "sha256": "0436fe981d02079d831336824aba0fecde0ff7645f6c11e2841e47fbd9d5eafd",
+      "bytes": 2178
+    },
+    {
+      "path": "ui/Views/VoltraImage.swift",
+      "sha256": "55750948c482246025244e4eca663d89f0cf12ab2571e2bb9b593594eabc4534",
+      "bytes": 4564
+    },
+    {
+      "path": "ui/Views/VoltraLabel.swift",
+      "sha256": "7ac45180c142e536ee0e0fb44d8b0f9f48657b8f5a214cca616edde1e94e3bdd",
+      "bytes": 499
+    },
+    {
+      "path": "ui/Views/VoltraLinearGradient.swift",
+      "sha256": "7268e3fad1e99c3205a5b0e15ecfeb957a17c224ceb97ce6a48729be3c0677e0",
+      "bytes": 3848
+    },
+    {
+      "path": "ui/Views/VoltraLinearProgressView.swift",
+      "sha256": "8ba419d7462d0b2c3f2b38719aabf367c98c9084f2cac592b58814a58140b87f",
+      "bytes": 3972
+    },
+    {
+      "path": "ui/Views/VoltraLink.swift",
+      "sha256": "ed7e29c8b93f85bb787ae260a6031dbce71ed842d4be4e297cf6a32d81f1ad61",
+      "bytes": 631
+    },
+    {
+      "path": "ui/Views/VoltraMask.swift",
+      "sha256": "8aed4d5481e552f8823c8fb2f5c0395c78e99015591a8e52d520e2732d5c49b4",
+      "bytes": 518
+    },
+    {
+      "path": "ui/Views/VoltraSpacer.swift",
+      "sha256": "b2fcc7bfa195098d7cabe1acf4cb09dd7d114d3f8d8607c118ac97fb95626b9c",
+      "bytes": 348
+    },
+    {
+      "path": "ui/Views/VoltraSymbol.swift",
+      "sha256": "3d831a38c71ba7766566772b09a58cd211272ade644d39f5af66816e4260006a",
+      "bytes": 4392
+    },
+    {
+      "path": "ui/Views/VoltraText.swift",
+      "sha256": "82f92505b8ffe84b1c22f34e67e6d2a2daddbe56d6633d4ac8e67d31a0d4f354",
+      "bytes": 2589
+    },
+    {
+      "path": "ui/Views/VoltraTimer.swift",
+      "sha256": "e8dcc8102cae2d908e1d5d4b237735d3aaa07dab06a9013324ee73695e6d2039",
+      "bytes": 3881
+    },
+    {
+      "path": "ui/Views/VoltraToggle.swift",
+      "sha256": "a3aec9a10fb3200d01a0541f1b992244305ccae95f3cec45825ca19e56ae0265",
+      "bytes": 1003
+    },
+    {
+      "path": "ui/Views/VoltraVStack.swift",
+      "sha256": "b85e6f78281f2de2a34a0f47bc338764dd2b0a4b5a153589c6003fdfe7b27c79",
+      "bytes": 2093
+    },
+    {
+      "path": "ui/Views/VoltraZStack.swift",
+      "sha256": "8a860fc6271b254fd09444070feb3e20f0a17f50c16612913521a04b5614b6cd",
+      "bytes": 787
+    },
+    {
+      "path": "ui/Voltra.swift",
+      "sha256": "d3d57a7c2e47b36fe7ae8c7a53276bb5e472dd50dde106ad6aa8dad55693a528",
+      "bytes": 2353
+    }
+  ]
+}

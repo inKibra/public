@@ -1,19 +1,69 @@
+import type { AnyApiRoute } from './api-route';
 import type {
-  AppRouteNode,
-  LeafNode,
+  AnyAccCtx,
+  AnyLeafNode,
+  AnySegmentNode,
+  DeferredOutletNode,
   OutletNode,
+  OutletsMap,
+  RoutePagePresentationBase,
   SegmentNode,
+  SegmentsMap,
 } from './app-routes';
-import {
-  type OutletsMap,
-  PARENT,
-  parseNamespacedQuery,
-  type QuerySchema,
-} from './app-routes';
+import { PARENT, parseNamespacedQuery, type QuerySchema } from './app-routes';
+import type { CapabilityDefinitionMap } from './capability';
+import type { AnyContextCodec, ContextCodecMap } from './context-codec';
 
 type Validator<T> = (input: unknown) => { success: boolean; data?: T };
 
 type NamespacedQuery = Record<string, Record<string, unknown>>;
+type MatchedParams = Record<string, unknown>;
+
+function sameRecord(
+  left: Record<string, unknown>,
+  right: Record<string, unknown>,
+): boolean {
+  const leftEntries = Object.entries(left);
+  const rightEntries = Object.entries(right);
+  return (
+    leftEntries.length === rightEntries.length &&
+    leftEntries.every(
+      ([key, value]) =>
+        Object.hasOwn(right, key) && Object.is(value, right[key]),
+    )
+  );
+}
+
+function sameNamespacedQuery(
+  left: NamespacedQuery,
+  right: NamespacedQuery,
+): boolean {
+  const leftEntries = Object.entries(left);
+  const rightEntries = Object.entries(right);
+  return (
+    leftEntries.length === rightEntries.length &&
+    leftEntries.every(([namespace, values]) => {
+      const rightValues = right[namespace];
+      return (
+        Object.hasOwn(right, namespace) &&
+        rightValues !== undefined &&
+        sameRecord(values, rightValues)
+      );
+    })
+  );
+}
+
+export type MatchableAppRouteNode = {
+  readonly __kind: 'appRoute';
+  readonly __ctx: unknown;
+  readonly __page: RoutePagePresentationBase;
+  readonly __outlets: OutletsMap;
+  readonly $paths: unknown;
+  readonly $pages: unknown;
+  readonly __contextCodecs: Record<string, AnyContextCodec>;
+  readonly __contextCodecNames: string[];
+  readonly __public?: boolean;
+};
 
 type MatchContext = {
   pathSegments: string[];
@@ -21,34 +71,165 @@ type MatchContext = {
   basePath?: string;
 };
 
-export type MatchedBranch =
-  | {
-      kind: 'leaf';
-      node: LeafNode<string, any, any>;
-      params: Record<string, string>;
-      query: NamespacedQuery;
-      pattern: string;
-      outletPath: string[];
-    }
-  | {
-      kind: 'segment';
-      node: SegmentNode<string, any, any, any>;
-      params: Record<string, string>;
-      query: NamespacedQuery;
-      pattern: string;
-      outletPath: string[];
-      outlets: Record<string | symbol, MatchedBranch | null>;
-    };
+type ApiRouteMapForMatcher = Record<string, AnyApiRoute>;
+type AnyDeferredOutletNode = DeferredOutletNode<
+  ContextCodecMap,
+  AnyAccCtx,
+  CapabilityDefinitionMap,
+  QuerySchema,
+  SegmentsMap,
+  readonly string[],
+  ApiRouteMapForMatcher
+>;
 
-export type MatchedRoot = {
-  node: AppRouteNode<any, any>;
-  pattern: string;
-  outletPath: string[];
+type MatchableDeferredOutletNode = {
+  readonly __kind: 'deferredOutlet';
+  readonly __config: {
+    readonly deferred: { readonly selectedKeys: readonly string[] };
+  };
+  readonly __segments: SegmentsMap;
 };
 
-export type MatchResult = {
-  root: MatchedRoot | null;
-  outlets: Record<string | symbol, MatchedBranch | null>;
+type DeferredSegmentsFromNode<TNode extends MatchableDeferredOutletNode> =
+  TNode['__segments'];
+export type MatchedDeferred<
+  TNode extends MatchableDeferredOutletNode = AnyDeferredOutletNode,
+> = {
+  kind: 'deferred';
+  node: TNode;
+  config: TNode['__config']['deferred'];
+  outletName: string;
+  outletPath: string[];
+  pattern: string;
+  public: boolean;
+  childMatch: MatchedBranchFromSegments<DeferredSegmentsFromNode<TNode>> | null;
+};
+
+export type MatchedBranchFromNode<TNode> = TNode extends AnyLeafNode
+  ? {
+      kind: 'leaf';
+      node: TNode;
+      params: MatchedParams;
+      query: NamespacedQuery;
+      capabilityDefinitions: CapabilityDefinitionMap;
+      pattern: string;
+      outletPath: string[];
+      public: boolean;
+    }
+  : TNode extends SegmentNode<
+        string,
+        AnyAccCtx,
+        infer TOutlets extends OutletsMap,
+        RoutePagePresentationBase,
+        unknown
+      >
+    ? {
+        kind: 'segment';
+        node: TNode;
+        params: MatchedParams;
+        query: NamespacedQuery;
+        pattern: string;
+        capabilityDefinitions: CapabilityDefinitionMap;
+        outletPath: string[];
+        outlets: MatchedOutlets<TOutlets>;
+        public: boolean;
+      }
+    : TNode extends MatchableDeferredOutletNode
+      ? MatchedDeferred<TNode>
+      : never;
+
+type MatchedOutletFromNode<TNode> =
+  TNode extends OutletNode<
+    AnyAccCtx,
+    CapabilityDefinitionMap,
+    QuerySchema,
+    infer TSegments
+  >
+    ? MatchedBranchFromSegments<TSegments> | null
+    : TNode extends MatchableDeferredOutletNode
+      ? MatchedDeferred<TNode> | null
+      : null;
+
+export type MatchedBranchFromSegments<TSegments> =
+  TSegments extends Record<string, infer TNode>
+    ? MatchedBranchFromNode<TNode>
+    : never;
+
+export type MatchedOutlets<TOutlets> = Record<
+  string | symbol,
+  MatchedBranch | null
+> & {
+  readonly [K in keyof TOutlets]: MatchedOutletFromNode<TOutlets[K]>;
+};
+
+export type MatchedBranch = MatchedBranchFromNode<
+  AnyLeafNode | AnySegmentNode | AnyDeferredOutletNode
+>;
+
+export type MatchedPageBranch = Exclude<MatchedBranch, MatchedDeferred>;
+
+export function isPageBranch(
+  branch: MatchedBranch,
+): branch is MatchedPageBranch {
+  return branch.kind !== 'deferred';
+}
+
+export function isSamePage(
+  incoming: MatchedPageBranch,
+  committed: MatchedPageBranch,
+): boolean {
+  return (
+    incoming.node === committed.node &&
+    sameRecord(incoming.params, committed.params) &&
+    sameNamespacedQuery(incoming.query, committed.query)
+  );
+}
+
+export function outletBranches(
+  outlets: Record<string | symbol, MatchedBranch | null>,
+): MatchedBranch[] {
+  return [
+    ...Object.values(outlets).flatMap((branch) => (branch ? [branch] : [])),
+    ...Object.getOwnPropertySymbols(outlets).flatMap((key) => {
+      const branch = outlets[key];
+      return branch ? [branch] : [];
+    }),
+  ];
+}
+
+export type MatchedRoot = {
+  node: MatchableAppRouteNode;
+  pattern: string;
+  outletPath: string[];
+  public: boolean;
+};
+
+export type MatchRouteShape = {
+  publicPrefix: boolean;
+  executedPatterns: string[];
+  deferredBoundaries: Array<{
+    outletName: string;
+    outletPath: string[];
+    boundaryPattern: string;
+    selectedKeys: readonly string[];
+    descendantPattern: string | null;
+    source: 'executed-public-prefix';
+  }>;
+  policyInspection: {
+    responseCodecKeys: readonly string[];
+  };
+};
+
+export type MatchResult<
+  TTree extends MatchableAppRouteNode | undefined = undefined,
+> = {
+  root: [TTree] extends [MatchableAppRouteNode]
+    ? (MatchedRoot & { node: TTree }) | null
+    : MatchedRoot | null;
+  outlets: [TTree] extends [MatchableAppRouteNode]
+    ? MatchedOutlets<TTree['__outlets']>
+    : Record<string | symbol, MatchedBranch | null>;
+  routeShape: MatchRouteShape;
 };
 
 /**
@@ -58,23 +239,23 @@ export type MatchResult = {
  * - Supports [PARENT] replacement (flattened)
  * - Parallel outlets are matched independently
  */
-export function matchAppRoute<TOutlets extends OutletsMap>(
-  appRoute: AppRouteNode<any, TOutlets>,
+export function matchAppRoute<TTree extends MatchableAppRouteNode>(
+  appRoute: TTree,
   url: URL,
   basePath?: string,
-): MatchResult {
+): MatchResult<TTree> {
   const normalized = stripBase(url.pathname, basePath);
   const pathSegments = splitPath(normalized);
   const searchParams = url.searchParams;
 
   // Check if root has a page (always matches)
-  const hasRootPage =
-    appRoute.__page && (appRoute.__page as { component?: unknown }).component;
-  const root: MatchedRoot | null = hasRootPage
-    ? { node: appRoute, pattern: '', outletPath: [] }
+  const hasRootPage = appRoute.__page.component;
+  const rootPublic = appRoute.__public === true;
+  const root: (MatchedRoot & { node: TTree }) | null = hasRootPage
+    ? { node: appRoute, pattern: '', outletPath: [], public: rootPublic }
     : null;
 
-  const outlets = matchOutlets(
+  const outlets = matchOutlets<TTree['__outlets']>(
     appRoute.__outlets,
     {
       pathSegments,
@@ -84,8 +265,15 @@ export function matchAppRoute<TOutlets extends OutletsMap>(
     {},
     {},
     [],
+    {},
+    rootPublic,
+    '',
   );
-  return { root, outlets };
+  return {
+    root,
+    outlets,
+    routeShape: buildRouteShape(appRoute, root, outlets),
+  } as MatchResult<TTree>;
 }
 
 function stripBase(pathname: string, basePath?: string): string {
@@ -101,13 +289,16 @@ function splitPath(pathname: string): string[] {
   return normalized.split('/');
 }
 
-function matchOutlets(
-  outlets: OutletsMap,
+function matchOutlets<TOutlets extends OutletsMap>(
+  outlets: TOutlets,
   ctx: MatchContext,
-  parentParams: Record<string, string>,
+  parentParams: MatchedParams,
   parentQuery: NamespacedQuery,
   outletPath: string[],
-): Record<string | symbol, MatchedBranch | null> {
+  parentCapabilityDefinitions: CapabilityDefinitionMap = {},
+  inheritedPublic = false,
+  parentPattern = '',
+): MatchedOutlets<TOutlets> {
   const result: Record<string | symbol, MatchedBranch | null> = {};
 
   // 1. Try [PARENT] replacement FIRST - these are "escape hatches" like /new, /edit
@@ -122,6 +313,10 @@ function matchOutlets(
         ctx.searchParams,
       );
       const mergedQuery = { ...parentQuery, ...outletQuery };
+      const capabilityDefinitions = {
+        ...parentCapabilityDefinitions,
+        ...(parentOutlet.__config.providesCapabilities ?? {}),
+      };
       const branch = matchSegments(
         parentOutlet.__segments,
         ctx.pathSegments,
@@ -130,6 +325,9 @@ function matchOutlets(
         '',
         ctx.searchParams,
         [...outletPath, '[PARENT]'],
+        false,
+        capabilityDefinitions,
+        inheritedPublic,
       );
       result[PARENT] = branch;
       if (branch) {
@@ -140,12 +338,48 @@ function matchOutlets(
 
   // 2. Match named outlets
   // If [PARENT] matched, named outlets with dynamic segments won't compete
-  for (const [outletName, rawOutletNode] of Object.entries(outlets)) {
-    const outletNode = rawOutletNode as
-      | OutletNode<any, any, any, any>
-      | undefined;
+  for (const [outletName, outletNode] of Object.entries(outlets)) {
     if (typeof outletName === 'symbol') continue;
-    if (!outletNode || outletNode.__kind !== 'outlet') {
+    if (!outletNode) {
+      result[outletName] = null;
+      continue;
+    }
+    if (outletNode.__kind === 'deferredOutlet') {
+      const outletQuery = buildOutletQuery(
+        outletName,
+        outletNode.__config.querySchema,
+        ctx.searchParams,
+      );
+      const mergedQuery = { ...parentQuery, ...outletQuery };
+      const capabilityDefinitions = {
+        ...parentCapabilityDefinitions,
+        ...(outletNode.__config.providesCapabilities ?? {}),
+      };
+      const childMatch = matchSegments(
+        outletNode.__segments,
+        ctx.pathSegments,
+        parentParams,
+        mergedQuery,
+        '',
+        ctx.searchParams,
+        [...outletPath, outletName],
+        false,
+        capabilityDefinitions,
+        false,
+      );
+      result[outletName] = createMatchedDeferred({
+        node: outletNode,
+        outletName,
+        outletPath: [...outletPath, outletName],
+        pattern: parentPattern,
+        public: inheritedPublic,
+        childMatch: childMatch as MatchedBranchFromSegments<
+          DeferredSegmentsFromNode<typeof outletNode>
+        > | null,
+      });
+      continue;
+    }
+    if (outletNode.__kind !== 'outlet') {
       result[outletName] = null;
       continue;
     }
@@ -158,6 +392,10 @@ function matchOutlets(
 
     // If [PARENT] already matched a literal, skip dynamic-only outlets
     // to avoid `:postId` matching 'new'
+    const capabilityDefinitions = {
+      ...parentCapabilityDefinitions,
+      ...(outletNode.__config.providesCapabilities ?? {}),
+    };
     const branch = matchSegments(
       outletNode.__segments,
       ctx.pathSegments,
@@ -167,26 +405,49 @@ function matchOutlets(
       ctx.searchParams,
       [...outletPath, outletName],
       parentMatched, // Pass flag to skip dynamic-only matches
+      capabilityDefinitions,
+      inheritedPublic,
     );
     result[outletName] = branch;
   }
 
-  return result;
+  return result as MatchedOutlets<TOutlets>;
 }
 
-function matchSegments(
-  segments: Record<
-    string,
-    LeafNode<any, any, any> | SegmentNode<any, any, any, any>
-  >,
+function createMatchedDeferred<
+  TNode extends MatchableDeferredOutletNode,
+>(args: {
+  node: TNode;
+  outletName: string;
+  outletPath: string[];
+  pattern: string;
+  public: boolean;
+  childMatch: MatchedBranchFromSegments<DeferredSegmentsFromNode<TNode>> | null;
+}): MatchedDeferred<TNode> {
+  return {
+    kind: 'deferred',
+    node: args.node,
+    config: args.node.__config.deferred,
+    outletName: args.outletName,
+    outletPath: args.outletPath,
+    pattern: args.pattern,
+    public: args.public,
+    childMatch: args.childMatch,
+  };
+}
+
+function matchSegments<TSegments extends SegmentsMap>(
+  segments: TSegments,
   pathSegments: string[],
-  parentParams: Record<string, string>,
+  parentParams: MatchedParams,
   parentQuery: NamespacedQuery,
   basePattern: string,
   searchParams: URLSearchParams,
   outletPath: string[],
   skipDynamicOnly = false, // If true, only match literals (used when [PARENT] already matched)
-): MatchedBranch | null {
+  capabilityDefinitions: CapabilityDefinitionMap = {},
+  inheritedPublic = false,
+): MatchedBranchFromSegments<TSegments> | null {
   // Sort segments: literals first, then dynamics
   // This ensures '/new' matches before '/:id' within the same outlet
   const sortedSegments = Object.entries(segments).sort(([, a], [, b]) => {
@@ -198,6 +459,21 @@ function matchSegments(
   });
 
   for (const [, node] of sortedSegments) {
+    if (node.__kind === 'leaf' && node.path === '') {
+      if (pathSegments.length !== 0) continue;
+
+      return {
+        kind: 'leaf',
+        node,
+        params: parentParams,
+        query: parentQuery,
+        pattern: basePattern,
+        outletPath,
+        capabilityDefinitions,
+        public: inheritedPublic || node.__public === true,
+      } as MatchedBranchFromSegments<TSegments>;
+    }
+
     const pathPiece = pathSegments[0];
     if (pathPiece === undefined) continue;
 
@@ -209,7 +485,9 @@ function matchSegments(
 
     if (!segmentMatches(node.path, pathPiece)) continue;
 
-    const nextParams = addParam(node.path, parentParams, pathPiece);
+    const parsed = addParam(node, parentParams, pathPiece);
+    if (!parsed.matched) continue;
+    const nextParams = parsed.params;
     const pattern = `${basePattern}/${node.path}`;
     const remaining = pathSegments.slice(1);
 
@@ -224,11 +502,14 @@ function matchSegments(
         query: parentQuery,
         pattern,
         outletPath,
-      };
+        capabilityDefinitions,
+        public: inheritedPublic || node.__public === true,
+      } as MatchedBranchFromSegments<TSegments>;
     }
 
     // segment - always match if the segment itself matches
     // Child outlets may or may not have matches for remaining segments, and that's fine.
+    const currentPublic = inheritedPublic || node.__public === true;
     const childOutlets = matchOutlets(
       node.__outlets,
       {
@@ -239,6 +520,9 @@ function matchSegments(
       nextParams,
       parentQuery,
       outletPath,
+      capabilityDefinitions,
+      currentPublic,
+      pattern,
     );
 
     return {
@@ -248,8 +532,10 @@ function matchSegments(
       query: parentQuery,
       pattern,
       outletPath,
+      capabilityDefinitions,
       outlets: childOutlets,
-    };
+      public: currentPublic,
+    } as MatchedBranchFromSegments<TSegments>;
   }
 
   return null;
@@ -260,14 +546,32 @@ function segmentMatches(pattern: string, value: string): boolean {
   return pattern === value;
 }
 
+type ParsedParams =
+  | { readonly matched: true; readonly params: MatchedParams }
+  | { readonly matched: false };
+
 function addParam(
-  pattern: string,
-  params: Record<string, string>,
-  value: string,
-): Record<string, string> {
-  if (!pattern.startsWith(':')) return params;
-  const name = pattern.slice(1);
-  return { ...params, [name]: value };
+  node: AnyLeafNode | AnySegmentNode,
+  params: MatchedParams,
+  wireValue: string,
+): ParsedParams {
+  if (!node.path.startsWith(':')) {
+    return { matched: true, params };
+  }
+
+  const name = node.path.slice(1);
+  const validation = node.__segment?.schema?.param(wireValue);
+  if (validation && validation.success === false) {
+    return { matched: false };
+  }
+
+  return {
+    matched: true,
+    params: {
+      ...params,
+      [name]: validation ? validation.data : wireValue,
+    },
+  };
 }
 
 function buildOutletQuery(
@@ -275,10 +579,9 @@ function buildOutletQuery(
   schema: QuerySchema | undefined,
   searchParams: URLSearchParams,
 ): NamespacedQuery {
+  if (!schema) return {};
   const namespaced = parseNamespacedQuery(searchParams);
   const raw = namespaced[namespace] ?? {};
-  if (!schema) return { [namespace]: raw };
-
   const validated: Record<string, unknown> = {};
   for (const [key, validator] of Object.entries(schema)) {
     const val = raw[key];
@@ -289,6 +592,77 @@ function buildOutletQuery(
     }
   }
   return { [namespace]: validated };
+}
+
+function buildRouteShape(
+  appRoute: MatchableAppRouteNode,
+  root: MatchedRoot | null,
+  outlets: Record<string | symbol, MatchedBranch | null>,
+): MatchRouteShape {
+  const executedPatterns: string[] = [];
+  const deferredBoundaries: MatchRouteShape['deferredBoundaries'] = [];
+  let matchedLoci = 0;
+  let allExecutedPublic = true;
+
+  if (root) {
+    matchedLoci += 1;
+    executedPatterns.push(root.pattern);
+    allExecutedPublic = root.public;
+  }
+
+  const visitBranch = (branch: MatchedBranch): void => {
+    matchedLoci += 1;
+    allExecutedPublic = allExecutedPublic && branch.public;
+    executedPatterns.push(branch.pattern);
+
+    if (branch.kind === 'deferred') {
+      deferredBoundaries.push({
+        outletName: branch.outletName,
+        outletPath: branch.outletPath,
+        boundaryPattern: branch.pattern,
+        selectedKeys: branch.config.selectedKeys,
+        descendantPattern: branch.childMatch?.pattern ?? null,
+        source: 'executed-public-prefix',
+      });
+      return;
+    }
+
+    if (branch.kind === 'segment') {
+      visitOutlets(branch.outlets);
+    }
+  };
+
+  const visitOutlets = (
+    activeOutlets: Record<string | symbol, MatchedBranch | null>,
+  ): void => {
+    for (const branch of Object.values(activeOutlets)) {
+      if (branch) visitBranch(branch);
+    }
+    for (const symbolKey of Object.getOwnPropertySymbols(activeOutlets)) {
+      const branch = activeOutlets[symbolKey];
+      if (branch) visitBranch(branch);
+    }
+  };
+
+  visitOutlets(outlets);
+
+  return {
+    publicPrefix: matchedLoci > 0 && allExecutedPublic,
+    executedPatterns,
+    deferredBoundaries,
+    policyInspection: {
+      responseCodecKeys: responseCodecKeys(appRoute),
+    },
+  };
+}
+
+function responseCodecKeys(
+  node: { __contextCodecs?: Record<string, { scope?: string }> } | undefined,
+): readonly string[] {
+  if (!node?.__contextCodecs) return [];
+  return Object.entries(node.__contextCodecs)
+    .filter(([, codec]) => codec.scope === 'response')
+    .map(([codecKey]) => codecKey);
 }
 
 // ---------------------------------------------------------------------------
@@ -346,6 +720,13 @@ function extractSchemasFromBranch(
   // Since the branch itself doesn't carry the schema, we mark the outlet path as active
   // The actual schema validation happens in filterQueryParams using the route tree
   result[outletPath] = undefined; // Mark as active (schema lookup happens separately)
+
+  if (branch.kind === 'deferred') {
+    if (branch.childMatch) {
+      extractSchemasFromBranch(branch.childMatch, outletPath, result);
+    }
+    return;
+  }
 
   // Recurse into child outlets for segments
   if (branch.kind === 'segment') {
@@ -437,6 +818,13 @@ function collectOutletPaths(
   paths: Set<string>,
 ): void {
   paths.add(currentPath);
+
+  if (branch.kind === 'deferred') {
+    if (branch.childMatch) {
+      collectOutletPaths(branch.childMatch, currentPath, paths);
+    }
+    return;
+  }
 
   if (branch.kind === 'segment') {
     for (const [childKey, childBranch] of Object.entries(branch.outlets)) {

@@ -50,6 +50,9 @@ import { chatMessagesRoute } from '../api/streams';
 
 // Loader schemas (reuse existing validators)
 import {
+  boardIdPathSchema,
+  channelIdPathSchema,
+  postIdPathSchema,
   validateBlogPostLoaderResponse,
   validateBlogPostsLoaderResponse,
   validateBoardLoaderResponse,
@@ -103,7 +106,9 @@ const channelDetailLoaderSchema = defineLoaderSchema({
   error: validateLoaderError,
 });
 
-export const appRoutes = createAppRouteTree({ session: SessionCodec })
+export const appRoutes = createAppRouteTree({
+  session: SessionCodec,
+})
   .api({
     login: loginRoute,
     logout: logoutRoute,
@@ -174,7 +179,7 @@ export const appRoutes = createAppRouteTree({ session: SessionCodec })
         .outlets((o2) => ({
           main: o2.outlet('main').segments((s2) => ({
             [':channelId']: s2
-              .leaf(':channelId')
+              .leaf(':channelId', { schema: channelIdPathSchema })
               .api({
                 getChannel: getChannelRoute,
                 getMessages: getMessagesRoute,
@@ -255,7 +260,7 @@ export const appRoutes = createAppRouteTree({ session: SessionCodec })
           // Parallel main outlet for board detail
           main: o2.outlet('main').segments((s2) => ({
             [':boardId']: s2
-              .leaf(':boardId')
+              .leaf(':boardId', { schema: boardIdPathSchema })
               .api({
                 getBoard: getBoardRoute,
                 createBoard: createBoardRoute,
@@ -319,7 +324,7 @@ export const appRoutes = createAppRouteTree({ session: SessionCodec })
           // Main outlet for post detail (component expects 'main')
           main: o2.outlet('main').segments((s2) => ({
             [':postId']: s2
-              .leaf(':postId')
+              .leaf(':postId', { schema: postIdPathSchema })
               .api({
                 getBlogPost: getBlogPostRoute,
                 createBlogPost: createBlogPostRoute,

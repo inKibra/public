@@ -1,0 +1,2 @@
+# A run of drills/gitspace.ts writes its results into its --dir, outside the repository.
+results.json

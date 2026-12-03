@@ -7,18 +7,30 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { EventStreamEventTypes } from '../constants/event-stream';
 import type { EventStreamBus } from './event-stream-bus';
 import type {
-  EventStreamHandlerArguments,
-  EventStreamRoute,
-  EventStreamRouteNamedTypes,
+  AnyEventStreamRoute,
+  EventStreamRouteArgs,
+  EventStreamRouteCompletion,
+  EventStreamRouteCompletionData,
+  EventStreamRouteCompletionError,
+  EventStreamRouteEventTypes,
 } from './event-stream-route';
 import type { Result } from './result';
+
+function shouldDebugEventStreamHooks(): boolean {
+  try {
+    return globalThis.localStorage?.getItem('inkibraEventStreamDebug') === '1';
+  } catch {
+    return false;
+  }
+}
 
 // ============================================================================
 // EventStream Handler Type
 // ============================================================================
+
+declare const EVENT_STREAM_HANDLER_CONTRACT: unique symbol;
 
 /**
  * EventStream handler - passed to components via props
@@ -26,30 +38,43 @@ import type { Result } from './result';
  * Contains everything needed to get a bus for a specific route.
  * Pre-bound to the route and base URL via FetchProvider.
  */
-export type EventStreamHandler<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
-> = {
-  /** Route name */
-  name: RouteTypes['Name'];
-  /** Get a bus for the given args (creates connection or reuses existing) */
+type EventStreamHandlerContract<R extends AnyEventStreamRoute> = {
+  readonly args: EventStreamRouteArgs<R>;
+  readonly events: EventStreamRouteEventTypes<R>;
+  readonly completionData: EventStreamRouteCompletionData<R>;
+  readonly completionError: EventStreamRouteCompletionError<R>;
+};
+
+export type EventStreamHandler<R extends AnyEventStreamRoute> = {
+  /** Compile-time contract; no owner route instance crosses the client boundary. */
+  readonly [EVENT_STREAM_HANDLER_CONTRACT]?: EventStreamHandlerContract<R>;
+  readonly name: R['name'];
+  /** Get a validated shared bus for the route-derived arguments. */
   getBus: (
-    args: EventStreamHandlerArguments<Path, RouteTypes>,
+    args: EventStreamRouteArgs<R>,
     ctx?: Record<string, unknown>,
   ) => EventStreamBus<
-    RouteTypes['EventTypes'],
-    RouteTypes['CompletionData'],
-    RouteTypes['CompletionError']
+    EventStreamRouteEventTypes<R>,
+    EventStreamRouteCompletionData<R>,
+    EventStreamRouteCompletionError<R>
   >;
 };
 
 /**
  * Any EventStream handler (for generic constraints)
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic constraints
-export type AnyEventStreamHandler = EventStreamHandler<string, any>;
+export type AnyEventStreamHandler = EventStreamHandler<AnyEventStreamRoute>;
 
 // ============================================================================
+
+type EventStreamHandlerContractFromHandler<H extends AnyEventStreamHandler> =
+  NonNullable<H[typeof EVENT_STREAM_HANDLER_CONTRACT]>;
+
+type EventStreamHandlerArgs<H extends AnyEventStreamHandler> =
+  EventStreamHandlerContractFromHandler<H>['args'];
+
+type EventStreamHandlerEvents<H extends AnyEventStreamHandler> =
+  EventStreamHandlerContractFromHandler<H>['events'];
 // Types
 // ============================================================================
 
@@ -57,11 +82,7 @@ export type AnyEventStreamHandler = EventStreamHandler<string, any>;
  * EventStream connection status
  */
 export type EventStreamStatus =
-  | 'disconnected'
-  | 'connecting'
-  | 'connected'
-  | 'completed'
-  | 'error';
+  'disconnected' | 'connecting' | 'connected' | 'completed' | 'error';
 
 /**
  * EventStream error type
@@ -75,66 +96,39 @@ export type EventStreamError = {
 /**
  * Event handlers for EventStream
  */
-export type EventStreamEventHandlers<
-  TEventTypes extends EventStreamEventTypes,
-> = {
+export type EventStreamEventHandlers<TEventTypes extends object> = {
   [K in keyof TEventTypes]?: (data: TEventTypes[K]) => void;
 };
 
 /**
- * Args for EventStream hooks
- * - Provided value: auto-connect with these args
- * - null: wait, don't connect yet
- * - undefined: imperative mode, must call connect()
+ * Args for EventStream hooks.
+ * A value auto-connects, null waits, and undefined enables imperative mode.
  */
-export type EventStreamArgsOption<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
-> = EventStreamHandlerArguments<Path, RouteTypes> | null | undefined;
+export type EventStreamArgsOption<R extends AnyEventStreamRoute> =
+  EventStreamRouteArgs<R> | null | undefined;
 
 // ============================================================================
 // useEventStream - Low-level EventStream Hook
 // ============================================================================
 
-/**
- * Return type for useEventStream
- */
-export type UseEventStreamReturn<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
-> = {
-  /** Connection status */
+/** Return type for the route-derived EventStream hook. */
+export type UseEventStreamReturn<R extends AnyEventStreamRoute> = {
   status: EventStreamStatus;
-  /** Last error (if any) */
   error: EventStreamError | undefined;
-  /** Completion result (if stream completed) */
-  result:
-    | Result<RouteTypes['CompletionData'], RouteTypes['CompletionError']>
-    | undefined;
-  /** Disconnect from stream */
+  result: EventStreamRouteCompletion<R> | undefined;
   disconnect: () => void;
-  /** Connect to stream (only available if args was undefined) */
-  connect?: (args: EventStreamHandlerArguments<Path, RouteTypes>) => void;
+  connect?: (args: EventStreamRouteArgs<R>) => void;
 };
 
 /**
  * Options for useEventStream
  */
-export type UseEventStreamOptions<TEventTypes extends EventStreamEventTypes> = {
-  /** Event handlers */
-  handlers: EventStreamEventHandlers<TEventTypes>;
-  /** Base URL for EventStream endpoint */
-  baseUrl: string;
-  /** Authorization token (passed in query) */
-  authorization?: string;
-  /** Retry on disconnect */
+export type UseEventStreamOptions<R extends AnyEventStreamRoute> = {
+  handlers: EventStreamEventHandlers<EventStreamRouteEventTypes<R>>;
   autoRetry?: boolean;
-  /** Retry delay in ms */
   retryDelayMs?: number;
-  /** Max retries before giving up */
   maxRetries?: number;
-  /** Callback when stream completes */
-  onComplete?: (result: Result<unknown, unknown>) => void;
+  onComplete?: (result: EventStreamRouteCompletion<R>) => void;
 };
 
 /**
@@ -183,219 +177,111 @@ export type UseEventStreamOptions<TEventTypes extends EventStreamEventTypes> = {
  * // Later: connect({ pathParams: { renderJobId: '123' }, pathQuery: {} });
  * ```
  */
-export function useEventStream<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
->(
-  route: EventStreamRoute<Path, RouteTypes>,
-  args: EventStreamArgsOption<Path, RouteTypes>,
-  options: UseEventStreamOptions<RouteTypes['EventTypes']>,
-): UseEventStreamReturn<Path, RouteTypes> {
+export function useEventStream<R extends AnyEventStreamRoute>(
+  handler: EventStreamHandler<R>,
+  args: EventStreamArgsOption<R>,
+  options: UseEventStreamOptions<R>,
+): UseEventStreamReturn<R> {
   const {
     handlers,
-    baseUrl,
-    authorization,
     autoRetry = true,
     retryDelayMs = 3000,
     maxRetries = 5,
     onComplete,
   } = options;
-
   const [status, setStatus] = useState<EventStreamStatus>('disconnected');
-  const [error, setError] = useState<EventStreamError | undefined>(undefined);
-  const [result, setResult] = useState<
-    | Result<RouteTypes['CompletionData'], RouteTypes['CompletionError']>
-    | undefined
-  >(undefined);
-
-  const eventSourceRef = useRef<EventSource | null>(null);
+  const [error, setError] = useState<EventStreamError | undefined>();
+  const [result, setResult] = useState<EventStreamRouteCompletion<R>>();
+  const unsubscribersRef = useRef<Array<() => void>>([]);
   const retriesRef = useRef(0);
   const handlersRef = useRef(handlers);
+  /**
+   * The handler is read through a ref so its object identity is not a reconnect
+   * dependency: a caller that builds the handler inline would otherwise tear the
+   * stream down and reopen it on every render. The route name below carries the
+   * dependency, and it is what the bus is keyed by.
+   */
+  const handlerRef = useRef(handler);
   const onCompleteRef = useRef(onComplete);
   const isMountedRef = useRef(true);
-
-  // Keep refs updated
+  const argsRef = useRef(args);
+  argsRef.current = args;
+  const argsKey = stableSerialize(args);
   handlersRef.current = handlers;
+  handlerRef.current = handler;
   onCompleteRef.current = onComplete;
 
-  // Close connection
   const disconnect = useCallback(() => {
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close();
-      eventSourceRef.current = null;
-    }
-    if (isMountedRef.current) {
-      setStatus('disconnected');
-    }
+    for (const unsubscribe of unsubscribersRef.current) unsubscribe();
+    unsubscribersRef.current = [];
+    if (isMountedRef.current) setStatus('disconnected');
   }, []);
 
-  // Connect to EventStream
   const connectImpl = useCallback(
-    (connectArgs: EventStreamHandlerArguments<Path, RouteTypes>) => {
-      // Close existing connection
+    (connectArgs: EventStreamRouteArgs<R>) => {
       disconnect();
-
-      const path = route.constructPath({
-        ...connectArgs,
-        authorization,
-      });
-      const url = `${baseUrl}${path}`;
-
       if (isMountedRef.current) {
         setStatus('connecting');
         setError(undefined);
         setResult(undefined);
       }
 
-      const eventSource = new EventSource(url);
-      eventSourceRef.current = eventSource;
-
-      eventSource.onopen = () => {
-        if (isMountedRef.current) {
-          setStatus('connected');
-          retriesRef.current = 0;
-        }
-      };
-
-      eventSource.onerror = () => {
-        if (!isMountedRef.current) return;
-
-        setStatus('error');
-        setError({
-          type: 'connection',
-          message: 'EventStream connection error',
-        });
-
-        eventSource.close();
-        eventSourceRef.current = null;
-
-        // Auto-retry logic
-        if (autoRetry && retriesRef.current < maxRetries) {
-          retriesRef.current++;
-          setTimeout(() => {
-            if (isMountedRef.current) {
-              connectImpl(connectArgs);
+      const bus = handlerRef.current.getBus(connectArgs);
+      const unsubscribers: Array<() => void> = [];
+      unsubscribers.push(
+        bus.onStatus((nextStatus) => {
+          if (!isMountedRef.current || nextStatus === 'disconnected') return;
+          setStatus(nextStatus);
+          if (nextStatus === 'connected') retriesRef.current = 0;
+          if (nextStatus === 'error') {
+            setError({
+              type: 'connection',
+              message: 'EventStream connection or wire validation error',
+            });
+            if (autoRetry && retriesRef.current < maxRetries) {
+              retriesRef.current++;
+              setTimeout(() => {
+                if (isMountedRef.current) connectImpl(connectArgs);
+              }, retryDelayMs);
             }
-          }, retryDelayMs);
-        }
-      };
-
-      // Set up event listeners for each handler
-      for (const [eventType, handler] of Object.entries(handlersRef.current)) {
-        if (handler) {
-          eventSource.addEventListener(eventType, (event) => {
-            try {
-              const data = JSON.parse((event as MessageEvent).data);
-              (handler as (data: unknown) => void)(data);
-            } catch (parseError) {
-              if (isMountedRef.current) {
-                setError({
-                  type: 'parse',
-                  message: `Failed to parse event: ${eventType}`,
-                  cause: parseError,
-                });
-              }
-            }
-          });
+          }
+        }),
+      );
+      unsubscribers.push(
+        bus.onComplete((completion) => {
+          if (!isMountedRef.current) return;
+          setResult(completion);
+          onCompleteRef.current?.(completion);
+        }),
+      );
+      for (const eventName of Object.keys(handlersRef.current) as Array<
+        keyof EventStreamRouteEventTypes<R>
+      >) {
+        const eventHandler = handlersRef.current[eventName];
+        if (eventHandler) {
+          unsubscribers.push(bus.subscribe(eventName, eventHandler));
         }
       }
-
-      // Handle completion events
-      eventSource.addEventListener('__complete', (event) => {
-        try {
-          const completionResult = JSON.parse((event as MessageEvent).data);
-          if (isMountedRef.current) {
-            setResult(completionResult);
-            setStatus('completed');
-            onCompleteRef.current?.(completionResult);
-          }
-          eventSource.close();
-          eventSourceRef.current = null;
-        } catch (parseError) {
-          if (isMountedRef.current) {
-            setError({
-              type: 'parse',
-              message: 'Failed to parse completion event',
-              cause: parseError,
-            });
-          }
-        }
-      });
-
-      eventSource.addEventListener('__error', (event) => {
-        try {
-          const completionResult = JSON.parse((event as MessageEvent).data);
-          if (isMountedRef.current) {
-            setResult(completionResult);
-            setStatus('error');
-            onCompleteRef.current?.(completionResult);
-          }
-          eventSource.close();
-          eventSourceRef.current = null;
-        } catch (parseError) {
-          if (isMountedRef.current) {
-            setError({
-              type: 'parse',
-              message: 'Failed to parse error event',
-              cause: parseError,
-            });
-          }
-        }
-      });
+      unsubscribersRef.current = unsubscribers;
     },
-    [
-      route,
-      baseUrl,
-      authorization,
-      autoRetry,
-      retryDelayMs,
-      maxRetries,
-      disconnect,
-    ],
+    [handler.name, disconnect, autoRetry, retryDelayMs, maxRetries],
   );
 
-  // Effect for auto-connect mode (when args is provided)
   useEffect(() => {
     isMountedRef.current = true;
-
-    // If args is null (wait mode), don't connect
-    if (args === null) {
-      return;
+    const currentArgs = argsRef.current;
+    if (currentArgs !== null && currentArgs !== undefined) {
+      connectImpl(currentArgs);
     }
-
-    // If args is undefined (imperative mode), don't auto-connect
-    if (args === undefined) {
-      return;
-    }
-
-    // Auto-connect with provided args
-    connectImpl(args);
-
     return () => {
       isMountedRef.current = false;
       disconnect();
     };
-  }, [args, connectImpl, disconnect]);
+  }, [argsKey, connectImpl, disconnect]);
 
-  // Return with or without connect function based on mode
-  if (args === undefined) {
-    // Imperative mode - include connect function
-    return {
-      status,
-      error,
-      result,
-      disconnect,
-      connect: connectImpl,
-    };
-  }
-
-  // Auto-connect or wait mode - no connect function
-  return {
-    status,
-    error,
-    result,
-    disconnect,
-  };
+  return args === undefined
+    ? { status, error, result, disconnect, connect: connectImpl }
+    : { status, error, result, disconnect };
 }
 
 // ============================================================================
@@ -405,9 +291,7 @@ export function useEventStream<
 /**
  * Reducer action for EventStream events
  */
-export type EventStreamReducerAction<
-  TEventTypes extends EventStreamEventTypes,
-> = {
+export type EventStreamReducerAction<TEventTypes extends object> = {
   [K in keyof TEventTypes]: {
     type: K;
     data: TEventTypes[K];
@@ -417,10 +301,10 @@ export type EventStreamReducerAction<
 /**
  * Reducer function for EventStream state
  */
-export type EventStreamReducerFn<
-  TState,
-  TEventTypes extends EventStreamEventTypes,
-> = (state: TState, action: EventStreamReducerAction<TEventTypes>) => TState;
+export type EventStreamReducerFn<TState, TEventTypes extends object> = (
+  state: TState,
+  action: EventStreamReducerAction<TEventTypes>,
+) => TState;
 
 /**
  * Completion reducer function
@@ -438,22 +322,15 @@ export type EventStreamCompletionReducerFn<
  * Return type for useEventStreamReducer
  */
 export type UseEventStreamReducerReturn<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
+  R extends AnyEventStreamRoute,
   TState,
 > = {
-  /** Current state */
   data: TState;
-  /** Connection status */
   status: EventStreamStatus;
-  /** Last error (if any) */
   error: EventStreamError | undefined;
-  /** Disconnect from stream */
   disconnect: () => void;
-  /** Reset state to initial value */
   resetState: () => void;
-  /** Connect to stream (only available if args was undefined) */
-  connect?: (args: EventStreamHandlerArguments<Path, RouteTypes>) => void;
+  connect?: (args: EventStreamRouteArgs<R>) => void;
 };
 
 /**
@@ -461,21 +338,19 @@ export type UseEventStreamReducerReturn<
  */
 export type EventStreamReducerConfig<
   TState,
-  TEventTypes extends EventStreamEventTypes,
+  TEventTypes extends object,
   TCompletionData,
   TCompletionError,
 > = {
-  /** Initial state */
   initialData: TState;
-  /** Reducer for completion result */
+  reducers: {
+    [K in keyof TEventTypes]?: (state: TState, data: TEventTypes[K]) => TState;
+  };
   onComplete?: EventStreamCompletionReducerFn<
     TState,
     TCompletionData,
     TCompletionError
   >;
-} & {
-  /** Event reducers - one for each event type */
-  [K in keyof TEventTypes]?: (state: TState, data: TEventTypes[K]) => TState;
 };
 
 /**
@@ -513,91 +388,54 @@ export type EventStreamReducerConfig<
  * );
  * ```
  */
-export function useEventStreamReducer<
-  Path extends string,
-  RouteTypes extends EventStreamRouteNamedTypes<Path>,
-  TState,
->(
-  route: EventStreamRoute<Path, RouteTypes>,
+export function useEventStreamReducer<R extends AnyEventStreamRoute, TState>(
+  handler: EventStreamHandler<R>,
   config: EventStreamReducerConfig<
     TState,
-    RouteTypes['EventTypes'],
-    RouteTypes['CompletionData'],
-    RouteTypes['CompletionError']
+    EventStreamRouteEventTypes<R>,
+    EventStreamRouteCompletionData<R>,
+    EventStreamRouteCompletionError<R>
   >,
-  args: EventStreamArgsOption<Path, RouteTypes>,
-  options: Omit<
-    UseEventStreamOptions<RouteTypes['EventTypes']>,
-    'handlers' | 'onComplete'
-  >,
-): UseEventStreamReducerReturn<Path, RouteTypes, TState> {
-  const {
-    initialData,
-    onComplete: onCompleteReducer,
-    ...eventReducers
-  } = config;
-
+  args: EventStreamArgsOption<R>,
+  options: Omit<UseEventStreamOptions<R>, 'handlers' | 'onComplete'>,
+): UseEventStreamReducerReturn<R, TState> {
+  const { initialData, reducers, onComplete: onCompleteReducer } = config;
   const [state, setState] = useState<TState>(initialData);
-  const eventReducersRef = useRef(eventReducers);
+  const eventReducersRef = useRef(reducers);
   const onCompleteReducerRef = useRef(onCompleteReducer);
-
-  // Keep refs updated
-  eventReducersRef.current = eventReducers;
+  eventReducersRef.current = reducers;
   onCompleteReducerRef.current = onCompleteReducer;
 
-  // Create handlers for all event types
-  const handleEvent = useCallback((eventType: string, data: unknown) => {
-    setState((prev) => {
-      const reducer =
-        eventReducersRef.current[
-          eventType as keyof typeof eventReducersRef.current
-        ];
-      if (reducer) {
-        return (reducer as (state: TState, data: unknown) => TState)(
-          prev,
-          data,
-        );
-      }
-      return prev;
-    });
-  }, []);
+  const eventHandlers: EventStreamEventHandlers<EventStreamRouteEventTypes<R>> =
+    {};
+  for (const eventName of Object.keys(reducers) as Array<
+    keyof EventStreamRouteEventTypes<R>
+  >) {
+    const eventReducer = reducers[eventName];
+    if (eventReducer) {
+      eventHandlers[eventName] = (eventData) => {
+        const currentReducer = eventReducersRef.current[eventName];
+        if (currentReducer) {
+          setState((current) => currentReducer(current, eventData));
+        }
+      };
+    }
+  }
 
-  // Handle completion
   const handleComplete = useCallback(
-    (
-      result: Result<
-        RouteTypes['CompletionData'],
-        RouteTypes['CompletionError']
-      >,
-    ) => {
+    (result: EventStreamRouteCompletion<R>) => {
       if (onCompleteReducerRef.current) {
-        setState((prev) => onCompleteReducerRef.current!(prev, result));
+        setState((current) => onCompleteReducerRef.current!(current, result));
       }
     },
     [],
   );
-
-  // Use useEventStream with our reducer-based handlers
-  const streamResult = useEventStream(route, args, {
+  const streamResult = useEventStream(handler, args, {
     ...options,
-    handlers: new Proxy(
-      {} as EventStreamEventHandlers<RouteTypes['EventTypes']>,
-      {
-        get: (_target, prop) => {
-          if (typeof prop === 'string') {
-            return (data: unknown) => handleEvent(prop, data);
-          }
-          return undefined;
-        },
-      },
-    ),
+    handlers: eventHandlers,
     onComplete: handleComplete,
   });
-
-  // Reset state
-  const resetState = useCallback(() => {
-    setState(initialData);
-  }, [initialData]);
+  const resetState = useCallback(() => setState(initialData), [initialData]);
 
   return {
     data: state,
@@ -726,21 +564,14 @@ export type UseLiveReturn<TState, TArgs> = {
  * // Later: connect({ pathParams: { id }, pathQuery: {} });
  * ```
  */
-export function useLive<
-  TState,
-  TArgs extends {
-    pathParams: Record<string, string>;
-    pathQuery: Record<string, string>;
-  },
-  TEvents extends Record<string, unknown> = Record<string, unknown>,
->(
+export function useLive<TState, H extends AnyEventStreamHandler>(
   initialData: TState,
-  handler: AnyEventStreamHandler,
-  params: TArgs | undefined,
+  handler: H,
+  params: EventStreamHandlerArgs<NoInfer<H>> | undefined,
   ctx: Record<string, unknown>,
-  reducer?: LiveReducer<TState, TEvents>,
+  reducer?: LiveReducer<TState, EventStreamHandlerEvents<NoInfer<H>>>,
   options?: UseLiveOptions,
-): UseLiveReturn<TState, TArgs> {
+): UseLiveReturn<TState, EventStreamHandlerArgs<H>> {
   const {
     retry = true,
     retryDelay = 3000,
@@ -757,13 +588,20 @@ export function useLive<
 
   const unsubscribersRef = useRef<Array<() => void>>([]);
   const retriesRef = useRef(0);
+  const retryTimerRef = useRef<NodeJS.Timeout | number | undefined>(undefined);
   const isMountedRef = useRef(true);
+  /**
+   * Read through a ref for the same reason as `useEventStream` above: an inline
+   * handler must not make every render a disconnect and reconnect.
+   */
+  const handlerRef = useRef(handler);
   const reducerRef = useRef(reducer);
   const onErrorRef = useRef(onError);
   const onConnectRef = useRef(onConnect);
   const onDisconnectRef = useRef(onDisconnect);
 
   // Keep refs updated
+  handlerRef.current = handler;
   reducerRef.current = reducer;
   onErrorRef.current = onError;
   onConnectRef.current = onConnect;
@@ -776,6 +614,10 @@ export function useLive<
 
   // Disconnect from stream
   const disconnect = useCallback(() => {
+    if (retryTimerRef.current !== undefined) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = undefined;
+    }
     // Unsubscribe all handlers
     for (const unsub of unsubscribersRef.current) {
       unsub();
@@ -784,22 +626,25 @@ export function useLive<
     if (isMountedRef.current) {
       setStatus('disconnected');
       onDisconnectRef.current?.();
-      console.debug('[useLive] disconnected', {
-        handler: handler?.name ?? 'unknown',
-      });
+      if (shouldDebugEventStreamHooks()) {
+        console.debug('[useLive] disconnected', {
+          handler: handler?.name ?? 'unknown',
+        });
+      }
     }
   }, []);
 
   const mutate = useCallback((updater: (current: TState) => TState) => {
-    if (!isMountedRef.current) {
-      return;
-    }
+    if (!isMountedRef.current) return;
     setData((current) => updater(current));
   }, []);
 
   // Connect to stream
   const connectImpl = useCallback(
-    (connectParams: TArgs, connectCtx: Record<string, unknown>) => {
+    (
+      connectParams: EventStreamHandlerArgs<H>,
+      connectCtx: Record<string, unknown>,
+    ) => {
       // Clean up existing subscriptions
       disconnect();
 
@@ -808,52 +653,85 @@ export function useLive<
         setError(undefined);
       }
 
-      console.debug('[useLive] connectImpl invoked', {
-        handler: handler?.name ?? 'unknown',
-        params: connectParams,
-      });
+      if (shouldDebugEventStreamHooks()) {
+        console.debug('[useLive] connectImpl invoked', {
+          handler: handler?.name ?? 'unknown',
+          params: connectParams,
+        });
+      }
 
       try {
         // Get bus from handler - the bus manages the connection internally
-        const bus = handler.getBus(connectParams, connectCtx);
+        const bus = handlerRef.current.getBus(connectParams, connectCtx);
 
-        console.debug('[useLive] bus acquired', {
-          handler: handler?.name ?? 'unknown',
-          status: bus.status,
-          refCount: bus.refCount,
-        });
+        if (shouldDebugEventStreamHooks()) {
+          console.debug('[useLive] bus acquired', {
+            handler: handler?.name ?? 'unknown',
+            status: bus.status,
+            refCount: bus.refCount,
+          });
+        }
 
         // Track all unsubscribe functions
         const unsubs: Array<() => void> = [];
+        unsubs.push(
+          bus.onStatus((nextStatus) => {
+            if (!isMountedRef.current || nextStatus === 'disconnected') return;
+            setStatus(nextStatus);
+            if (nextStatus === 'connected') {
+              retriesRef.current = 0;
+              onConnectRef.current?.();
+            } else if (nextStatus === 'error') {
+              const streamError: EventStreamError = {
+                type: 'connection',
+                message: 'EventStream connection or wire validation error',
+              };
+              setError(streamError);
+              onErrorRef.current?.(streamError);
+              if (
+                retry &&
+                retriesRef.current < maxRetries &&
+                retryTimerRef.current === undefined
+              ) {
+                retriesRef.current++;
+                retryTimerRef.current = setTimeout(() => {
+                  retryTimerRef.current = undefined;
+                  if (isMountedRef.current) {
+                    connectImpl(connectParams, connectCtx);
+                  }
+                }, retryDelay);
+              }
+            }
+          }),
+        );
 
         // Subscribe to each event type in the reducer
         if (reducerRef.current) {
-          for (const eventType of Object.keys(reducerRef.current)) {
-            const eventReducer = reducerRef.current[eventType as keyof TEvents];
+          for (const eventType of Object.keys(reducerRef.current) as Array<
+            keyof EventStreamHandlerEvents<H>
+          >) {
+            const eventReducer = reducerRef.current[eventType];
             if (eventReducer) {
-              const unsub = bus.subscribe(
-                eventType as keyof TEvents,
-                (eventData) => {
+              const unsub = bus.subscribe(eventType, (eventData) => {
+                if (shouldDebugEventStreamHooks()) {
                   console.debug('[useLive] event received', {
                     handler: handler?.name ?? 'unknown',
                     eventType,
                   });
-                  if (isMountedRef.current) {
-                    setData((prev) =>
-                      (
-                        eventReducer as (state: TState, data: unknown) => TState
-                      )(prev, eventData),
-                    );
-                  }
-                },
-              );
+                }
+                if (isMountedRef.current) {
+                  setData((current) => eventReducer(current, eventData));
+                }
+              });
               unsubs.push(unsub);
 
-              console.debug('[useLive] subscribed to event', {
-                handler: handler?.name ?? 'unknown',
-                eventType,
-                refCount: bus.refCount,
-              });
+              if (shouldDebugEventStreamHooks()) {
+                console.debug('[useLive] subscribed to event', {
+                  handler: handler?.name ?? 'unknown',
+                  eventType,
+                  refCount: bus.refCount,
+                });
+              }
             }
           }
         }
@@ -879,17 +757,6 @@ export function useLive<
 
         // Store unsubscribers
         unsubscribersRef.current = unsubs;
-
-        // Update status - the bus is now connected
-        if (isMountedRef.current) {
-          setStatus('connected');
-          retriesRef.current = 0;
-          onConnectRef.current?.();
-
-          console.debug('[useLive] connection established', {
-            handler: handler?.name ?? 'unknown',
-          });
-        }
       } catch (err) {
         if (!isMountedRef.current) return;
 
@@ -908,9 +775,14 @@ export function useLive<
         });
 
         // Auto-retry logic
-        if (retry && retriesRef.current < maxRetries) {
+        if (
+          retry &&
+          retriesRef.current < maxRetries &&
+          retryTimerRef.current === undefined
+        ) {
           retriesRef.current++;
-          setTimeout(() => {
+          retryTimerRef.current = setTimeout(() => {
+            retryTimerRef.current = undefined;
             if (isMountedRef.current) {
               connectImpl(connectParams, connectCtx);
             }
@@ -918,7 +790,7 @@ export function useLive<
         }
       }
     },
-    [handler, disconnect, retry, retryDelay, maxRetries],
+    [handler.name, disconnect, retry, retryDelay, maxRetries],
   );
 
   // Effect for auto-connect mode (when params is provided)

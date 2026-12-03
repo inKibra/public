@@ -69,6 +69,12 @@ export type SbErrorMessage = {
   sessionId?: string;
 };
 
+export type SbStoryChangedMessage = {
+  type: 'SB_STORY_CHANGED';
+  storyId: string;
+  sessionId?: string;
+};
+
 /**
  * All messages sent from iframe to parent.
  */
@@ -76,7 +82,8 @@ export type IframeToParentMessage =
   | SbReadyMessage
   | SbOutputMessage
   | SbRegisterInputMessage
-  | SbErrorMessage;
+  | SbErrorMessage
+  | SbStoryChangedMessage;
 
 // ============================================================================
 // Message Types: Parent → Iframe
@@ -105,6 +112,7 @@ const IFRAME_MESSAGE_TYPES = [
   'SB_OUTPUT',
   'SB_REGISTER_INPUT',
   'SB_ERROR',
+  'SB_STORY_CHANGED',
 ] as const;
 
 /**
@@ -126,7 +134,7 @@ export function isIframeMessage(data: unknown): data is IframeToParentMessage {
  */
 export function postToParent(message: IframeToParentMessage): void {
   if (window.parent && window.parent !== window) {
-    window.parent.postMessage(message, '*');
+    window.parent.postMessage(message, window.location.origin);
   }
 }
 
@@ -137,5 +145,8 @@ export function postToIframe(
   iframe: HTMLIFrameElement,
   message: ParentToIframeMessage,
 ): void {
-  iframe.contentWindow?.postMessage(message, '*');
+  iframe.contentWindow?.postMessage(
+    message,
+    new URL(iframe.src, window.location.href).origin,
+  );
 }

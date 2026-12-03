@@ -1,0 +1,10 @@
+[default]
+description = "Default permissions for the camera plugin"
+permissions = [
+  "allow-has-native-backend",
+  "allow-capture-photo",
+  "allow-pick-assets",
+  "allow-save-to-photos",
+  "allow-check-permissions",
+  "allow-request-permissions",
+]

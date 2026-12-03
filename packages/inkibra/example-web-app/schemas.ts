@@ -2,16 +2,17 @@
  * Schema validators for the example web app
  *
  * Uses typia for runtime type validation.
- * This file is processed by generate-schemas to create .schemas.js
+ * Transformed at load time by build-pack's loadSchemasPlugin.
  */
 
 import {
+  definePathParamsSchema,
   defineRouteSchema,
   type SerializableResult,
   type StatusCode,
 } from '@inkibra/router';
-// biome-ignore lint/style/noRestrictedImports: typia is allowed in schema files
-import typia from 'typia';
+// eslint-disable-next-line no-restricted-imports -- typia is allowed in schema files
+import typia from 'typia/lib/module';
 import type {
   BlogPost,
   Board,
@@ -36,6 +37,10 @@ import type {
   UpdateTaskRequest,
   User,
 } from './shared/types';
+
+export const boardIdPathSchema = definePathParamsSchema<Board['id']>();
+export const channelIdPathSchema = definePathParamsSchema<Channel['id']>();
+export const postIdPathSchema = definePathParamsSchema<BlogPost['id']>();
 
 // ============================================================================
 // Entity Validators
@@ -615,8 +620,7 @@ export namespace BoardUpdates {
   };
   export type CompletionData = { reason: 'board_deleted' | 'disconnected' };
   export type CompletionError =
-    | { type: 'BoardNotFound' }
-    | { type: 'Unauthorized' };
+    { type: 'BoardNotFound' } | { type: 'Unauthorized' };
 }
 
 export const validateBoardUpdatesPathParams =
@@ -642,8 +646,7 @@ export namespace ChatMessages {
   };
   export type CompletionData = { reason: 'channel_deleted' | 'disconnected' };
   export type CompletionError =
-    | { type: 'ChannelNotFound' }
-    | { type: 'Unauthorized' };
+    { type: 'ChannelNotFound' } | { type: 'Unauthorized' };
 }
 
 export const validateChatMessagesPathParams =
@@ -663,8 +666,7 @@ export const validateChatMessagesCompletionError =
 
 export type SessionContextData = SessionData | null;
 export type SessionContextError =
-  | { type: 'SessionExpired' }
-  | { type: 'SessionInvalid' };
+  { type: 'SessionExpired' } | { type: 'SessionInvalid' };
 
 export const validateSessionContextData =
   typia.createValidate<SessionContextData>();

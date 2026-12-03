@@ -36,9 +36,9 @@ impl<R: Runtime, T: Manager<R>> crate::HapticFeedbackExt<R> for T {
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
   Builder::new("haptic-feedback")
     .invoke_handler(tauri::generate_handler![
-      commands::vibrate,
       commands::impact_feedback,
       commands::selection_feedback,
+      commands::notification_feedback,
     ])
     .setup(|app, api| {
       #[cfg(mobile)]

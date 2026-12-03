@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-alarm-kit"
+version = "0.1.0"
+authors = ["InKibra"]
+description = "AlarmKit alarms and countdowns for Tauri iOS apps"
+edition = "2021"
+rust-version = "1.77.2"
+exclude = ["/examples", "/webview-dist", "/webview-src", "/node_modules"]
+links = "tauri-plugin-alarm-kit"
+
+[dependencies]
+tauri = { version = "2" }
+serde = "1.0"
+serde_json = "1.0"
+thiserror = "1.0"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

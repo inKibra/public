@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-can-share-to"
+description = "Enables the can_share_to command without any pre-configured scope."
+commands.allow = ["can_share_to"]
+
+[[permission]]
+identifier = "deny-can-share-to"
+description = "Denies the can_share_to command without any pre-configured scope."
+commands.deny = ["can_share_to"]

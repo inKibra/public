@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-end-live-activity"
+description = "Enables the end_live_activity command without any pre-configured scope."
+commands.allow = ["end_live_activity"]
+
+[[permission]]
+identifier = "deny-end-live-activity"
+description = "Denies the end_live_activity command without any pre-configured scope."
+commands.deny = ["end_live_activity"]

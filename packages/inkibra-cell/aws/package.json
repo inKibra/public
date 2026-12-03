@@ -1,0 +1,24 @@
+{
+  "name": "@inkibra-cell/aws",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "A Cell fleet on AWS: the Pulumi resources (VPC, bucket, spot node group) and the node boot.",
+  "exports": {
+    "./fleet": "./fleet.ts"
+  },
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "dependencies": {
+    "@pulumi/aws": "7.55.0",
+    "@pulumi/pulumi": "3.261.0"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

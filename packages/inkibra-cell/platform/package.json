@@ -1,0 +1,24 @@
+{
+  "name": "@inkibra-cell/platform",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "GitSpace on Cell: the install platform a direct install's account Worker talks to (install-platform.ts), and the deploy harness that uploads GitSpace's Workers in Workers for Platforms' shapes onto a fleet's environments, releases and secrets (Cell does not implement Workers for Platforms).",
+  "exports": {
+    ".": "./service.ts",
+    "./build": "./build.ts",
+    "./server": "./server.ts",
+    "./install-platform": "./install-platform.ts"
+  },
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test": "bun test"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

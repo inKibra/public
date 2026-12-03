@@ -1,0 +1,38 @@
+// NOTE: this fixture is MATERIALIZED into __tests__/materialized-*/ before it is
+// compiled — relative imports resolve from THAT directory, not from fixtures/.
+
+import { defineHost, defineHosts, mount } from '../../lib/host-graph/index';
+
+const raw = mount.raw({
+  routeClass: 'public-ssr',
+  render: async () => new Response('ok'),
+});
+const host = defineHost({ mounts: { '/': raw } });
+
+const dynamicSources = [
+  {
+    name: 'tenant-domain',
+    resolve: (hostname: string) =>
+      hostname.endsWith('.zerbly.site') ? hostname : undefined,
+    serve: async (_request: Request, resolution: unknown) =>
+      new Response(`tenant:${String(resolution)}`),
+  },
+  {
+    name: 'preview-domain',
+    resolve: (hostname: string) =>
+      hostname.endsWith('.preview.site') ? hostname : undefined,
+    serve: async (_request: Request, resolution: unknown) =>
+      new Response(`preview:${String(resolution)}`),
+  },
+] as const;
+
+const graph = defineHosts({
+  hosts: {
+    'zerbly.site': host,
+    'www.zerbly.site': host,
+  },
+  dynamicSources,
+  trustForwardedHost: { mode: 'never' },
+});
+
+void graph;

@@ -1,0 +1,17 @@
+inKibra Cell
+Copyright 2026 inKibra, Inc.
+
+inKibra Cell is licensed under the Functional Source License, Version 1.1,
+MIT Future License (FSL-1.1-MIT); see LICENSE. Each version becomes
+available under the MIT license two years after it is published.
+
+Except: crates/celld, crates/logic (celld-logic) and crates/ltx (celld-ltx)
+are vendored from denoland/celld (Copyright 2026 Deno Land Inc.) and stay
+under the Apache License 2.0, with our changes to them; each holds its
+LICENSE (and crates/celld and crates/logic their NOTICE). UPSTREAM.md
+records what came from upstream and what changed. crates/ltx keeps its
+lineage's licenses (LICENSE, LICENSE.pierrec-lz4); loader/dquickts keeps
+its own LICENSE.
+
+Binaries built from crates/celld include third-party software under other
+licenses; crates/celld/NOTICE lists them.

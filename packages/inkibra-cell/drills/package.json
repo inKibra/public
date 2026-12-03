@@ -1,0 +1,26 @@
+{
+  "name": "@inkibra-cell/drills",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "The Cell's local drills: a fleet of real nodes on one machine (MinIO, Postgres), one scenario per drill, and the fleet harness inKibra's own drills use (./fleet).",
+  "exports": {
+    "./fleet": "./fleet.ts",
+    "./gitspace-harness": "./fixtures/gitspace/harness.ts",
+    "./speech": "./fixtures/ai/speech.ts"
+  },
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "devDependencies": {
+    "@cloudflare/playwright": "1.4.0",
+    "@cloudflare/puppeteer": "2.0.1",
+    "@electric-sql/pglite": "catalog:",
+    "@types/bun": "catalog:",
+    "miniflare": "4.20260730.0"
+  }
+}

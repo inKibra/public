@@ -1,12 +1,11 @@
 /**
  * Auth Handlers
  *
- * Implementation of auth API routes using createApiRouteHandlerProvider
+ * Implementation of auth API routes using createApiRouteHandler
  *
  * Context codecs are now on the routes - no need to pass them to handlers.
  */
 
-import { createApiRouteHandlerProvider } from '@inkibra/denzel-bun';
 import {
   createApiRouteHandler,
   SerializableResult,
@@ -25,18 +24,8 @@ import type { SessionData, User } from '../../shared/types';
 // ============================================================================
 
 export type AuthDeps = {
-  redis: RedisClient;
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>;
 };
-
-function getAuthenticatedSession(ctx: {
-  session: { type: 'Ok' | 'Err'; value: SessionData | null };
-}): SessionData | null {
-  if (ctx.session.type === 'Err') {
-    return null;
-  }
-
-  return ctx.session.value;
-}
 
 // ============================================================================
 // Helper Functions
@@ -47,7 +36,7 @@ function generateId(): string {
 }
 
 async function getOrCreateUser(
-  redis: RedisClient,
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>,
   username: string,
 ): Promise<User> {
   const userKey = `user:username:${username.toLowerCase()}`;
@@ -74,7 +63,7 @@ async function getOrCreateUser(
 }
 
 async function getUserById(
-  redis: RedisClient,
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>,
   userId: string,
 ): Promise<User | null> {
   const userData = await redis.get(`user:${userId}`);
@@ -90,36 +79,33 @@ async function getUserById(
  * Route has createsContextCodec: { session: SessionCodec }
  * Handler returns context.session to create the session
  */
-export const loginHandlerProvider = createApiRouteHandlerProvider(
-  (deps: AuthDeps) =>
-    createApiRouteHandler({
-      route: loginRoute,
-      handler: async (args) => {
-        const { username } = args.body;
+export function createLoginHandler(deps: AuthDeps) {
+  return createApiRouteHandler({
+    route: loginRoute,
+    handler: async (args) => {
+      const { username } = args.body;
 
-        // Validate username (alphanumeric, 3-20 chars)
-        if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
-          return {
-            result: SerializableResult.toErr(
-              { type: 'InvalidUsername' as const },
-              StatusCode.BAD_REQUEST,
-            ),
-          };
-        }
+      // Validate username (alphanumeric, 3-20 chars)
+      if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
+        return SerializableResult.toErr(
+          { type: 'InvalidUsername' as const },
+          StatusCode.BAD_REQUEST,
+        );
+      }
 
-        const user = await getOrCreateUser(deps.redis, username);
-        const sessionData: SessionData = {
-          userId: user.id,
-          username: user.username,
-        };
+      const user = await getOrCreateUser(deps.redis, username);
+      const sessionData: SessionData = {
+        userId: user.id,
+        username: user.username,
+      };
 
-        return {
-          result: SerializableResult.toOk({ user }, StatusCode.OK),
-          context: { session: sessionData },
-        };
-      },
-    }),
-);
+      return {
+        ...SerializableResult.toOk({ user }, StatusCode.OK),
+        ctx: { session: sessionData },
+      };
+    },
+  });
+}
 
 /**
  * Logout handler
@@ -127,37 +113,31 @@ export const loginHandlerProvider = createApiRouteHandlerProvider(
  * Handler can read session from ctx
  * TODO: Clear session by returning null context
  */
-export const logoutHandlerProvider = createApiRouteHandlerProvider(
-  (_deps: AuthDeps) =>
-    createApiRouteHandler({
-      route: logoutRoute,
-      handler: async () => {
-        // Clear session by returning empty context
-        return SerializableResult.toOk(
-          { success: true as const },
-          StatusCode.OK,
-        );
-      },
-    }),
-);
+export function createLogoutHandler(_deps: AuthDeps) {
+  return createApiRouteHandler({
+    route: logoutRoute,
+    handler: async () => {
+      // Clear session by returning empty context
+      return SerializableResult.toOk({ success: true as const }, StatusCode.OK);
+    },
+  });
+}
 
 /**
  * Get current user handler
  * Route has contextCodec: { session: SessionCodec }
  * Handler receives session from ctx (decoded by transport)
  */
-export const getCurrentUserHandlerProvider = createApiRouteHandlerProvider(
-  (deps: AuthDeps) =>
-    createApiRouteHandler({
-      route: getCurrentUserRoute,
-      handler: async (_args, ctx) => {
-        const session = getAuthenticatedSession(ctx);
-        if (!session) {
-          return SerializableResult.toOk(null, StatusCode.OK);
-        }
+export function createGetCurrentUserHandler(deps: AuthDeps) {
+  return createApiRouteHandler({
+    route: getCurrentUserRoute,
+    handler: async (_args, ctx) => {
+      if (ctx.session.type === 'Err' || !ctx.session.value) {
+        return SerializableResult.toOk(null, StatusCode.OK);
+      }
 
-        const user = await getUserById(deps.redis, session.userId);
-        return SerializableResult.toOk(user, StatusCode.OK);
-      },
-    }),
-);
+      const user = await getUserById(deps.redis, ctx.session.value.userId);
+      return SerializableResult.toOk(user, StatusCode.OK);
+    },
+  });
+}

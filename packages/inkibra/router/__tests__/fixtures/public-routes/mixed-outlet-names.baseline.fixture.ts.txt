@@ -1,0 +1,45 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { type RoutePageProps, createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+
+type AuthContext = { subject: string } | null;
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({ auth: authCodec })
+  .public()
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    content: o.outlet('content').segments((s) => ({
+      article: s.leaf('article').page({ component: PlainPage }),
+    })),
+    member: o
+      .deferred('member', {
+        context: ['auth'] as const,
+        resolve: async () => {},
+      })
+      .segments((s) => ({
+        profile: s.leaf('profile').page({ component: PlainPage }),
+      })),
+  }));
+
+type RootPageProps = RoutePageProps<typeof tree>;
+declare const rootPageProps: RootPageProps;
+
+const ContentOutlet = rootPageProps.getOutlet('content');
+const MemberOutlet = rootPageProps.getOutlet('member');
+
+void ContentOutlet;
+void MemberOutlet;

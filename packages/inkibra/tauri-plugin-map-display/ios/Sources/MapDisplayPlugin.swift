@@ -73,12 +73,10 @@ class MapDisplayPlugin: Plugin {
         applyMapType(to: mapView, type: args.mapType)
         
         // Set camera pitch
-        if #available(iOS 16.0, *) {
-            if let pitch = args.cameraPitch {
-                let camera = mapView.camera
-                camera.pitch = min(max(pitch, 0), 90)  // Clamp pitch between 0 and 90 degrees
-                mapView.setCamera(camera, animated: true)
-            }
+        if let pitch = args.cameraPitch {
+            let camera = mapView.camera
+            camera.pitch = min(max(pitch, 0), 90)  // Clamp pitch between 0 and 90 degrees
+            mapView.setCamera(camera, animated: true)
         }
 
         
@@ -94,20 +92,16 @@ class MapDisplayPlugin: Plugin {
     }
     
     private func applyMapStyle(to mapView: MKMapView, style: MapStyle?) {
-        if #available(iOS 13.0, *) {
-            switch style {
-            case .dark:
-                mapView.overrideUserInterfaceStyle = .dark
-                log("Applied dark style to map")
-            case .light:
-                mapView.overrideUserInterfaceStyle = .light
-                log("Applied light style to map")
-            case .default, .none:
-                mapView.overrideUserInterfaceStyle = .unspecified
-                log("Applied default (unspecified) style to map")
-            }
-        } else {
-            log("Map style changes are not supported on this iOS version. Using default style.")
+        switch style {
+        case .dark:
+            mapView.overrideUserInterfaceStyle = .dark
+            log("Applied dark style to map")
+        case .light:
+            mapView.overrideUserInterfaceStyle = .light
+            log("Applied light style to map")
+        case .default, .none:
+            mapView.overrideUserInterfaceStyle = .unspecified
+            log("Applied default (unspecified) style to map")
         }
         
         // Keep the map type standard for all styles
@@ -115,11 +109,6 @@ class MapDisplayPlugin: Plugin {
     }
     
     private func applyPOIFilter(to mapView: MKMapView, filter: [POICategory]?) {
-        guard #available(iOS 13.0, *) else {
-            log("POI filtering not available on this iOS version")
-            return
-        }
-
         guard let filter = filter, !filter.isEmpty else {
             mapView.pointOfInterestFilter = .includingAll
             return
@@ -150,11 +139,7 @@ class MapDisplayPlugin: Plugin {
         case .some(.hybrid):
             mapView.mapType = .hybrid
         case .some(.mutedStandard):
-            if #available(iOS 11.0, *) {
-                mapView.mapType = .mutedStandard
-            } else {
-                mapView.mapType = .standard
-            }
+            mapView.mapType = .mutedStandard
         case .none:
             mapView.mapType = .standard
         }

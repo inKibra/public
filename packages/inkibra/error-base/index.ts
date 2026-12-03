@@ -24,6 +24,227 @@ export type ErrorDescriptor<
   causedBy?: unknown;
 };
 
+export type SerializedErrorValue =
+  | null
+  | boolean
+  | number
+  | string
+  | SerializedErrorValue[]
+  | { [key: string]: SerializedErrorValue };
+
+export type SerializedError = {
+  name: string;
+  message: string;
+  stack?: string;
+  code?: string;
+  status?: number;
+  data?: SerializedErrorValue;
+  cause?: SerializedError;
+  errors?: SerializedError[];
+};
+
+const MAX_SERIALIZED_ERROR_DEPTH = 8;
+
+const OPAQUE_OBJECT_TEXT = '[object Object]';
+const MAX_STRINGIFIED_OBJECT_LENGTH = 2_000;
+
+/**
+ * A thrown value as text. A plain object, whose `String()` says nothing, is
+ * printed as its own properties' JSON, within the caller's traversal: the same
+ * `seen` set and depth, so a cycle through objects and errors still ends.
+ * Without a traversal (a getter's own failure) it is not expanded.
+ */
+function stringifyUnknown(
+  value: unknown,
+  traversal?: { readonly seen: WeakSet<object>; readonly depth: number },
+): string {
+  try {
+    const stringified = String(value);
+    if (
+      stringified === OPAQUE_OBJECT_TEXT &&
+      typeof value === 'object' &&
+      value !== null &&
+      traversal !== undefined
+    ) {
+      const properties: { [key: string]: SerializedErrorValue } = {};
+      for (const key of Object.keys(value))
+        properties[key] = serializeValue(
+          readProperty(value, key),
+          traversal.seen,
+          traversal.depth + 1,
+        );
+      const json = safeStringify(properties);
+      return json.length > MAX_STRINGIFIED_OBJECT_LENGTH
+        ? `${json.slice(0, MAX_STRINGIFIED_OBJECT_LENGTH)}…`
+        : json;
+    }
+    return stringified === '' ? '[empty thrown value]' : stringified;
+  } catch {
+    return '[unprintable thrown value]';
+  }
+}
+
+function readProperty(value: object, key: string): unknown {
+  try {
+    return Reflect.get(value, key);
+  } catch (error) {
+    return `[property ${key} threw: ${stringifyUnknown(error)}]`;
+  }
+}
+
+function getErrorName(error: object, name: unknown, code: unknown): string {
+  if (typeof name === 'string' && name !== '') return name;
+  if (typeof code === 'string' && code !== '') return 'ErrorDescriptor';
+  const constructor = readProperty(error, 'constructor');
+  if (typeof constructor !== 'object' || constructor === null) {
+    return 'UnknownError';
+  }
+  const constructorName = readProperty(constructor, 'name');
+  return typeof constructorName === 'string' && constructorName !== ''
+    ? constructorName
+    : 'UnknownError';
+}
+
+function serializeValue(
+  value: unknown,
+  seen: WeakSet<object>,
+  depth: number,
+): SerializedErrorValue {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
+    return value;
+  }
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'bigint') return value.toString();
+  if (typeof value === 'undefined') return '[undefined]';
+  if (typeof value === 'function' || typeof value === 'symbol') {
+    return stringifyUnknown(value);
+  }
+  if (depth > MAX_SERIALIZED_ERROR_DEPTH) {
+    return `[maximum serialization depth ${MAX_SERIALIZED_ERROR_DEPTH} exceeded]`;
+  }
+  if (value instanceof Error) {
+    return serializeErrorCause(value, seen, depth);
+  }
+  if (seen.has(value)) return '[Circular Reference]';
+  seen.add(value);
+  if (Array.isArray(value)) {
+    return value.map((item) => serializeValue(item, seen, depth + 1));
+  }
+
+  const serialized: { [key: string]: SerializedErrorValue } = {};
+  let keys: string[];
+  try {
+    keys = Object.keys(value);
+  } catch (error) {
+    return `[unable to enumerate value: ${stringifyUnknown(error)}]`;
+  }
+  for (const key of keys) {
+    serialized[key] = serializeValue(readProperty(value, key), seen, depth + 1);
+  }
+  return serialized;
+}
+
+function serializeErrorCause(
+  error: unknown,
+  seen: WeakSet<object>,
+  depth: number,
+): SerializedError {
+  if (depth > MAX_SERIALIZED_ERROR_DEPTH) {
+    return {
+      name: 'ErrorCauseDepthExceeded',
+      message: `Error cause depth exceeded ${MAX_SERIALIZED_ERROR_DEPTH}`,
+    };
+  }
+  if (typeof error !== 'object' || error === null) {
+    return {
+      name: typeof error,
+      message: stringifyUnknown(error),
+    };
+  }
+  if (seen.has(error)) {
+    return {
+      name: 'CircularErrorCause',
+      message: 'Error cause contains a cycle',
+    };
+  }
+  seen.add(error);
+
+  const message = readProperty(error, 'message');
+  const name = readProperty(error, 'name');
+  const stack = readProperty(error, 'stack');
+  const code = readProperty(error, 'code');
+  const status = readProperty(error, 'status');
+  const data = readProperty(error, 'data');
+  const cause = readProperty(error, 'cause');
+  const causedBy = readProperty(error, 'causedBy');
+  const rootCause = cause !== undefined ? cause : causedBy;
+  const serializedCause =
+    rootCause === undefined
+      ? undefined
+      : serializeErrorCause(rootCause, seen, depth + 1);
+  const details: SerializedError = {
+    name: getErrorName(error, name, code),
+    message:
+      typeof message === 'string' && message !== ''
+        ? // `new Error(someObject)` leaves only `[object Object]`; its cause still says what failed.
+          message === OPAQUE_OBJECT_TEXT && serializedCause !== undefined
+          ? serializedCause.message
+          : message
+        : stringifyUnknown(error, { seen, depth }),
+  };
+  if (typeof stack === 'string') details.stack = stack;
+  if (typeof code === 'string') details.code = code;
+  if (typeof status === 'number' && Number.isFinite(status)) {
+    details.status = status;
+  }
+  if (data !== undefined) {
+    details.data = serializeValue(data, seen, depth + 1);
+  }
+  if (error instanceof AggregateError) {
+    details.errors = error.errors.map((member: unknown) =>
+      serializeErrorCause(member, seen, depth + 1),
+    );
+  }
+  if (serializedCause !== undefined) details.cause = serializedCause;
+  return details;
+}
+
+/** Convert any thrown value into bounded, plain JSON-compatible diagnostics. */
+export function serializeError(error: unknown): SerializedError {
+  return serializeErrorCause(error, new WeakSet(), 0);
+}
+
+/** `serializeError` without any error's `data`, at every depth. */
+export type SerializedErrorSummary = Omit<
+  SerializedError,
+  'data' | 'cause' | 'errors'
+> & {
+  cause?: SerializedErrorSummary;
+  errors?: SerializedErrorSummary[];
+};
+
+/**
+ * Diagnostics safe for shared logs: the error chain's names, codes, messages
+ * and stacks, never its `data`, which can carry the payload that failed (a
+ * member's profile in a rejected workflow output, for instance).
+ */
+export function summarizeError(error: unknown): SerializedErrorSummary {
+  return withoutData(serializeError(error));
+}
+
+function withoutData(error: SerializedError): SerializedErrorSummary {
+  const { data: _data, cause, errors, ...summary } = error;
+  return {
+    ...summary,
+    ...(cause === undefined ? {} : { cause: withoutData(cause) }),
+    ...(errors === undefined ? {} : { errors: errors.map(withoutData) }),
+  };
+}
+
 /**
  * Safely stringifies data, handling circular references gracefully.
  * If circular references are detected, returns a descriptive fallback message.
@@ -63,27 +284,6 @@ function safeStringify(data: unknown, space?: number): string {
 }
 
 export namespace ErrorDescriptor {
-  /**
-   * Creates an error descriptor.
-   * @param code The error code.
-   * @param message The error message.
-   * @param data The error data.
-   * @returns
-   */
-  export function create<E extends ErrorDescriptor<string, string, unknown>>(
-    code: E['code'],
-    message: E['message'],
-    data: E['data'],
-    causedBy?: unknown,
-  ): E {
-    return {
-      code,
-      message,
-      data,
-      ...(causedBy !== undefined && { causedBy }),
-    } as E;
-  }
-
   export function toError<E extends ErrorDescriptor<string, string, unknown>>(
     errorDescriptor: E,
   ): Error {
@@ -135,7 +335,33 @@ type DefinedError<
 };
 
 /**
- * Builder for defining an error type. Call .message<T>() to add a message template.
+ * A defined error whose message is a fixed literal recorded at definition.
+ * `create` takes only the data, so call sites never repeat the message.
+ */
+type FixedMessageError<
+  DataType,
+  Code extends string,
+  Message extends string,
+> = {
+  readonly code: Code;
+  readonly message: Message;
+  /**
+   * Creates an instance of this error descriptor with the defined message.
+   * @param data The error data (must match DataType)
+   * @param causedBy Optional original error that caused this error
+   */
+  create<Data extends DataType>(
+    data: Data,
+    causedBy?: unknown,
+  ): ErrorDescriptor<Code, Message, Data>;
+  is(
+    descriptor: ErrorDescriptor<string, string, unknown>,
+  ): descriptor is ErrorDescriptor<Code, Message, DataType>;
+};
+
+/**
+ * Builder for defining an error type. Call `.message('Fixed text')` for a fixed
+ * message, or `.message<Template>()` when each instance supplies its own text.
  */
 type ErrorBuilder<DataType, Code extends string> = DefinedError<
   DataType,
@@ -143,7 +369,17 @@ type ErrorBuilder<DataType, Code extends string> = DefinedError<
   string
 > & {
   /**
-   * Adds a message template constraint to this error type.
+   * Fixes the message at definition; `create(data, causedBy?)` uses it.
+   * @example
+   * const MyError = defineError<'MY_ERROR', { id: string }>('MY_ERROR')
+   *   .message('Lookup failed');
+   * MyError.create({ id: 'a' });
+   */
+  message<const Message extends string>(
+    message: Message,
+  ): FixedMessageError<DataType, Code, Message>;
+  /**
+   * Adds a message template constraint; each `create` supplies its message.
    * @example
    * const MyError = defineError('MY_ERROR')
    *   .message<`Failed for ID: ${string}`>();
@@ -154,6 +390,36 @@ type ErrorBuilder<DataType, Code extends string> = DefinedError<
     MessageTemplate
   >;
 };
+
+function createFixedMessageError<
+  DataType,
+  Code extends string,
+  Message extends string,
+>(code: Code, message: Message): FixedMessageError<DataType, Code, Message> {
+  return {
+    code,
+    message,
+    create<Data extends DataType>(
+      data: Data,
+      causedBy?: unknown,
+    ): ErrorDescriptor<Code, Message, Data> {
+      const descriptor: ErrorDescriptor<Code, Message, Data> = {
+        code,
+        message,
+        data,
+      };
+      if (causedBy !== undefined) {
+        descriptor.causedBy = causedBy;
+      }
+      return descriptor;
+    },
+    is(
+      descriptor: ErrorDescriptor<string, string, unknown>,
+    ): descriptor is ErrorDescriptor<Code, Message, DataType> {
+      return descriptor.code === code;
+    },
+  };
+}
 
 function createDefinedError<
   DataType,
@@ -191,11 +457,15 @@ function createDefinedError<
  * Defines a reusable error type with a factory for creating instances.
  *
  * @example
- * // Define an error with typed data and message template
+ * // Fixed message: create takes only the data
+ * const LookupFailed = defineError<'LOOKUP_FAILED', { id: string }>(
+ *   'LOOKUP_FAILED',
+ * ).message('Lookup failed');
+ * const lookup = LookupFailed.create({ id: 'a' }, cause);
+ *
+ * // Message template: each instance supplies its own text
  * const NetworkError = defineError<{ url: string; status: number }>('NETWORK_ERROR')
  *   .message<`Failed to fetch: ${string}`>();
- *
- * // Create an instance
  * const error = NetworkError.create(
  *   'Failed to fetch: /api/users',
  *   { url: '/api/users', status: 500 }
@@ -208,11 +478,24 @@ function createDefinedError<
  * type NetworkErrorDescriptor = ErrorDescriptorType<typeof NetworkError>;
  *
  * @param code The error code
- * @returns An error builder - call .message<T>() to add a message template
+ * @returns An error builder - call .message('Text') or .message<Template>()
  */
 export function defineError<const Code extends string, DataType = unknown>(
   code: Code,
 ): ErrorBuilder<DataType, Code> {
+  function message<const Message extends string>(
+    fixed: Message,
+  ): FixedMessageError<DataType, Code, Message>;
+  function message<MessageTemplate extends string>(): DefinedError<
+    DataType,
+    Code,
+    MessageTemplate
+  >;
+  function message(fixed?: string) {
+    return fixed === undefined
+      ? createDefinedError<DataType, Code, string>(code)
+      : createFixedMessageError<DataType, Code, string>(code, fixed);
+  }
   return {
     code,
 
@@ -238,13 +521,7 @@ export function defineError<const Code extends string, DataType = unknown>(
       return descriptor.code === code;
     },
 
-    message<MessageTemplate extends string>(): DefinedError<
-      DataType,
-      Code,
-      MessageTemplate
-    > {
-      return createDefinedError<DataType, Code, MessageTemplate>(code);
-    },
+    message,
   };
 }
 
@@ -298,23 +575,27 @@ export function toThrowable<E extends ErrorDescriptor<string, string, unknown>>(
   descriptor: E,
   status?: number,
 ): Error {
-  const error = new Error(
-    `${descriptor.code}: ${descriptor.message}.\n${safeStringify(
-      descriptor.data,
-      4,
-    )}`,
-  );
+  const errorMessage = `${descriptor.code}: ${descriptor.message}.\n${safeStringify(
+    descriptor.data,
+    4,
+  )}`;
+  const error =
+    descriptor.causedBy === undefined
+      ? new Error(errorMessage)
+      : new Error(errorMessage, { cause: descriptor.causedBy });
 
-  if (descriptor.causedBy) {
-    const causeName =
-      descriptor.causedBy instanceof Error
-        ? descriptor.causedBy.name
-        : 'Unknown';
+  if (descriptor.causedBy !== undefined) {
+    // Every cause prints what it says, never `[object Object]`: a descriptor
+    // or plain object shows its code and message, an Error its own.
+    const cause = serializeError(descriptor.causedBy);
+    const causeText = `${cause.code ?? cause.name}: ${cause.message}`;
     const causeStack =
-      descriptor.causedBy instanceof Error
-        ? descriptor.causedBy.stack
-        : String(descriptor.causedBy);
-    error.message = `${error.message}\nCaused By ${causeName}`;
+      descriptor.causedBy instanceof Error && descriptor.causedBy.stack
+        ? descriptor.causedBy.stack.includes(cause.message)
+          ? descriptor.causedBy.stack
+          : `${causeText}\n${descriptor.causedBy.stack}`
+        : causeText;
+    error.message = `${error.message}\nCaused By ${causeText}`;
     if (causeStack) {
       error.stack = error.stack
         ? `${error.stack}\nCaused By ${causeStack}`
@@ -322,17 +603,74 @@ export function toThrowable<E extends ErrorDescriptor<string, string, unknown>>(
     }
   }
 
-  // Add descriptor properties to error for easy access
-  // biome-ignore lint/suspicious/noExplicitAny: intentionally adding properties to Error
-  (error as any).code = descriptor.code;
-  // biome-ignore lint/suspicious/noExplicitAny: intentionally adding properties to Error
-  (error as any).data = descriptor.data;
-  if (status !== undefined) {
-    // biome-ignore lint/suspicious/noExplicitAny: intentionally adding properties to Error
-    (error as any).status = status;
-  }
+  Object.defineProperties(error, {
+    code: {
+      configurable: true,
+      enumerable: true,
+      value: descriptor.code,
+      writable: true,
+    },
+    data: {
+      configurable: true,
+      enumerable: true,
+      value: descriptor.data,
+      writable: true,
+    },
+    ...(status === undefined
+      ? {}
+      : {
+          status: {
+            configurable: true,
+            enumerable: true,
+            value: status,
+            writable: true,
+          },
+        }),
+  });
 
   return error;
+}
+
+/**
+ * Converts an ErrorDescriptor to an Error for an untrusted reader such as a
+ * model-authored script: `CODE: message.` plus the descriptor's data. Unlike
+ * {@link toThrowable}, nothing host-internal crosses: stack traces nested in
+ * `data` are removed, `causedBy` is neither attached nor summarized, and the
+ * Error's own stack carries no host frames. `code` and the redacted `data`
+ * remain readable properties.
+ */
+export function toModelThrowable<
+  E extends ErrorDescriptor<string, string, unknown>,
+>(descriptor: E): Error {
+  const data =
+    descriptor.data === undefined
+      ? undefined
+      : withoutStacks(serializeValue(descriptor.data, new WeakSet(), 0));
+  const message =
+    data === undefined
+      ? `${descriptor.code}: ${descriptor.message}.`
+      : `${descriptor.code}: ${descriptor.message}.\n${safeStringify(data, 4)}`;
+  const error = new Error(message);
+  error.stack = `${error.name}: ${message}`;
+  Object.defineProperties(error, {
+    code: {
+      configurable: true,
+      enumerable: true,
+      value: descriptor.code,
+      writable: true,
+    },
+    data: { configurable: true, enumerable: true, value: data, writable: true },
+  });
+  return error;
+}
+
+function withoutStacks(value: SerializedErrorValue): SerializedErrorValue {
+  if (Array.isArray(value)) return value.map(withoutStacks);
+  if (value === null || typeof value !== 'object') return value;
+  const result: { [key: string]: SerializedErrorValue } = {};
+  for (const [key, entry] of Object.entries(value))
+    if (key !== 'stack') result[key] = withoutStacks(entry);
+  return result;
 }
 
 // -------------------------------------------------------------------------------------

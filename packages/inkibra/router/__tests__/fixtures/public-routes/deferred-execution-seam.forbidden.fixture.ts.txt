@@ -1,0 +1,141 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { HttpMethod } from '../../../constants/http-method';
+import { StatusCode } from '../../../constants/status-code';
+import { createAPIRoute, defineRouteSchema } from '../../../lib/api-route';
+import { createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+import { SerializableResult } from '../../../lib/result';
+import { type RenderAuthority, renderMatchTree } from '../../../lib/render';
+import { matchAppRoute } from '../../../lib/route-matcher';
+
+type AuthContext = { readonly subject: string } | null;
+type DeviceContext = { readonly deviceId: string };
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const emptyRecord: Record<string, never> = {};
+const routeResponse = SerializableResult.toOk({ ok: true as const }, StatusCode.OK);
+const routeSchema = defineRouteSchema<Record<string, never>, Record<string, never>, undefined, typeof routeResponse>({
+  pathParams: () => okValidation(emptyRecord),
+  pathQuery: () => okValidation(emptyRecord),
+  body: () => okValidation(undefined),
+  response: () => okValidation(routeResponse),
+});
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const deviceCodec = createContextCodec({
+  name: 'device',
+  scope: 'device',
+  defaultValue: { deviceId: 'device-1' },
+  schema: defineContextSchema<DeviceContext>({ dataValidator: () => okValidation<DeviceContext>({ deviceId: 'device-1' }) }),
+});
+const contextCodecs = { auth: authCodec, device: deviceCodec };
+
+const contextualRouteName: string = 'GetSession';
+const contextualRoutePath: string = '/api/session';
+const deviceRouteName: string = 'GetDevice';
+const deviceRoutePath: string = '/api/device';
+
+const contextualRoute = createAPIRoute({
+  name: contextualRouteName,
+  method: HttpMethod.GET,
+  path: contextualRoutePath,
+  schema: routeSchema,
+  contextCodec: { auth: authCodec },
+});
+const deviceRoute = createAPIRoute({
+  name: deviceRouteName,
+  method: HttpMethod.GET,
+  path: deviceRoutePath,
+  schema: routeSchema,
+  contextCodec: { device: deviceCodec },
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree(contextCodecs)
+  .public()
+  .page({ component: PlainPage })
+  .outlets((rootOutlets) => ({
+    main: rootOutlets.outlet('main').segments((segments) => ({
+      parent: segments
+        .segment('parent')
+        .page({ component: PlainPage })
+        .outlets((parentOutlets) => ({
+        member: parentOutlets
+          .deferred('member', {
+            context: ['auth'] as const,
+            api: { getSession: contextualRoute },
+            resolve: async ({ ctx, api }) => {
+              const auth: AuthContext = ctx.auth;
+              void auth;
+              void api.getSession.execute;
+            },
+          })
+          .segments((deferredSegments) => ({
+            child: deferredSegments.leaf('child').page({ component: PlainPage }),
+          })),
+      })),
+    })),
+  }));
+
+const match = matchAppRoute(tree, new URL('https://example.com/parent'));
+
+const compatibleRuntime = {
+  appName: 'deferred-execution-seam',
+  contextCodecs,
+  apiImplementations: {
+    getSession: {
+      route: contextualRoute,
+      execute: async () => routeResponse,
+    },
+  },
+};
+
+const incompatibleRuntime = {
+  appName: 'deferred-execution-seam-wrong-runtime',
+  contextCodecs,
+  apiImplementations: {
+    getDevice: {
+      route: deviceRoute,
+      execute: async () => routeResponse,
+    },
+  },
+};
+
+const compatibleAuthority = {
+  mode: 'client',
+  deferredRuntime: compatibleRuntime,
+} satisfies RenderAuthority<typeof tree>;
+const incompatibleAuthority = {
+  mode: 'client',
+  deferredRuntime: incompatibleRuntime,
+};
+
+void renderMatchTree<typeof tree>(
+  { kind: 'committed', match, loaderData: {} },
+  'deferred-execution-seam',
+  tree.$paths,
+  () => undefined,
+  new Map(),
+  '/parent',
+  {},
+  {},
+  compatibleRuntime.apiImplementations,
+  {},
+  undefined,
+  '',
+  undefined,
+  {},
+  compatibleAuthority,
+);
+void renderMatchTree<typeof tree>({ kind: 'committed', match, loaderData: {} }, 'deferred-execution-seam', tree.$paths, () => undefined, new Map(), '/parent', {}, {}, incompatibleRuntime.apiImplementations, {}, undefined, '', undefined, {}, incompatibleAuthority); // forbidden-addition
+void incompatibleRuntime;
+void incompatibleAuthority;

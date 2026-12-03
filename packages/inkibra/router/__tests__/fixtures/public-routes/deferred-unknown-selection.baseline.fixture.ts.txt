@@ -1,0 +1,35 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+
+type AuthContext = { subject: string } | null;
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({ auth: authCodec })
+  .public()
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    bad: o
+      .deferred('bad', {
+        context: [
+          'auth',
+        ] as const,
+        resolve: async () => {},
+      })
+      .segments(() => ({})),
+  }));
+
+void tree;

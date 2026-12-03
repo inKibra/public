@@ -37,8 +37,14 @@ export { DEFAULT_SHOT_PLAN } from './types';
 export type {
   BuildConfig,
   BuildPreloadResult,
+  GlobalControl,
+  GlobalControls,
   GlobRule,
   StorybookConfig,
+  StorybookGlobals,
+  StorybookGlobalsDefaults,
+  StoryDecorator,
+  StoryDecoratorContext,
 } from './config';
 
 export {

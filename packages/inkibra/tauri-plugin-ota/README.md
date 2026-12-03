@@ -75,8 +75,20 @@ const info = await prepareBundle(
   },
 );
 console.log('OTA bundle manifest', info);
-await startBundle();
+await startBundle({
+  // The bundle's stylesheet has loaded; its entry has not evaluated yet.
+  onStylesReady: () => retireSplashAndShellStyles(),
+});
 ```
+
+`startBundle` preloads chunks, loads `cssUrl` and waits for it, calls
+`onStylesReady`, then loads the entry (`import()` for ESM, so a fetch, link or
+evaluation failure rejects). Every manifest file — entry, chunks, stylesheet
+and `outputs` such as fonts — is downloaded, hash-verified and served from
+`ota://localhost/<bundle>/<published path>`, so relative references between
+them (chunk imports, stylesheet `url()`s) resolve inside the cache. The bundle
+identity is `bundleFullHash` when present (it should cover every file), else
+the entry hash.
 
 In development mode, `prepare` and `prepareBundle` can prompt before fetch so
 you can choose from:

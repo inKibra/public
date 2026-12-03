@@ -1,4 +1,13 @@
 import { authenticate } from '@inkibra/tauri-plugin-auth';
+import {
+  capturePhoto,
+  checkPermissions as checkCameraPermissions,
+  type PermissionStatus,
+  pickAssets,
+  requestPermissions as requestCameraPermissions,
+  saveToPhotos,
+  type TempAsset,
+} from '@inkibra/tauri-plugin-camera';
 import { showContextMenu } from '@inkibra/tauri-plugin-context-menu';
 import {
   checkPermissions,
@@ -6,7 +15,10 @@ import {
   requestPermissions,
   watchPosition,
 } from '@inkibra/tauri-plugin-geolocation';
-import { impactFeedback } from '@inkibra/tauri-plugin-haptic-feedback';
+import {
+  impactFeedback,
+  notificationFeedback,
+} from '@inkibra/tauri-plugin-haptic-feedback';
 import {
   fetchProducts,
   purchaseProduct,
@@ -22,8 +34,143 @@ import {
 } from '@inkibra/tauri-plugin-notifications';
 import { register } from '@inkibra/tauri-plugin-ota';
 import { invoke } from '@tauri-apps/api/core';
-import React from 'react';
+import React, { useState } from 'react';
 import ReactDOM from 'react-dom/client';
+
+function CameraDemo() {
+  const [assets, setAssets] = useState<TempAsset[]>([]);
+  const [status, setStatus] = useState('idle');
+
+  const run = async (label: string, action: () => Promise<TempAsset[]>) => {
+    setStatus(`${label}: running`);
+    try {
+      const result = await action();
+      setAssets(result);
+      setStatus(
+        result.length === 0
+          ? `${label}: cancelled`
+          : `${label}: ${result.length} asset(s)`,
+      );
+    } catch (cause) {
+      setStatus(
+        `${label}: error ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  };
+
+  const showPermissions = async (
+    label: string,
+    action: () => Promise<PermissionStatus>,
+  ) => {
+    setStatus(`${label}: running`);
+    try {
+      const result = await action();
+      setStatus(
+        `${label}: camera=${result.camera} mic=${result.microphone} photosAdd=${result.photoLibraryAdd}`,
+      );
+    } catch (cause) {
+      setStatus(
+        `${label}: error ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  };
+
+  return (
+    <section>
+      <h2>Camera</h2>
+      <button
+        onClick={() =>
+          showPermissions('checkPermissions', checkCameraPermissions)
+        }
+      >
+        Check Permissions
+      </button>
+      <button
+        onClick={() =>
+          showPermissions('requestPermissions', () =>
+            requestCameraPermissions(['camera', 'microphone']),
+          )
+        }
+      >
+        Request Permissions
+      </button>
+      <button
+        onClick={() =>
+          run('capturePhoto', async () => {
+            const asset = await capturePhoto({ facing: 'back' });
+            // The contract is an explicit null for a dismissal. `undefined`
+            // would mean the native bridge dropped the key, which reads as a
+            // cancellation and would otherwise pass unnoticed.
+            if (asset === undefined) {
+              throw new Error('bridge returned undefined, expected null');
+            }
+            return asset ? [asset] : [];
+          })
+        }
+      >
+        Capture Photo
+      </button>
+      <button
+        onClick={() =>
+          run('recordVideo', async () => {
+            const asset = await capturePhoto({
+              mediaKinds: ['video'],
+              videoQuality: 'iframe1280x720',
+              videoMaxDurationSeconds: 15,
+            });
+            if (asset === undefined) {
+              throw new Error('bridge returned undefined, expected null');
+            }
+            return asset ? [asset] : [];
+          })
+        }
+      >
+        Record Video
+      </button>
+      <button onClick={() => run('pickAssets', () => pickAssets({ limit: 3 }))}>
+        Pick Photos
+      </button>
+      <button
+        onClick={() =>
+          run('pickMedia', () =>
+            pickAssets({
+              limit: 3,
+              mediaKinds: ['image', 'video'],
+              orderedSelection: true,
+            }),
+          )
+        }
+      >
+        Pick Photos + Videos
+      </button>
+      <p data-testid="camera-status">{status}</p>
+      {assets.map((asset) => (
+        <figure key={asset.uri}>
+          <figcaption>
+            {asset.mediaKind} · {asset.width}x{asset.height} · {asset.byteSize}{' '}
+            bytes · {asset.mimeType}
+            {asset.durationMs == null ? '' : ` · ${asset.durationMs}ms`}
+          </figcaption>
+          <button
+            onClick={async () => {
+              setStatus('saveToPhotos: running');
+              try {
+                await saveToPhotos(asset.uri);
+                setStatus('saveToPhotos: saved');
+              } catch (cause) {
+                setStatus(
+                  `saveToPhotos: error ${cause instanceof Error ? cause.message : String(cause)}`,
+                );
+              }
+            }}
+          >
+            Save to Photos
+          </button>
+        </figure>
+      ))}
+    </section>
+  );
+}
 
 function render() {
   const outlet = document.getElementById(
@@ -35,6 +182,7 @@ function render() {
   ReactDOM.createRoot(outlet).render(
     <React.StrictMode>
       <h1>Hello World</h1>
+      <CameraDemo />
       <button
         onClick={async () => {
           const selectedId = await showContextMenu([
@@ -76,6 +224,18 @@ function render() {
         }}
       >
         Impact Feedback
+      </button>
+      <button
+        onClick={async () => {
+          const notificationFeedbackResponse =
+            await notificationFeedback('success');
+          console.log(
+            'notificationFeedbackResponse capability',
+            notificationFeedbackResponse.success,
+          );
+        }}
+      >
+        Notification Feedback
       </button>
       <button
         onClick={async () => {

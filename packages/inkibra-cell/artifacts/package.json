@@ -1,0 +1,23 @@
+{
+  "name": "@inkibra-cell/artifacts",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "Cloudflare Artifacts on Cell: a repository is a cell (refs, pack log, tokens), its packs live in object storage, and real git runs in the cell's container.",
+  "exports": {
+    ".": "./index.ts",
+    "./binding": "./binding.ts",
+    "./errors": "./errors.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

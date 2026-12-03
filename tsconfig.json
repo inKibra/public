@@ -1,14 +1,13 @@
 {
   "compilerOptions": {
     "pretty": true,
+    "noErrorTruncation": true,
     "module": "ESNext",
     "target": "ESNext",
     "resolveJsonModule": true,
     "moduleDetection": "force",
     "moduleResolution": "bundler",
-    "types": [
-      "bun",
-    ],
+    "types": ["bun"],
     "incremental": true,
     "inlineSourceMap": true,
     "inlineSources": true,

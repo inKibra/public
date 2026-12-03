@@ -25,17 +25,32 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 pub struct Sharing<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> Sharing<R> {
-  pub fn ping(&self, payload: PingRequest) -> crate::Result<PingResponse> {
+  pub fn share_items(&self, payload: ShareItemsRequest) -> crate::Result<ShareOutcome> {
+    self.0.run_mobile_plugin("shareItems", payload).map_err(Into::into)
+  }
+
+  pub fn can_share_to(&self, payload: CanShareToRequest) -> crate::Result<CanShareToResponse> {
+    self.0.run_mobile_plugin("canShareTo", payload).map_err(Into::into)
+  }
+
+  pub fn share_to_instagram_stories(&self, payload: InstagramStoriesRequest) -> crate::Result<()> {
     self
       .0
-      .run_mobile_plugin("ping", payload)
+      .run_mobile_plugin("shareToInstagramStories", payload)
       .map_err(Into::into)
   }
-  pub fn share(&self, payload: ShareRequest) -> crate::Result<ShareResponse> {
+
+  pub fn share_to_tiktok(&self, payload: TikTokShareRequest) -> crate::Result<TikTokShareOutcome> {
+    self.0.run_mobile_plugin("shareToTikTok", payload).map_err(Into::into)
+  }
+
+  pub fn handle_tiktok_redirect(
+    &self,
+    payload: TikTokRedirectRequest,
+  ) -> crate::Result<TikTokRedirectResponse> {
     self
       .0
-      .run_mobile_plugin("share", payload)
+      .run_mobile_plugin("handleTikTokRedirect", payload)
       .map_err(Into::into)
   }
 }
-

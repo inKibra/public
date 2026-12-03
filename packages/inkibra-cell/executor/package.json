@@ -1,0 +1,30 @@
+{
+  "name": "@inkibra-cell/executor-spike",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "Spike: the cell executor's guarantees (storage isolation, output gate, fencing, Bun.serve adapter, call cycles) under a real Rust host.",
+  "exports": {
+    "./alarms": "./alarms.ts",
+    "./context": "./context.ts",
+    "./loader": "./loader.ts",
+    "./protocol": "./protocol.ts"
+  },
+  "scripts": {
+    "build": "cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite -p inkibra-cell-executor",
+    "spike": "mkdir -p ../results && cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite && cargo run --release --locked --manifest-path ../Cargo.toml -p inkibra-cell-executor -- --out ../results/executor-results.json",
+    "spike:smoke": "cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite && cargo run --locked --manifest-path ../Cargo.toml -p inkibra-cell-executor -- --smoke",
+    "test": "bun test",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "dependencies": {
+    "openai": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

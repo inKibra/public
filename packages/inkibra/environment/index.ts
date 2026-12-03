@@ -1,5 +1,18 @@
 // Package-local, bootstrap-safe structured logger for early environment diagnostics
 // Writes newline-delimited JSON to stderr; no external dependencies.
+function getProcessEnv(name: string): string | undefined {
+  // `process.env` must appear as the literal token here: client bundles
+  // inline the build-time environment by define-replacing `process.env` with
+  // an object literal. A `typeof process === 'undefined'` guard would
+  // short-circuit in the browser (bare `process` is never defined there) and
+  // hide the inlined values. Catch instead for runtimes without `process`.
+  try {
+    return process.env?.[name];
+  } catch {
+    return undefined;
+  }
+}
+
 const envLogger = (() => {
   type Level = 'trace' | 'debug' | 'info' | 'warn' | 'error';
   const loggerName = 'inkibra.environment';
@@ -11,7 +24,7 @@ const envLogger = (() => {
     error: 50,
   };
   const configuredLevel = (
-    process.env.INKIBRA_LOG_LEVEL || 'trace'
+    getProcessEnv('INKIBRA_LOG_LEVEL') || 'trace'
   ).toLowerCase() as Level;
   const min = order[configuredLevel] ?? order.trace;
   function write(level: Level, msg: string, fields?: Record<string, unknown>) {
@@ -60,7 +73,7 @@ export function GetEnvironmentVariable(
   name: string,
   defaultValue?: string,
 ): string {
-  const value = process.env[name];
+  const value = getProcessEnv(name);
   envLogger.trace('env.lookup', { name, source: 'process.env' });
   if (value === undefined) {
     envLogger.trace('env.miss', { name });
@@ -78,7 +91,7 @@ export function GetEnvironmentVariable(
 export function GetOptionalEnvironmentVariable(
   name: string,
 ): string | undefined {
-  const value = process.env[name];
+  const value = getProcessEnv(name);
   envLogger.trace('env.lookup', { name, source: 'process.env' });
   if (value === undefined) {
     envLogger.trace('env.miss', { name });
@@ -92,7 +105,7 @@ export function GetEnvironmentNumber(
   name: string,
   defaultValue?: number,
 ): number {
-  const value = process.env[name];
+  const value = getProcessEnv(name);
   envLogger.trace('env.lookup', { name, source: 'process.env' });
   if (value === undefined) {
     envLogger.trace('env.miss', { name });
@@ -123,7 +136,7 @@ export function GetEnvironmentEnum<T extends string>(
   defaultValue: T,
   ...values: T[]
 ): T {
-  const value = process.env[name] as T;
+  const value = getProcessEnv(name) as T;
   envLogger.trace('env.lookup', { name, source: 'process.env' });
   if (value === undefined) {
     envLogger.trace('env.miss', { name });
@@ -153,7 +166,7 @@ export function GetEnvironmentFlag(
   name: string,
   defaultValue?: boolean,
 ): boolean {
-  const value = process.env[name];
+  const value = getProcessEnv(name);
   envLogger.trace('env.lookup', { name, source: 'process.env' });
   if (value === undefined) {
     envLogger.trace('env.miss', { name });
@@ -175,7 +188,7 @@ export function GetEnvironmentArray(
   name: string,
   defaultValue?: string[],
 ): string[] {
-  const value = process.env[name];
+  const value = getProcessEnv(name);
   envLogger.trace('env.lookup', { name, source: 'process.env' });
   if (value === undefined) {
     envLogger.trace('env.miss', { name });
@@ -188,74 +201,4 @@ export function GetEnvironmentArray(
   }
   envLogger.trace('env.hit', { name });
   return value.split(',');
-}
-
-export type LoadEnvOptions = {
-  organization: string;
-  project: string;
-  scope: string;
-  envName: string;
-  envKey: string;
-};
-
-/**
- * Loads an environment value either from the local process env override or from
- * Pulumi ESC. Returns the raw string (no parsing). Throws with context on
- * missing keys or lookup failures.
- */
-export async function loadEnv(options: LoadEnvOptions): Promise<string> {
-  const { organization, project, scope, envName, envKey } = options;
-
-  const localValue = process.env[envKey];
-  if (typeof localValue === 'string') {
-    return localValue;
-  }
-
-  const envIdentifier = `${project}/${envName}`;
-
-  const esc = await import('@pulumi/esc-sdk');
-
-  const defaultClient = esc?.DefaultClient || esc?.default?.DefaultClient;
-  if (typeof defaultClient !== 'function') {
-    throw new Error(
-      'Unable to find DefaultClient on @pulumi/esc-sdk; verify package version and exports.',
-    );
-  }
-
-  const client = defaultClient();
-
-  if (typeof client.openAndReadEnvironment !== 'function') {
-    throw new Error(
-      'ESC client does not expose openAndReadEnvironment; please verify @pulumi/esc-sdk API.',
-    );
-  }
-
-  const environmentResponse = await client.openAndReadEnvironment(
-    organization,
-    project,
-    envName,
-  );
-
-  const values = environmentResponse?.values ?? {};
-
-  const remoteValue =
-    values?.environmentVariables?.[envKey] ?? values?.[envKey];
-
-  if (typeof remoteValue !== 'string') {
-    throw new Error(
-      `ESC environment missing key "${envKey}" in ${envIdentifier}`,
-    );
-  }
-
-  const resolvedScope =
-    values?.server?.scope ?? values?.scope ?? values?.server?.envScope;
-  if (resolvedScope && resolvedScope !== scope) {
-    envLogger.warn('esc.scope.mismatch', {
-      expected: scope,
-      got: resolvedScope,
-      envIdentifier,
-    });
-  }
-
-  return remoteValue;
 }

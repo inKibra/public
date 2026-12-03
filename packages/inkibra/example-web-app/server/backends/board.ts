@@ -1,82 +1,59 @@
-/**
- * Board Backend
- *
- * Board API handlers with typed implementations.
- */
-
-import { createBackend } from '@inkibra/denzel-bun';
+import { defineBackend } from '@inkibra/denzel-bun';
 import type { EventStreamChannelFactory } from '@inkibra/router';
 import type { RedisClient } from 'bun';
+import { boardRoutes, taskRoutes } from '../../api/routes';
+import { boardUpdatesRoute } from '../../api/streams';
 import {
-  boardUpdatesHandlerProvider,
-  createBoardHandlerProvider,
-  createCardHandlerProvider,
-  createListHandlerProvider,
-  createTaskHandlerProvider,
-  deleteCardHandlerProvider,
-  deleteTaskHandlerProvider,
-  getBoardHandlerProvider,
-  getTaskHandlerProvider,
-  listAllTasksHandlerProvider,
-  listBoardsHandlerProvider,
-  listTasksHandlerProvider,
-  moveCardHandlerProvider,
-  updateCardHandlerProvider,
-  updateTaskHandlerProvider,
+  createBoardUpdatesHandler,
+  createCreateBoardHandler,
+  createCreateCardHandler,
+  createCreateListHandler,
+  createCreateTaskHandler,
+  createDeleteCardHandler,
+  createDeleteTaskHandler,
+  createGetBoardHandler,
+  createGetTaskHandler,
+  createListAllTasksHandler,
+  createListBoardsHandler,
+  createListTasksHandler,
+  createMoveCardHandler,
+  createUpdateCardHandler,
+  createUpdateTaskHandler,
 } from '../handlers/board-handlers';
 
-// ============================================================================
-// Dependencies
-// ============================================================================
-
 export type BoardBackendDeps = {
-  redis: RedisClient;
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>;
   channelFactory: EventStreamChannelFactory;
 };
 
-// ============================================================================
-// Create Board Backend
-// ============================================================================
-
-/**
- * Create the board backend with typed handlers
- *
- * Uses explicit keys (not spread) to preserve type information.
- *
- * Usage:
- * ```typescript
- * const { listBoards } = boardBackend.apiHandlers.listBoards.with({ session });
- * const { createBoard } = boardBackend.apiHandlers.createBoard.with({ session });
- * ```
- */
 export function createBoardBackend(deps: BoardBackendDeps) {
   const { redis, channelFactory } = deps;
   const handlerDeps = { redis };
-
-  return createBackend({
+  return {
     apiHandlers: {
-      listBoards: listBoardsHandlerProvider(handlerDeps),
-      getBoard: getBoardHandlerProvider(handlerDeps),
-      createBoard: createBoardHandlerProvider(handlerDeps),
-      createList: createListHandlerProvider(handlerDeps),
-      createCard: createCardHandlerProvider(handlerDeps),
-      updateCard: updateCardHandlerProvider(handlerDeps),
-      moveCard: moveCardHandlerProvider(handlerDeps),
-      deleteCard: deleteCardHandlerProvider(handlerDeps),
-      // Task handlers
-      listAllTasks: listAllTasksHandlerProvider(handlerDeps),
-      listTasks: listTasksHandlerProvider(handlerDeps),
-      getTask: getTaskHandlerProvider(handlerDeps),
-      createTask: createTaskHandlerProvider(handlerDeps),
-      updateTask: updateTaskHandlerProvider(handlerDeps),
-      deleteTask: deleteTaskHandlerProvider(handlerDeps),
+      listBoards: createListBoardsHandler(handlerDeps),
+      getBoard: createGetBoardHandler(handlerDeps),
+      createBoard: createCreateBoardHandler(handlerDeps),
+      createList: createCreateListHandler(handlerDeps),
+      createCard: createCreateCardHandler(handlerDeps),
+      updateCard: createUpdateCardHandler(handlerDeps),
+      moveCard: createMoveCardHandler(handlerDeps),
+      deleteCard: createDeleteCardHandler(handlerDeps),
+      listAllTasks: createListAllTasksHandler(handlerDeps),
+      listTasks: createListTasksHandler(handlerDeps),
+      getTask: createGetTaskHandler(handlerDeps),
+      createTask: createCreateTaskHandler(handlerDeps),
+      updateTask: createUpdateTaskHandler(handlerDeps),
+      deleteTask: createDeleteTaskHandler(handlerDeps),
     },
-    streamHandlers: {
-      boardUpdates: boardUpdatesHandlerProvider(handlerDeps),
-    },
+    streamHandlers: { boardUpdates: createBoardUpdatesHandler(handlerDeps) },
     channelFactory,
-  });
+  };
 }
 
-// Type for the board backend
-export type BoardBackend = ReturnType<typeof createBoardBackend>;
+export const boardBackendDecl = defineBackend({
+  name: 'board',
+  apiRoutes: { ...boardRoutes, ...taskRoutes },
+  eventStreamRoutes: { boardUpdates: boardUpdatesRoute },
+  handlers: (deps: BoardBackendDeps) => createBoardBackend(deps),
+});

@@ -4,6 +4,7 @@
  * These types define the contract for story authoring and discovery.
  */
 
+import type { StorybookConfig } from './config';
 import type { ReactNode } from 'react';
 
 // ============================================================================
@@ -30,6 +31,8 @@ export type StoryProps = {
   onOutput?: (data: unknown) => void;
   /** Callback to register an input panel for story controls */
   onRegisterInput?: (panel: ReactNode) => void;
+  /** Report an in-app page change without replacing the running application. */
+  onStoryChange?: (storyId: string) => void;
   /** Generic runtime context (dev/test/vrt) */
   runtime?: StoryRuntime;
 };
@@ -206,6 +209,8 @@ export type StoryRecord = {
   review: CaptureLaneConfig;
   /** Normalized VRT config */
   vrt: CaptureLaneConfig;
+  /** Owning package and local story identity in a workspace catalog. */
+  environment?: { packageId: string; storyId: StoryRecord['id'] };
 };
 
 /**
@@ -221,8 +226,10 @@ export type StoryManifest = readonly StoryRecord[];
  * Shape of the virtual:storybook module exports.
  */
 export type VirtualStorybookModule = {
+  /** Package config exported by storybook.config.ts, when present. */
+  storybookConfig: StorybookConfig | undefined;
   /** All discovered story records */
   manifest: StoryManifest;
-  /** Dynamic import map keyed by fileId (returns unknown - consumers must validate) */
-  importModuleByFileId: Record<string, () => Promise<unknown>>;
+  /** Story module map keyed by package-relative story file path. */
+  importModuleByFilePath: Record<string, () => Promise<unknown>>;
 };

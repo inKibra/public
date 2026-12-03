@@ -1,0 +1,22 @@
+{
+  "name": "@inkibra-cell/images",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "The node's image helper: Cloudflare's Images binding (info, transform, draw, output) over libvips (sharp), with HEIC decoded by libheif in WebAssembly.",
+  "scripts": {
+    "test": "bun test",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "dependencies": {
+    "heic-decode": "2.1.0",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

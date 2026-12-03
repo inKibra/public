@@ -1,0 +1,40 @@
+import type { IValidation } from 'typia/lib/module';
+import {
+  createPublicAPIRoute,
+  defineRouteSchema,
+  HttpMethod,
+  isPublicApiRoute,
+  SerializableResult,
+  StatusCode,
+  type IsPublicApiRoute,
+  type PublicApiRouteMap,
+} from '@inkibra/router';
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const routeResponse = SerializableResult.toOk({ ok: true as const }, StatusCode.OK);
+const routeSchema = defineRouteSchema<Record<string, never>, Record<string, never>, undefined, typeof routeResponse>({
+  pathParams: () => okValidation({}),
+  pathQuery: () => okValidation({}),
+  body: () => okValidation(undefined),
+  response: () => okValidation(routeResponse),
+});
+
+const publicRoute = createPublicAPIRoute({
+  name: 'PublicBrandTokenProbe',
+  method: HttpMethod.GET,
+  path: '/api/public-brand-token-probe',
+  schema: routeSchema,
+});
+
+const routeMap = { publicRoute };
+const publicRoutes: PublicApiRouteMap<typeof routeMap> = { publicRoute };
+const publicKey: keyof typeof publicRoutes = 'publicRoute';
+const isPublicRouteBrand: IsPublicApiRoute<typeof publicRoute> = true;
+const runtimeRecognition: boolean = isPublicApiRoute(publicRoute);
+
+void publicKey;
+void isPublicRouteBrand;
+void runtimeRecognition;

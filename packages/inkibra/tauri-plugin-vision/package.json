@@ -1,0 +1,23 @@
+{
+  "name": "@inkibra/tauri-plugin-vision",
+  "version": "0.4.0",
+  "license": "MIT",
+  "description": "On-device subject segmentation (a cutout and its box) with Apple Vision for Tauri iOS apps",
+  "dependencies": {
+    "@tauri-apps/api": "catalog:"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "catalog:"
+  },
+  "type": "module",
+  "main": "index.ts",
+  "types": "index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test": "bun test",
+    "test:swift": "cd ios/VisionCore && swift test"
+  }
+}

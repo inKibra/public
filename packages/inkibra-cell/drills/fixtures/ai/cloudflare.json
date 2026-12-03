@@ -1,0 +1,3244 @@
+{
+  "surface": {
+    "value": {
+      "keys": [
+        "_parseError",
+        "aiSearch",
+        "autorag",
+        "constructor",
+        "fetch",
+        "gateway",
+        "getLogs",
+        "models",
+        "run",
+        "toMarkdown",
+        "websearch"
+      ],
+      "aiGatewayLogId": "absent"
+    }
+  },
+  "aura": {
+    "value": {
+      "response": {
+        "status": 200,
+        "headers": {
+          "cf-ai-neurons": "54.55",
+          "cf-worker-status": "ok",
+          "content-encoding": "none",
+          "content-type": "audio/mpeg"
+        },
+        "webSocket": null,
+        "size": 8496,
+        "head": "fff364c4001790f250027bc63e38b01e"
+      }
+    }
+  },
+  "auraPlain": {
+    "value": {
+      "stream": {
+        "size": 4608,
+        "text": "��d�\u0000\u0017��L\u0002x�68�\u001c���\u00108�\u0000(�J���\u0017�}с8�F�P.\u0007\u0004G�)\rXɬ�W��C�� \u0018X>\u001f��\tp�\u0004\u0001\u0000@\u00103X~�\t�� \u0004?�����p� \b\u0002\u000e�\u0001G8��\u0010w��\u0000B\b*M\u0012�P��r'?qx��^3\u0011�\u000f�D��Nv����T���Z���d�$\u001c��L\f��|/��G�\t>!)ČT�3\n�굕�]<+X��T�vn\u001e\u0015\u0000��2�z�Y�\u001f��7�+�lǰe�L\r`�J7I\u0015���h\u001a\u0005A�������?EuE��@�XDj\u0015>z�\u0012�\u0001��!\b�p�.8U�w7fh�)�4�B�r\r�~��V�̗� Pʛ��d�4\u0016��4\u0014aF�\u0012M��\u0004N��\u0005v56\u0010W�z����y�u�\rg�ք\u0012�\u0007h��d�Z�J~Ex잔9\u0013�\u0013�\t��gO|H�G\t91�gq�\t���IUX�1���W��\u001d,A�k�|��:��\u0018��ī\u0017?�\u0019��\u0017�T�\u0017�i���OR\u0016*��&a5\u0011\r���d�\\\u0016 �0\u0012a�P)���6�#y�r\u001d*u�j\u0001\u000f�Jxz'�Y�U�Xa�Q���\u001a')\u001c{�~'U�!k�ȽCc��*lI=Z�F{�\u001a�\tc\u0014�\f>��j�\u0010\n��`rƢj�5�'�X/\u0018b�Wŏ��Z���\u0010\u0019j�-\u0014>\u0013\u0002�E\u0012:#!W\u000e\u0004.I\u000b!\u0014T��܇���dĆ\u001ayV(\ny��\u000f�����?\u0017�\u0019v�M\bڗz����~�v��v�-�\u001f����չb3��\\�Q\u001f]��^ǹ�罋���_��I�U���r�`����OwJ�\u0006f�aHY�P\u001f�1���䀸\"a\u0016f����{IM\u001c#��ҝ������߅����ρ����dğ\u001a��4\u0014Hĥ�{�k�k�\u001b{+�\f��>�l�w\u0017]uv�\u0013����\u000e��u%��ߑ�7[{�\u001b���n�\u001b{\u0014.�R�\u0004{\u0019���K�\n\u0005�T5�\u0001\t��%'5gx\u000b\u000e�\u001c]�%�\u0014L�k�k\u001cr���rg/\u0013؃qKⶕX�%*�9�\u000e5�\u001e���6.���dķ\u001c@�0\u0014C\u0012\u0005�\t�\u00116��\u001dz�\u000b�;\f�-.\u0017Fn!\u0017&T�.tKH\t�1\u0011ȥ\u000e\b@���\u001c}Q\u0006\u0012�\u0011ʉ%jE\u0004�X�j\u0018AB�\u0013��LI�(��H��\u0011�6E2x���?�-�ޒ�aᛤ\"\"R�\u000b�h���e�$���7�\u0019\u001a�Ur�\u0017���ra6�׶����d��\u0015��8\u0014I�H�&�3�josfrM�2XLG��>=ފ�%*3�F�Y��zI\u0019�<\t��\u0013�2�����Û;\\>n��E�GR�,�c�Y��n�9��\u001e�\u0019���\u0018(jF�,�I�0��\u0018\u0013F=\u000f�<ȹ\f�Oi\u0016P�\";�/�*��\"'\t�jr��\u000et������d��\"�� \ny��ĄON~��g�!O3�9�Kr�V�\u001ee�7�\b�X:��qY\u0002�Tф�\"\u0014�]�\u0018�!弶��H�*��rQ^��m�Lk\u000f&�1�2�\u001fCҡ\u001e�R&Ѻ�}5�d�����\u0000>�\u0005\u0010�s�����\u0002|��?�r&F���Dc�Okm/\fS�ݎ���d��$L\u001a \ny��/���7v\u0015�nC����_�\u0004��~yJIz�m\u000f\u001a7\b:\u0012�\"D\u0011\u0000-���\u0000@�b-�0\u001cU\u000f�;�3lE�>G���ѱ�/�\f���T�&��|D8�c,��##\b���S�0�T���4�!�\u0001�W�|��4�M��KK\u0014\u000e�$$���d��\u001e1\u000e \u0000y��x��[nE\"�nk,)�����zNT��o\u0014=�z���q��q)�ULAME3.100UUUUUU\u001c3~\u001bL��<,�AH�*�\u001f4�X\u001e�\u0017T��:��\u000e�g�k�c����(�����oJ�+`�O܋u���e\u001bsn����T=���^��d��#c�\u001c\u0000y�\r�\u0010��:��\u0000aZ����[2�\u0004ɖ4@�\u0006E\u0001p.)C (���9�>{j���^�N�u��1:�fT.�{�\u0013��H����\u000eH\u0001,�9\u0003B̛`�\u0001q�[���ڈc��;���λ%�FI��Q\nv����ٿO��^��%+G]���y\u001f����d��\u0014HJD�2R$\u0011\u0011S��O�\u001d�U��B���I���\u000eO�ܥ���X�2\u0007Ń��.HEʰ��d\u0006�����\u0006+c��#H��\u00121�F\u0013|\fw\u0016�d\u000b\u0000�e�H�|�b����\u0006\u001a��\u0000B)#�\t\tz\u0013\u0011�(yq�P\u001d\u0019�f��:\u0017��wE\u001a�)C\u001c���K˞�v���d��!<2A�I�����/r�\b\u0006\u0005�\u0011�S$\u0013X/b�(Ұ\u0017�0�[L]��\u000f;��\u0004�\u0010�\u001f�\u0000�\u0016�y\u000b$\u0007�ΐ\u001e�T��˝�2-\naU!\fj�!��g�'�sW�0AC�mL�l��\b\u0010U��\u0000!~�0B\u0016h|@'\u0015\u0018�\u0001�!��U����\u0012��ئ�\u0011��8;��d��<\n�LT���Y���\b$���X3OD�jP\u001a\u0001�r\u0019\u0019s\u0007Be;��4ǵЊ�\u001a���A�?\u0000 !m��\u0012\u0002 bb,��\u0012�Ij:T�JI�\u001a�\t"
+      }
+    }
+  },
+  "whisper": {
+    "value": {
+      "transcription_info": {
+        "language": "en",
+        "language_probability": 1,
+        "duration": 2.856,
+        "duration_after_vad": 2.856
+      },
+      "text": "The quick brown fox jumps over the lazy dog.",
+      "word_count": 9,
+      "segments": [
+        {
+          "start": 0,
+          "end": 2.58,
+          "text": " The quick brown fox jumps over the lazy dog.",
+          "temperature": 0,
+          "avg_logprob": -0.2121394184919504,
+          "compression_ratio": 0.8627450980392157,
+          "no_speech_prob": 0,
+          "words": [
+            {
+              "word": " The",
+              "start": 0,
+              "end": 0.44
+            },
+            {
+              "word": " quick",
+              "start": 0.44,
+              "end": 0.62
+            },
+            {
+              "word": " brown",
+              "start": 0.62,
+              "end": 0.94
+            },
+            {
+              "word": " fox",
+              "start": 0.94,
+              "end": 1.32
+            },
+            {
+              "word": " jumps",
+              "start": 1.32,
+              "end": 1.66
+            },
+            {
+              "word": " over",
+              "start": 1.66,
+              "end": 1.9
+            },
+            {
+              "word": " the",
+              "start": 1.9,
+              "end": 2.04
+            },
+            {
+              "word": " lazy",
+              "start": 2.04,
+              "end": 2.26
+            },
+            {
+              "word": " dog.",
+              "start": 2.26,
+              "end": 2.58
+            }
+          ],
+          "word_count": 9
+        }
+      ],
+      "vtt": "WEBVTT\n\n00:00.000 --> 00:00.440\n The\n\n00:00.440 --> 00:00.620\n quick\n\n00:00.620 --> 00:00.940\n brown\n\n00:00.940 --> 00:01.320\n fox\n\n00:01.320 --> 00:01.660\n jumps\n\n00:01.660 --> 00:01.900\n over\n\n00:01.900 --> 00:02.040\n the\n\n00:02.040 --> 00:02.260\n lazy\n\n00:02.260 --> 00:02.580\n dog.\n\n",
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "neurons": 2.2195993147103996
+      }
+    }
+  },
+  "whisperRaw": {
+    "value": {
+      "response": {
+        "status": 200,
+        "headers": {
+          "cf-ai-neurons": "2.26",
+          "cf-worker-status": "ok",
+          "content-type": "application/json",
+          "transfer-encoding": "gzip"
+        },
+        "webSocket": null,
+        "size": 1234,
+        "json": {
+          "transcription_info": {
+            "language": "en",
+            "language_probability": 1,
+            "duration": 2.904,
+            "duration_after_vad": 2.904
+          },
+          "text": "The quick brown fox jumps over the lazy dog.",
+          "word_count": 9,
+          "segments": [
+            {
+              "start": 0,
+              "end": 2.64,
+              "text": " The quick brown fox jumps over the lazy dog.",
+              "temperature": 0,
+              "avg_logprob": -0.33443509615384615,
+              "compression_ratio": 0.8627450980392157,
+              "no_speech_prob": 0,
+              "words": [
+                {
+                  "word": " The",
+                  "start": 0,
+                  "end": 0.44
+                },
+                {
+                  "word": " quick",
+                  "start": 0.44,
+                  "end": 0.68
+                },
+                {
+                  "word": " brown",
+                  "start": 0.68,
+                  "end": 0.96
+                },
+                {
+                  "word": " fox",
+                  "start": 0.96,
+                  "end": 1.38
+                },
+                {
+                  "word": " jumps",
+                  "start": 1.38,
+                  "end": 1.72
+                },
+                {
+                  "word": " over",
+                  "start": 1.72,
+                  "end": 1.98
+                },
+                {
+                  "word": " the",
+                  "start": 1.98,
+                  "end": 2.12
+                },
+                {
+                  "word": " lazy",
+                  "start": 2.12,
+                  "end": 2.34
+                },
+                {
+                  "word": " dog.",
+                  "start": 2.34,
+                  "end": 2.64
+                }
+              ],
+              "word_count": 9
+            }
+          ],
+          "vtt": "WEBVTT\n\n00:00.000 --> 00:00.440\n The\n\n00:00.440 --> 00:00.680\n quick\n\n00:00.680 --> 00:00.960\n brown\n\n00:00.960 --> 00:01.380\n fox\n\n00:01.380 --> 00:01.720\n jumps\n\n00:01.720 --> 00:01.980\n over\n\n00:01.980 --> 00:02.120\n the\n\n00:02.120 --> 00:02.340\n lazy\n\n00:02.340 --> 00:02.640\n dog.\n\n",
+          "usage": {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "prompt_tokens_details": {
+              "cached_tokens": 0
+            },
+            "neurons": 2.2569035048735997
+          }
+        }
+      }
+    }
+  },
+  "flux1": {
+    "value": {
+      "image": {
+        "length": 380584,
+        "head": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD"
+      },
+      "usage": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "neurons": 57.60000228881836
+      }
+    }
+  },
+  "flux2": {
+    "value": {
+      "image": {
+        "length": 21880,
+        "head": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBD"
+      }
+    }
+  },
+  "clefFlash": {
+    "value": {
+      "model": "clef-flash",
+      "answers": {
+        "urgent": {
+          "type": "noul",
+          "noul": 0.9319
+        },
+        "team": {
+          "type": "choice",
+          "choice": "technical",
+          "probabilities": {
+            "billing": 0.0693,
+            "technical": 0.91,
+            "sales": 0.0207
+          },
+          "confidence": 0.7499
+        },
+        "severity": {
+          "type": "score",
+          "score": 2.7327,
+          "legend": {
+            "0": "No impact",
+            "1": "Minor",
+            "2": "Major",
+            "3": "Critical"
+          },
+          "probabilities": {
+            "0": 0.0185,
+            "1": 0.0178,
+            "2": 0.1762,
+            "3": 0.7875
+          },
+          "confidence": 0.5357
+        }
+      },
+      "usage": {
+        "input_tokens": 346,
+        "output_tokens": 0
+      }
+    }
+  },
+  "clef": {
+    "value": {
+      "model": "clef",
+      "answers": {
+        "urgent": {
+          "type": "noul",
+          "noul": 0.9895
+        },
+        "team": {
+          "type": "choice",
+          "choice": "technical",
+          "probabilities": {
+            "billing": 0.1584,
+            "technical": 0.8274,
+            "sales": 0.0142
+          },
+          "confidence": 0.5648
+        },
+        "severity": {
+          "type": "score",
+          "score": 2.9484,
+          "legend": {
+            "0": "No impact",
+            "1": "Minor",
+            "2": "Major",
+            "3": "Critical"
+          },
+          "probabilities": {
+            "0": 0.0043,
+            "1": 0.0047,
+            "2": 0.0292,
+            "3": 0.9618
+          },
+          "confidence": 0.9012
+        }
+      },
+      "usage": {
+        "input_tokens": 346,
+        "output_tokens": 0
+      }
+    }
+  },
+  "jev": {
+    "threw": "InferenceUpstreamError",
+    "name": "AiGatewayError",
+    "message": "7003: User Input Error",
+    "keys": [
+      "name"
+    ]
+  },
+  "jevLatest": {
+    "threw": "InferenceUpstreamError",
+    "name": "AiGatewayError",
+    "message": "7003: User Input Error",
+    "keys": [
+      "name"
+    ]
+  },
+  "clefBad": {
+    "threw": "InferenceUpstreamError",
+    "name": "AiError",
+    "message": "5006: Error: required properties at '/' are 'model,state,questions'",
+    "keys": [
+      "name"
+    ]
+  },
+  "unknownModel": {
+    "threw": "InferenceUpstreamError",
+    "name": "AiError",
+    "message": "5007: No such model @cf/nobody/no-such-model or task",
+    "keys": [
+      "name"
+    ]
+  },
+  "badInput": {
+    "threw": "InferenceUpstreamError",
+    "name": "AiError",
+    "message": "8006: Invalid data for json payload - reason missing field `text` at line 1 column 27",
+    "keys": [
+      "name"
+    ]
+  },
+  "textGeneration": {
+    "value": {
+      "id": "chatcmpl-7a2f3e15-0258-4684-baba-a8848566e1fb",
+      "object": "chat.completion",
+      "created": 1795585587,
+      "model": "@cf/meta/llama-3.3-70b-instruct-sd",
+      "choices": [
+        {
+          "index": 0,
+          "message": {
+            "role": "assistant",
+            "content": "cell",
+            "refusal": null,
+            "annotations": null,
+            "audio": null,
+            "function_call": null,
+            "reasoning": null
+          },
+          "logprobs": null,
+          "finish_reason": "stop",
+          "stop_reason": null,
+          "token_ids": null,
+          "routed_experts": null
+        }
+      ],
+      "service_tier": null,
+      "usage": {
+        "prompt_tokens": 45,
+        "completion_tokens": 2,
+        "total_tokens": 47,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "neurons": 1.609655737876892
+      },
+      "prompt_logprobs": null,
+      "prompt_token_ids": null,
+      "prompt_text": null,
+      "kv_transfer_params": null,
+      "ec_transfer_params": null,
+      "metrics": null,
+      "response": "cell",
+      "tool_calls": []
+    }
+  },
+  "textStream": {
+    "value": {
+      "stream": {
+        "size": 2450,
+        "text": "data: {\"id\":\"chatcmpl-5eb979ab-0f67-4d9c-9c32-2d058fdb13f6\",\"object\":\"chat.completion.chunk\",\"created\":1795585587,\"model\":\"@cf/meta/llama-3.3-70b-instruct-sd\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"logprobs\":null,\"finish_reason\":null}],\"usage\":{\"prompt_tokens\":39,\"completion_tokens\":0,\"total_tokens\":39,\"prompt_tokens_details\":{\"cached_tokens\":0},\"neurons\":1.0400390625},\"prompt_token_ids\":null,\"prompt_text\":null,\"response\":\"\",\"tool_calls\":[],\"p\":\"gog0a27hkduuikk0h8tfxdxhbt3a5y243pvui6juz7xs\"}\n\ndata: {\"id\":\"chatcmpl-5eb979ab-0f67-4d9c-9c32-2d058fdb13f6\",\"object\":\"chat.completion.chunk\",\"created\":1795585587,\"model\":\"@cf/meta/llama-3.3-70b-instruct-sd\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Cell\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":1,\"total_tokens\":1,\"prompt_tokens_details\":{\"cached_tokens\":0},\"neurons\":0.20480532944202423},\"response\":\"Cell\",\"tool_calls\":[],\"p\":\"exiu9f8z\"}\n\ndata: {\"id\":\"chatcmpl-5eb979ab-0f67-4d9c-9c32-2d058fdb13f6\",\"object\":\"chat.completion.chunk\",\"created\":1795585587,\"model\":\"@cf/meta/llama-3.3-70b-instruct-sd\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\".\"},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":1,\"total_tokens\":1,\"prompt_tokens_details\":{\"cached_tokens\":0},\"neurons\":0.20480532944202423},\"response\":\".\",\"tool_calls\":[],\"p\":\"kvdrj\"}\n\ndata: {\"id\":\"chatcmpl-5eb979ab-0f67-4d9c-9c32-2d058fdb13f6\",\"object\":\"chat.completion.chunk\",\"created\":1795585587,\"model\":\"@cf/meta/llama-3.3-70b-instruct-sd\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"stop\",\"stop_reason\":null,\"token_ids\":null}],\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":1,\"total_tokens\":1,\"prompt_tokens_details\":{\"cached_tokens\":0},\"neurons\":0.20480532944202423},\"tool_calls\":[],\"p\":\"gxtoam5y5uf7nd6ude80x4bvlufxb9sufxjeflv8g\"}\n\ndata: {\"id\":\"chatcmpl-5eb979ab-0f67-4d9c-9c32-2d058fdb13f6\",\"object\":\"chat.completion.chunk\",\"cre"
+      }
+    }
+  },
+  "toMarkdownHtml": {
+    "value": [
+      {
+        "id": "01M88KSWFDHVQ14J351PG3M72D",
+        "name": "page.html",
+        "mimeType": "text/html",
+        "format": "markdown",
+        "tokens": 11,
+        "data": "# Heading\n\nSome **bold** text.\n\n* one\n* two"
+      }
+    ]
+  },
+  "toMarkdownSingle": {
+    "value": {
+      "id": "01M88KSWGZVX467NH89ZS7A9N6",
+      "name": "page.html",
+      "mimeType": "text/html",
+      "format": "markdown",
+      "tokens": 11,
+      "data": "# Heading\n\nSome **bold** text.\n\n* one\n* two"
+    }
+  },
+  "toMarkdownPdf": {
+    "value": [
+      {
+        "id": "01M88KSWJ7DX1FMFVGZ6CB541R",
+        "name": "doc.pdf",
+        "mimeType": "application/pdf",
+        "format": "markdown",
+        "tokens": 55,
+        "data": "# doc.pdf\n## Metadata\n- PDFFormatVersion=1.4\n- IsLinearized=false\n- IsAcroFormPresent=false\n- IsXFAPresent=false\n- IsCollectionPresent=false\n- IsSignaturesPresent=false\n\n\n\n## Contents\n### Page 1\nCell converts this PDF.\n\n"
+      }
+    ]
+  },
+  "toMarkdownBad": {
+    "value": [
+      {
+        "id": "01M88KSWNPBVD12V9GD0K29Q73",
+        "name": "thing.xyz",
+        "mimeType": "application/x-unknown",
+        "format": "markdown",
+        "tokens": 1,
+        "data": "???"
+      }
+    ]
+  },
+  "toMarkdownSupported": {
+    "value": [
+      {
+        "extension": ".pdf",
+        "mimeType": "application/pdf"
+      },
+      {
+        "extension": ".jpeg",
+        "mimeType": "image/jpeg"
+      },
+      {
+        "extension": ".jpg",
+        "mimeType": "image/jpeg"
+      },
+      {
+        "extension": ".png",
+        "mimeType": "image/png"
+      },
+      {
+        "extension": ".webp",
+        "mimeType": "image/webp"
+      },
+      {
+        "extension": ".svg",
+        "mimeType": "image/svg+xml"
+      },
+      {
+        "extension": ".gif",
+        "mimeType": "image/gif"
+      },
+      {
+        "extension": ".bmp",
+        "mimeType": "image/bmp"
+      },
+      {
+        "extension": ".html",
+        "mimeType": "text/html"
+      },
+      {
+        "extension": ".htm",
+        "mimeType": "text/html"
+      },
+      {
+        "extension": ".xml",
+        "mimeType": "application/xml"
+      },
+      {
+        "extension": ".xlsx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      },
+      {
+        "extension": ".xlsm",
+        "mimeType": "application/vnd.ms-excel.sheet.macroenabled.12"
+      },
+      {
+        "extension": ".xlsb",
+        "mimeType": "application/vnd.ms-excel.sheet.binary.macroenabled.12"
+      },
+      {
+        "extension": ".xls",
+        "mimeType": "application/vnd.ms-excel"
+      },
+      {
+        "extension": ".numbers",
+        "mimeType": "application/vnd.apple.numbers"
+      },
+      {
+        "extension": ".et",
+        "mimeType": "application/vnd.ms-excel"
+      },
+      {
+        "extension": ".ods",
+        "mimeType": "application/vnd.oasis.opendocument.spreadsheet"
+      },
+      {
+        "extension": ".csv",
+        "mimeType": "text/csv"
+      },
+      {
+        "extension": ".docx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      },
+      {
+        "extension": ".odt",
+        "mimeType": "application/vnd.oasis.opendocument.text"
+      },
+      {
+        "extension": ".pptx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+      },
+      {
+        "extension": ".ppsx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.slideshow"
+      },
+      {
+        "extension": ".potx",
+        "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.template"
+      },
+      {
+        "extension": ".pptm",
+        "mimeType": "application/vnd.ms-powerpoint.presentation.macroenabled.12"
+      },
+      {
+        "extension": ".ppsm",
+        "mimeType": "application/vnd.ms-powerpoint.slideshow.macroenabled.12"
+      },
+      {
+        "extension": ".odp",
+        "mimeType": "application/vnd.oasis.opendocument.presentation"
+      },
+      {
+        "extension": ".otp",
+        "mimeType": "application/vnd.oasis.opendocument.presentation-template"
+      }
+    ]
+  },
+  "modelsTts": {
+    "value": [
+      {
+        "id": "c5255b94-2161-4779-bd25-54f061829a2a",
+        "source": 1,
+        "name": "@cf/deepgram/aura-2-es",
+        "description": "Aura-2 is a context-aware text-to-speech (TTS) model that applies natural pacing, expressiveness, and fillers based on the context of the provided text. The quality of your text input directly impacts the naturalness of the audio output.",
+        "task": {
+          "id": "b52660a1-9a95-4ab2-8b1d-f232be34604a",
+          "name": "Text-to-Speech",
+          "description": "Text-to-Speech (TTS) is the task of generating natural sounding speech given text input. TTS models can be extended to have a single model that generates speech for multiple speakers and multiple languages."
+        },
+        "created_at": "2025-10-09 22:42:37.002",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 1k characters",
+                "price": 0.03,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "1f55679f-009e-4456-aa4f-049a62b4b6a0",
+        "source": 1,
+        "name": "@cf/deepgram/aura-1",
+        "description": "Aura is a context-aware text-to-speech (TTS) model that applies natural pacing, expressiveness, and fillers based on the context of the provided text. The quality of your text input directly impacts the naturalness of the audio output.",
+        "task": {
+          "id": "b52660a1-9a95-4ab2-8b1d-f232be34604a",
+          "name": "Text-to-Speech",
+          "description": "Text-to-Speech (TTS) is the task of generating natural sounding speech given text input. TTS models can be extended to have a single model that generates speech for multiple speakers and multiple languages."
+        },
+        "created_at": "2025-08-27 01:18:18.880",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 1k characters",
+                "price": 0.015,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "01564c52-8717-47dc-8efd-907a2ca18301",
+        "source": 1,
+        "name": "@cf/deepgram/aura-2-en",
+        "description": "Aura-2 is a context-aware text-to-speech (TTS) model that applies natural pacing, expressiveness, and fillers based on the context of the provided text. The quality of your text input directly impacts the naturalness of the audio output.",
+        "task": {
+          "id": "b52660a1-9a95-4ab2-8b1d-f232be34604a",
+          "name": "Text-to-Speech",
+          "description": "Text-to-Speech (TTS) is the task of generating natural sounding speech given text input. TTS models can be extended to have a single model that generates speech for multiple speakers and multiple languages."
+        },
+        "created_at": "2025-10-09 22:19:34.483",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 1k characters",
+                "price": 0.03,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      }
+    ]
+  },
+  "modelsSearch": {
+    "value": [
+      {
+        "id": "a226909f-eef8-4265-a3a0-90db0422762e",
+        "source": 1,
+        "name": "@cf/deepgram/nova-3",
+        "description": "Transcribe audio using Deepgram’s speech-to-text model",
+        "task": {
+          "id": "dfce1c48-2a81-462e-a7fd-de97ce985207",
+          "name": "Automatic Speech Recognition",
+          "description": "Automatic speech recognition (ASR) models convert a speech signal, typically an audio input, to text."
+        },
+        "created_at": "2025-06-05 16:05:15.199",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per audio minute",
+                "price": 0.0052,
+                "currency": "USD"
+              },
+              {
+                "unit": "per audio minute (websocket)",
+                "price": 0.0092,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      }
+    ]
+  },
+  "modelsPage": {
+    "value": [
+      {
+        "id": "fe8904cf-e20e-4884-b829-ed7cec0a01cb",
+        "source": 1,
+        "name": "@cf/pipecat-ai/smart-turn-v2",
+        "description": "An open source, community-driven, native audio turn detection model in 2nd version",
+        "task": {
+          "id": "0811effd-24c2-4e38-bf2d-d7f06f6421cb",
+          "name": "Voice Activity Detection",
+          "description": null
+        },
+        "created_at": "2025-08-04 10:08:04.219",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per audio minute",
+                "price": 0.000338,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "fd81c856-07a9-4965-9241-a124f369826c",
+        "source": 1,
+        "name": "@cf/thinkingmachines/inkling-2-small",
+        "description": "Inkling 2 Small is a multimodal Mixture-of-Experts model from Thinking Machines Lab with 594B total and 18B active parameters and up to 1M tokens of context. It accepts text and image inputs and generates text, with built-in reasoning and tool calling.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-11-09 23:34:25.355",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "require_workers_paid",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "1048576"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "supported_efforts": [
+                "max",
+                "high",
+                "medium",
+                "low",
+                "minimal",
+                "none"
+              ],
+              "default_effort": "high",
+              "default_enabled": true,
+              "mandatory": false,
+              "normalizes_to": {
+                "null": "high",
+                "auto": "high",
+                "xhigh": "max"
+              }
+            }
+          },
+          {
+            "property_id": "terms",
+            "value": "https://www.apache.org/licenses/LICENSE-2.0"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.3,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 1,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M cached input tokens",
+                "price": 0.1,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "f9f2250b-1048-4a52-9910-d0bf976616a1",
+        "source": 1,
+        "name": "@cf/openai/gpt-oss-120b",
+        "description": "OpenAI’s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases – gpt-oss-120b is for production, general purpose, high reasoning use-cases.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-08-05 10:27:29.131",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "128000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.35,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.75,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "supported_efforts": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "default_effort": "medium",
+              "mandatory": true,
+              "default_enabled": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "eed32bc1-8775-4985-89ce-dd1405508ad8",
+        "source": 1,
+        "name": "@cf/baai/bge-m3",
+        "description": "Multi-Functionality, Multi-Linguality, and Multi-Granularity embeddings model.",
+        "task": {
+          "id": "0137cdcf-162a-4108-94f2-1ca59e8c65ee",
+          "name": "Text Embeddings",
+          "description": "Feature extraction models transform raw data into numerical features that can be processed while preserving the information in the original dataset. These models are ideal as part of building vector search applications or Retrieval Augmented Generation workflows with Large Language Models (LLM)."
+        },
+        "created_at": "2024-05-22 19:27:09.781",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "60000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0118,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "eaf31752-a074-441f-8b70-d593255d2811",
+        "source": 1,
+        "name": "@cf/huggingface/distilbert-sst-2-int8",
+        "description": "Distilled BERT model that was finetuned on SST-2 for sentiment classification",
+        "task": {
+          "id": "19606750-23ed-4371-aab2-c20349b53a60",
+          "name": "Text Classification",
+          "description": "Sentiment analysis or text classification is a common NLP task that classifies a text input into labels or classes."
+        },
+        "created_at": "2023-09-25 19:21:11.898",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0263,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://huggingface.co/Intel/distilbert-base-uncased-finetuned-sst-2-english-int8-static"
+          }
+        ]
+      },
+      {
+        "id": "e580c765-810c-4da3-936c-a2808892f14c",
+        "source": 1,
+        "name": "@cf/black-forest-labs/flux-2-klein-9b",
+        "description": "FLUX.2 [klein] 9B is a 9 billion parameter model that can generate images from text descriptions and supports multi-reference editing capabilities.",
+        "task": {
+          "id": "3d6e1f35-341b-4915-a6c8-9a7142a9033a",
+          "name": "Text-to-Image",
+          "description": "Generates images from input text. These models can be used to generate and modify images based on text prompts."
+        },
+        "created_at": "2026-01-14 12:55:54.294",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://bfl.ai/legal/terms-of-service"
+          }
+        ]
+      },
+      {
+        "id": "d27e5c9c-9bbb-41b7-9ef9-6beceeeb07ef",
+        "source": 1,
+        "name": "@cf/cloudflare/clairic-flash",
+        "description": "Clairic is a System One-style model that can extract, compute, estimate, and forecast values from inputs. It is strongly typed and outputs confidence scores and probabilities against its outputs. This model is in early research preview from the Cloudflare Workers AI team.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-10-29 20:16:58.443",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "65536"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.1,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "cc80437b-9a8d-4f1a-9c77-9aaf0d226922",
+        "source": 1,
+        "name": "@cf/meta/llama-guard-3-8b",
+        "description": "Llama Guard 3 is a Llama-3.1-8B pretrained model, fine-tuned for content safety classification. Similar to previous versions, it can be used to classify content in both LLM inputs (prompt classification) and in LLM responses (response classification). It acts as an LLM – it generates text in its output that indicates whether a given prompt or response is safe or unsafe, and if unsafe, it also lists the content categories violated.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-01-22 23:26:23.495",
+        "tags": [
+          "moderation",
+          "safety",
+          "content-filtering",
+          "guardrails"
+        ],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "131072"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.484,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.03,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "lora",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "cb254e3b-372b-4d4e-8526-ada79940427a",
+        "source": 1,
+        "name": "@cf/qwen/qwen3-embedding-0.6b",
+        "description": "The Qwen3 Embedding model series is the latest proprietary model of the Qwen family, specifically designed for text embedding and ranking tasks. ",
+        "task": {
+          "id": "0137cdcf-162a-4108-94f2-1ca59e8c65ee",
+          "name": "Text Embeddings",
+          "description": "Feature extraction models transform raw data into numerical features that can be processed while preserving the information in the original dataset. These models are ideal as part of building vector search applications or Retrieval Augmented Generation workflows with Large Language Models (LLM)."
+        },
+        "created_at": "2025-06-18 20:23:22.086",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "8192"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0118,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "c58c317b-0c15-4bda-abb6-93e275f282d9",
+        "source": 1,
+        "name": "@cf/mistral/mistral-7b-instruct-v0.2-lora",
+        "description": "The Mistral-7B-Instruct-v0.2 Large Language Model (LLM) is an instruct fine-tuned version of the Mistral-7B-v0.2.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2024-04-01 22:14:40.529",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "15000"
+          },
+          {
+            "property_id": "lora",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "c5255b94-2161-4779-bd25-54f061829a2a",
+        "source": 1,
+        "name": "@cf/deepgram/aura-2-es",
+        "description": "Aura-2 is a context-aware text-to-speech (TTS) model that applies natural pacing, expressiveness, and fillers based on the context of the provided text. The quality of your text input directly impacts the naturalness of the audio output.",
+        "task": {
+          "id": "b52660a1-9a95-4ab2-8b1d-f232be34604a",
+          "name": "Text-to-Speech",
+          "description": "Text-to-Speech (TTS) is the task of generating natural sounding speech given text input. TTS models can be extended to have a single model that generates speech for multiple speakers and multiple languages."
+        },
+        "created_at": "2025-10-09 22:42:37.002",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 1k characters",
+                "price": 0.03,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "c1c12ce4-c36a-4aa6-8da4-f63ba4b8984d",
+        "source": 1,
+        "name": "@cf/openai/whisper",
+        "description": "Whisper is a general-purpose speech recognition model. It is trained on a large dataset of diverse audio and is also a multitasking model that can perform multilingual speech recognition, speech translation, and language identification.",
+        "task": {
+          "id": "dfce1c48-2a81-462e-a7fd-de97ce985207",
+          "name": "Automatic Speech Recognition",
+          "description": "Automatic speech recognition (ASR) models convert a speech signal, typically an audio input, to text."
+        },
+        "created_at": "2023-09-25 19:21:11.898",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "info",
+            "value": "https://openai.com/research/whisper"
+          }
+        ]
+      },
+      {
+        "id": "c05fea67-c5a9-49ca-a7ab-446a0d62cb7a",
+        "source": 1,
+        "name": "@cf/zai-org/glm-5.3",
+        "description": "GLM-5.3 is Z.ai's flagship agentic coding model, pairing a 1M-token context window with reasoning, function calling, and structured outputs to power multi-step, tool-driven development workflows.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-08-14 12:07:32.346",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "require_workers_paid",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "1048576"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "supported_efforts": [
+                "max",
+                "high",
+                "low"
+              ],
+              "default_effort": "max",
+              "normalizes_to": {
+                "none": "max",
+                "minimal": "max",
+                "medium": "max",
+                "xhigh": "max",
+                "null": "max"
+              },
+              "mandatory": true,
+              "default_enabled": true
+            }
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 1.4,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 4.4,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M cached input tokens",
+                "price": 0.26,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "bf419b23-844f-4a2c-8111-89dbd63152eb",
+        "source": 1,
+        "name": "@cf/utter-project/eurollm-9b-it",
+        "description": "EuroLLM-9B is a 9B parameter model trained on 4 trillion tokens divided across the considered languages and several data sources: Web data, parallel data (en-xx and xx-en), and high-quality datasets. For access, please fill out this form: https://forms.gle/kgvmkr6ucHN3xNuH6",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-09-30 14:09:31.518",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "32000"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "languages",
+            "value": "Bulgarian,Croatian,Czech,Danish,Dutch,English,Estonian,Finnish,French,German,Greek,Hungarian,Irish,Italian,Latvian,Lithuanian,Maltese,Polish,Portuguese,Romanian,Slovak,Slovenian,Spanish,Swedish,Arabic,Catalan,Chinese,Galician,Hindi,Japanese,Korean,Norwegian,Russian,Turkish,Ukrainian"
+          }
+        ]
+      },
+      {
+        "id": "bc2b61f6-7eb3-4cdf-94f5-ffc128bd6aa4",
+        "source": 1,
+        "name": "@cf/pfnet/plamo-embedding-1b",
+        "description": "PLaMo-Embedding-1B is a Japanese text embedding model developed by Preferred Networks, Inc.\n\nIt can convert Japanese text input into numerical vectors and can be used for a wide range of applications, including information retrieval, text classification, and clustering.",
+        "task": {
+          "id": "0137cdcf-162a-4108-94f2-1ca59e8c65ee",
+          "name": "Text Embeddings",
+          "description": "Feature extraction models transform raw data into numerical features that can be processed while preserving the information in the original dataset. These models are ideal as part of building vector search applications or Retrieval Augmented Generation workflows with Large Language Models (LLM)."
+        },
+        "created_at": "2025-09-24 18:42:05.576",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0186,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "a2a2afba-b609-4325-8c41-5791ce962239",
+        "source": 1,
+        "name": "@cf/deepgram/flux",
+        "description": "Flux is the first conversational speech recognition model built specifically for voice agents.",
+        "task": {
+          "id": "dfce1c48-2a81-462e-a7fd-de97ce985207",
+          "name": "Automatic Speech Recognition",
+          "description": "Automatic speech recognition (ASR) models convert a speech signal, typically an audio input, to text."
+        },
+        "created_at": "2025-09-29 21:07:55.114",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per audio minute (websocket)",
+                "price": 0.0077,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "a226909f-eef8-4265-a3a0-90db0422762e",
+        "source": 1,
+        "name": "@cf/deepgram/nova-3",
+        "description": "Transcribe audio using Deepgram’s speech-to-text model",
+        "task": {
+          "id": "dfce1c48-2a81-462e-a7fd-de97ce985207",
+          "name": "Automatic Speech Recognition",
+          "description": "Automatic speech recognition (ASR) models convert a speech signal, typically an audio input, to text."
+        },
+        "created_at": "2025-06-05 16:05:15.199",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per audio minute",
+                "price": 0.0052,
+                "currency": "USD"
+              },
+              {
+                "unit": "per audio minute (websocket)",
+                "price": 0.0092,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "9e087485-23dc-47fa-997d-f5bfafc0c7cc",
+        "source": 1,
+        "name": "@cf/black-forest-labs/flux-1-schnell",
+        "description": "FLUX.1 [schnell] is a 12 billion parameter rectified flow transformer capable of generating images from text descriptions. ",
+        "task": {
+          "id": "3d6e1f35-341b-4915-a6c8-9a7142a9033a",
+          "name": "Text-to-Image",
+          "description": "Generates images from input text. These models can be used to generate and modify images based on text prompts."
+        },
+        "created_at": "2024-08-29 16:37:39.541",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "terms",
+            "value": "https://bfl.ai/legal/terms-of-service"
+          }
+        ]
+      },
+      {
+        "id": "87f39d62-116c-4b26-b2cd-562a9ba01f2f",
+        "source": 1,
+        "name": "@cf/cloudflare/clef",
+        "description": "Clef is a 27B multimodal decision model that turns a state and a schema of typed questions into decisions. It reads the state as text, JSON, images, or video, and returns a probability for every allowed option of every question.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-09-29 14:05:24.552",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "65536"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.24,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://huggingface.co/Cloudflare/clef"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://huggingface.co/Cloudflare/clef/blob/main/LICENSE"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "86b3e51a-4b05-43fa-a403-0f27821919d2",
+        "source": 1,
+        "name": "@cf/zai-org/glm-4.7-flash",
+        "description": "GLM-4.7-Flash is a fast and efficient multilingual text generation model with a 131,072 token context window. Optimized for dialogue, instruction-following, and multi-turn tool calling across 100+ languages.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-01-28 16:04:39.346",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "131072"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0605,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.4,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "mandatory": false,
+              "default_enabled": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "7f9a76e1-d120-48dd-a565-101d328bbb02",
+        "source": 1,
+        "name": "@cf/microsoft/resnet-50",
+        "description": "50 layers deep image classification CNN trained on more than 1M images from ImageNet",
+        "task": {
+          "id": "00cd182b-bf30-4fc4-8481-84a3ab349657",
+          "name": "Image Classification",
+          "description": "Image classification models take an image input and assigns it labels or classes."
+        },
+        "created_at": "2023-09-25 19:21:11.898",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per inference request",
+                "price": 0.00000251,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://www.microsoft.com/en-us/research/blog/microsoft-vision-model-resnet-50-combines-web-scale-data-and-multi-task-learning-to-achieve-state-of-the-art/"
+          }
+        ]
+      },
+      {
+        "id": "7a143886-c9bb-4a1c-be95-377b1973bc3b",
+        "source": 1,
+        "name": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "description": "Llama 3.3 70B quantized to fp8 precision, optimized to be faster.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2024-12-06 17:09:18.338",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "24000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.293,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 2.253,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://github.com/meta-llama/llama-models/blob/main/models/llama3_3/LICENSE"
+          }
+        ]
+      },
+      {
+        "id": "7952d0cc-cb00-4e10-be02-667565c2ee0f",
+        "source": 1,
+        "name": "@cf/ibm-granite/granite-4.0-h-micro",
+        "description": "Granite 4.0 instruct models deliver strong performance across benchmarks, achieving industry-leading results in key agentic tasks like instruction following and function calling. These efficiencies make the models well-suited for a wide range of use cases like retrieval-augmented generation (RAG), multi-agent workflows, and edge deployments.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-10-07 18:46:29.436",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "131000"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "724608fa-983e-495d-b95c-340d6b7e78be",
+        "source": 1,
+        "name": "@cf/leonardo/phoenix-1.0",
+        "description": "Phoenix 1.0 is a model by Leonardo.Ai that generates images with exceptional prompt adherence and coherent text.",
+        "task": {
+          "id": "3d6e1f35-341b-4915-a6c8-9a7142a9033a",
+          "name": "Text-to-Image",
+          "description": "Generates images from input text. These models can be used to generate and modify images based on text prompts."
+        },
+        "created_at": "2025-08-25 18:12:18.073",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 512 by 512 tile",
+                "price": 0.00583,
+                "currency": "USD"
+              },
+              {
+                "unit": "per step",
+                "price": 0.00011,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://leonardo.ai/terms-of-service/"
+          }
+        ]
+      },
+      {
+        "id": "6b0b79c1-25e6-4498-bb62-5161df39f0ef",
+        "source": 1,
+        "name": "@cf/cloudflare/clairic",
+        "description": "Clairic is a System One-style model that can extract, compute, estimate, and forecast values from inputs. It is strongly typed and outputs confidence scores and probabilities against its outputs. This model is in early research preview from the Cloudflare Workers AI team.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-10-14 05:34:04.680",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "65536"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.1,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "617e7ec3-bf8d-4088-a863-4f89582d91b5",
+        "source": 1,
+        "name": "@cf/meta/m2m100-1.2b",
+        "description": "Multilingual encoder-decoder (seq-to-seq) model trained for Many-to-Many multilingual translation",
+        "task": {
+          "id": "f57d07cb-9087-487a-bbbf-bc3e17fecc4b",
+          "name": "Translation",
+          "description": "Translation models convert a sequence of text from one language to another."
+        },
+        "created_at": "2023-09-25 19:21:11.898",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.342,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.342,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://github.com/facebookresearch/fairseq/tree/main/examples/m2m_100"
+          },
+          {
+            "property_id": "languages",
+            "value": "english, chinese, french, spanish, arabic, russian, german, japanese, portuguese, hindi"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://github.com/facebookresearch/fairseq/blob/main/LICENSE"
+          }
+        ]
+      },
+      {
+        "id": "60920ed4-cf72-449a-a0f3-a38456b78262",
+        "source": 1,
+        "name": "@cf/ai4bharat/indictrans2-en-indic-1B",
+        "description": "IndicTrans2 is the first open-source transformer-based multilingual NMT model that supports high-quality translations across all the 22 scheduled Indic languages",
+        "task": {
+          "id": "f57d07cb-9087-487a-bbbf-bc3e17fecc4b",
+          "name": "Translation",
+          "description": "Translation models convert a sequence of text from one language to another."
+        },
+        "created_at": "2025-09-23 18:19:17.382",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.342,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.342,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "5cdffa8e-1b1e-48e8-85f1-ab9b943cdd32",
+        "source": 1,
+        "name": "@cf/black-forest-labs/flux-2-klein-4b",
+        "description": "FLUX.2 [klein] is an ultra-fast, distilled image model. It unifies image generation and editing in a single model, delivering state-of-the-art quality enabling interactive workflows, real-time previews, and latency-critical applications.",
+        "task": {
+          "id": "3d6e1f35-341b-4915-a6c8-9a7142a9033a",
+          "name": "Text-to-Image",
+          "description": "Generates images from input text. These models can be used to generate and modify images based on text prompts."
+        },
+        "created_at": "2026-01-14 12:54:55.024",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://bfl.ai/legal/terms-of-service"
+          }
+        ]
+      },
+      {
+        "id": "57fbd08a-a4c4-411c-910d-b9459ff36c20",
+        "source": 1,
+        "name": "@cf/baai/bge-small-en-v1.5",
+        "description": "BAAI general embedding (Small) model that transforms any given text into a 384-dimensional vector",
+        "task": {
+          "id": "0137cdcf-162a-4108-94f2-1ca59e8c65ee",
+          "name": "Text Embeddings",
+          "description": "Feature extraction models transform raw data into numerical features that can be processed while preserving the information in the original dataset. These models are ideal as part of building vector search applications or Retrieval Augmented Generation workflows with Large Language Models (LLM)."
+        },
+        "created_at": "2023-11-07 15:43:58.042",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0202,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://huggingface.co/BAAI/bge-small-en-v1.5"
+          },
+          {
+            "property_id": "max_input_tokens",
+            "value": "512"
+          },
+          {
+            "property_id": "output_dimensions",
+            "value": "384"
+          }
+        ]
+      },
+      {
+        "id": "56482a5b-020e-488d-9c56-11a3ed40719c",
+        "source": 1,
+        "name": "@cf/swiss-ai/apertus-v1.5-8b",
+        "description": "Apertus 1.5 is an 8B parameter language model designed to advance the state of multilingual, multimodal, fully open, and transparent AI. The models support a wide range of languages, handle contexts of up to 262,144 tokens, and it uses only fully open training data whilst delivering performance comparable to other models of similar size. For access, please fill out this form: https://forms.gle/kgvmkr6ucHN3xNuH6",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-09-30 14:20:40.668",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "262144"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "543fea3d-dcff-4c3b-af79-b83f601aa1cb",
+        "source": 1,
+        "name": "@cf/cloudflare/clef-omni",
+        "description": "Clef-omni is a multimodal decision model built on a 30B-parameter mixture-of-experts (3B active) backbone. It turns a state and a schema of typed questions into decisions, reads the state as text, JSON, images, audio, or video, and returns a probability for every allowed option of every question.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-10-09 01:37:45.295",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "65536"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.15,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "51b71d5b-8bc0-4489-a107-95e542b69914",
+        "source": 1,
+        "name": "@cf/qwen/qwen2.5-coder-32b-instruct",
+        "description": "Qwen2.5-Coder is the latest series of Code-Specific Qwen large language models (formerly known as CodeQwen). As of now, Qwen2.5-Coder has covered six mainstream model sizes, 0.5, 1.5, 3, 7, 14, 32 billion parameters, to meet the needs of different developers. Qwen2.5-Coder brings the following improvements upon CodeQwen1.5:",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-02-27 00:31:43.829",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "32768"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.66,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 1,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "lora",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "429b9e8b-d99e-44de-91ad-706cf8183658",
+        "source": 1,
+        "name": "@cf/baai/bge-base-en-v1.5",
+        "description": "BAAI general embedding (Base) model that transforms any given text into a 768-dimensional vector",
+        "task": {
+          "id": "0137cdcf-162a-4108-94f2-1ca59e8c65ee",
+          "name": "Text Embeddings",
+          "description": "Feature extraction models transform raw data into numerical features that can be processed while preserving the information in the original dataset. These models are ideal as part of building vector search applications or Retrieval Augmented Generation workflows with Large Language Models (LLM)."
+        },
+        "created_at": "2023-09-25 19:21:11.898",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "153600"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0666,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://huggingface.co/BAAI/bge-base-en-v1.5"
+          },
+          {
+            "property_id": "max_input_tokens",
+            "value": "512"
+          },
+          {
+            "property_id": "output_dimensions",
+            "value": "768"
+          }
+        ]
+      },
+      {
+        "id": "41ca173f-72d5-4420-8915-49e835d2676e",
+        "source": 1,
+        "name": "@cf/aisingapore/gemma-sea-lion-v4-27b-it",
+        "description": "SEA-LION stands for Southeast Asian Languages In One Network, which is a collection of Large Language Models (LLMs) which have been pretrained and instruct-tuned for the Southeast Asia (SEA) region.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-09-23 19:27:30.468",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "128000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.351,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.555,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "3ae8936e-593e-4fb2-85ee-95dd8a057588",
+        "source": 1,
+        "name": "@cf/black-forest-labs/flux-2-dev",
+        "description": "FLUX.2 [dev] is an image model from Black Forest Labs where you can generate highly realistic and detailed images, with multi-reference support.",
+        "task": {
+          "id": "3d6e1f35-341b-4915-a6c8-9a7142a9033a",
+          "name": "Text-to-Image",
+          "description": "Generates images from input text. These models can be used to generate and modify images based on text prompts."
+        },
+        "created_at": "2025-11-24 15:44:06.050",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://bfl.ai/legal/terms-of-service"
+          }
+        ]
+      },
+      {
+        "id": "328adb49-4a7d-43e3-a2d5-802ae8100fe7",
+        "source": 1,
+        "name": "@cf/google/gemma-4-26b-a4b-it",
+        "description": "Gemma 4 is Google's most intelligent family of open models, built from Gemini 3 research to maximize intelligence-per-parameter.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-04-02 15:05:22.642",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "256000"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "mandatory": false,
+              "default_enabled": true
+            }
+          },
+          {
+            "property_id": "terms",
+            "value": "https://ai.google.dev/gemma/docs/gemma_4_license"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.1,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.3,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M cached input tokens",
+                "price": 0.05,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "31690291-ebdc-4f98-bcfc-a44844e215b7",
+        "source": 1,
+        "name": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+        "description": "Building upon Mistral Small 3 (2501), Mistral Small 3.1 (2503) adds state-of-the-art vision understanding and enhances long context capabilities up to 128k tokens without compromising text performance. With 24 billion parameters, this model achieves top-tier capabilities in both text and vision tasks.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-03-18 03:28:37.890",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "128000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.351,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.555,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "2cbc033b-ded8-4e02-bbb2-47cf05d5cfe5",
+        "source": 1,
+        "name": "@cf/meta/llama-3.2-11b-vision-instruct",
+        "description": " The Llama 3.2-Vision instruction-tuned models are optimized for visual recognition, image reasoning, captioning, and answering general questions about an image.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2024-09-25 05:36:04.547",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "128000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.0485,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.676,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "lora",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://github.com/meta-llama/llama-models/blob/main/models/llama3_2/LICENSE"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "2b2b6dfb-2cd0-433f-802c-533d40508d9b",
+        "source": 1,
+        "name": "@cf/daily-co/phonellm-mini-alpha-2",
+        "description": "PhoneLLM is an open model tuned for voice agents. The model is based on Nemotron Nano 30B base capabilities and excels at typical voice agent tasks with thinking disabled.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-10-13 09:36:59.162",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "262140"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "22338608-b54d-4f04-884e-ab06f3dbbf3e",
+        "source": 1,
+        "name": "@cf/qwen/qwen3.8-27b",
+        "description": "Qwen 3.8 27B is a 27-billion-parameter instruction-tuned language model from Alibaba's Qwen family, designed for vision, efficient general-purpose text generation and agentic workloads.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-08-17 07:13:11.641",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "262144"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "supported_efforts": [
+                "xhigh",
+                "medium",
+                "low"
+              ],
+              "default_effort": "xhigh",
+              "normalizes_to": {
+                "null": "xhigh"
+              },
+              "mandatory": false,
+              "default_enabled": true,
+              "supports_max_tokens": false
+            }
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.45,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 3.2,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M cached input tokens",
+                "price": 0.05,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "215ee9cf-aaa0-48bd-a084-00da8da2fbeb",
+        "source": 1,
+        "name": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+        "description": "We introduce DeepSeek-V4.1-Flash, a multimodal Mixture-of-Experts (MoE) model with 552B backbone parameters and support for contexts of up to one million tokens. The model natively processes images and text, and generates text autoregressively.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-10-17 03:51:20.275",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "require_workers_paid",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "1048576"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "hugging_face_id",
+            "value": "deepseek-ai/DeepSeek-V4.1-Flash-1017"
+          },
+          {
+            "property_id": "openrouter_slug",
+            "value": "deepseek/deepseek-v4.1-flash-1017"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "supported_efforts": [
+                "max",
+                "high",
+                "low",
+                "none"
+              ],
+              "default_effort": "high",
+              "default_enabled": true,
+              "mandatory": false,
+              "normalizes_to": {
+                "null": "high",
+                "auto": "high",
+                "minimal": "none",
+                "medium": "high",
+                "xhigh": "max"
+              }
+            }
+          },
+          {
+            "property_id": "terms",
+            "value": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1017/blob/main/LICENSE"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.3,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 1.2,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M cached input tokens",
+                "price": 0.006,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "200f0812-148c-48c1-915d-fb3277a94a08",
+        "source": 1,
+        "name": "@cf/openai/whisper-large-v3-turbo",
+        "description": "Whisper is a pre-trained model for automatic speech recognition (ASR) and speech translation. ",
+        "task": {
+          "id": "dfce1c48-2a81-462e-a7fd-de97ce985207",
+          "name": "Automatic Speech Recognition",
+          "description": "Automatic speech recognition (ASR) models convert a speech signal, typically an audio input, to text."
+        },
+        "created_at": "2024-05-22 00:02:18.656",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per audio minute",
+                "price": 0.000513,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "1f55679f-009e-4456-aa4f-049a62b4b6a0",
+        "source": 1,
+        "name": "@cf/deepgram/aura-1",
+        "description": "Aura is a context-aware text-to-speech (TTS) model that applies natural pacing, expressiveness, and fillers based on the context of the provided text. The quality of your text input directly impacts the naturalness of the audio output.",
+        "task": {
+          "id": "b52660a1-9a95-4ab2-8b1d-f232be34604a",
+          "name": "Text-to-Speech",
+          "description": "Text-to-Speech (TTS) is the task of generating natural sounding speech given text input. TTS models can be extended to have a single model that generates speech for multiple speakers and multiple languages."
+        },
+        "created_at": "2025-08-27 01:18:18.880",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 1k characters",
+                "price": 0.015,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "188a4e1e-253e-46d0-9616-0bf8c149763f",
+        "source": 1,
+        "name": "@cf/openai/gpt-oss-20b",
+        "description": "OpenAI’s open-weight models designed for powerful reasoning, agentic tasks, and versatile developer use cases – gpt-oss-20b is for lower latency, and local or specialized use-cases.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-08-05 10:49:53.265",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "context_window",
+            "value": "128000"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.2,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.3,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning",
+            "value": "true"
+          },
+          {
+            "property_id": "reasoning_effort",
+            "value": {
+              "supported_efforts": [
+                "high",
+                "medium",
+                "low"
+              ],
+              "default_effort": "medium",
+              "mandatory": true,
+              "default_enabled": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "145337e7-cec3-4ebb-8e78-16ddfc75e580",
+        "source": 1,
+        "name": "@cf/baai/bge-reranker-base",
+        "description": "Different from embedding model, reranker uses question and document as input and directly output similarity instead of embedding. You can get a relevance score by inputting query and passage to the reranker. And the score can be mapped to a float value in [0,1] by sigmoid function.\n\n",
+        "task": {
+          "id": "19606750-23ed-4371-aab2-c20349b53a60",
+          "name": "Text Classification",
+          "description": "Sentiment analysis or text classification is a common NLP task that classifies a text input into labels or classes."
+        },
+        "created_at": "2025-02-14 12:28:19.009",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.00311,
+                "currency": "USD"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "1161560b-87f9-4795-afb3-a905cf21bcf8",
+        "source": 1,
+        "name": "@cf/moondream/moondream3.1-9B-A2B",
+        "description": "Moondream 3 is a fast, efficient 9B mixture-of-experts vision language model (2B active parameters) that delivers frontier-level visual reasoning for tasks like object detection, pointing, OCR, and structured output.",
+        "task": {
+          "id": "882a91d1-c331-4eec-bdad-834c919942a8",
+          "name": "Image-to-Text",
+          "description": "Image to text models output a text from a given image. Image captioning or optical character recognition can be considered as the most common applications of image to text."
+        },
+        "created_at": "2026-07-07 14:39:02.726",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.3,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 1,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "terms",
+            "value": "https://moondream.ai/licenses/model/1.0"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "0e372c11-8720-46c9-a02d-666188a22dae",
+        "source": 1,
+        "name": "@cf/leonardo/lucid-origin",
+        "description": "Lucid Origin from Leonardo.AI is their most adaptable and prompt-responsive model to date. Whether you're generating images with sharp graphic design, stunning full-HD renders, or highly specific creative direction, it adheres closely to your prompts, renders text with accuracy, and supports a wide array of visual styles and aesthetics – from stylized concept art to crisp product mockups.\n",
+        "task": {
+          "id": "3d6e1f35-341b-4915-a6c8-9a7142a9033a",
+          "name": "Text-to-Image",
+          "description": "Generates images from input text. These models can be used to generate and modify images based on text prompts."
+        },
+        "created_at": "2025-08-25 19:21:28.770",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 512 by 512 tile",
+                "price": 0.007,
+                "currency": "USD"
+              },
+              {
+                "unit": "per step",
+                "price": 0.000132,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://leonardo.ai/terms-of-service/"
+          }
+        ]
+      },
+      {
+        "id": "06455e78-19f7-487b-93cd-c05a3dd07813",
+        "source": 1,
+        "name": "@cf/meta/llama-4-scout-17b-16e-instruct",
+        "description": "Meta's Llama 4 Scout is a 17 billion parameter model with 16 experts that is natively multimodal. These models leverage a mixture-of-experts architecture to offer industry-leading performance in text and image understanding.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2025-04-05 20:25:56.137",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.27,
+                "currency": "USD"
+              },
+              {
+                "unit": "per M output tokens",
+                "price": 0.85,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "context_window",
+            "value": "131000"
+          },
+          {
+            "property_id": "function_calling",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://github.com/meta-llama/llama-models/blob/main/models/llama4/LICENSE"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "059de3ad-d350-4cb6-8b31-e4f34847d10a",
+        "source": 1,
+        "name": "@cf/cloudflare/clef-flash",
+        "description": "Clef-flash is a fast 9B multimodal decision model that turns a state and a schema of typed questions into decisions. It reads the state as text, JSON, images, or video, and returns a probability for every allowed option of every question.",
+        "task": {
+          "id": "c329a1f9-323d-4e91-b2aa-582dd4188d34",
+          "name": "Text Generation",
+          "description": "Family of generative text models, such as large language models (LLM), that can be adapted for a variety of natural language tasks."
+        },
+        "created_at": "2026-09-29 09:25:44.258",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "context_window",
+            "value": "24576"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.038,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://huggingface.co/Cloudflare/clef-flash"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://huggingface.co/Cloudflare/clef-flash/blob/main/LICENSE"
+          },
+          {
+            "property_id": "vision",
+            "value": "true"
+          }
+        ]
+      },
+      {
+        "id": "0446c408-a932-495f-9ab6-9744760dbbe8",
+        "source": 1,
+        "name": "@cf/google/embeddinggemma-2",
+        "description": "EmbeddingGemma 2 is an open multimodal embedding model built by Google DeepMind which maps text (incl. code), images, video, and audio inputs—and combinations thereof—into a single, unified 768-dimensional vector space.",
+        "task": {
+          "id": "e8fd402c-337b-4c7a-b6f8-5f596805378b",
+          "name": "Multimodal Embeddings",
+          "description": "Multimodal embeddings represent data from different sources, like text and images, in a shared vector space, enabling semantic understanding across modalities."
+        },
+        "created_at": "2026-10-08 12:39:40.122",
+        "tags": [],
+        "properties": []
+      },
+      {
+        "id": "01bc2fb0-4bca-4598-b985-d2584a3f46c0",
+        "source": 1,
+        "name": "@cf/baai/bge-large-en-v1.5",
+        "description": "BAAI general embedding (Large) model that transforms any given text into a 1024-dimensional vector",
+        "task": {
+          "id": "0137cdcf-162a-4108-94f2-1ca59e8c65ee",
+          "name": "Text Embeddings",
+          "description": "Feature extraction models transform raw data into numerical features that can be processed while preserving the information in the original dataset. These models are ideal as part of building vector search applications or Retrieval Augmented Generation workflows with Large Language Models (LLM)."
+        },
+        "created_at": "2023-11-07 15:43:58.042",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per M input tokens",
+                "price": 0.204,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "info",
+            "value": "https://huggingface.co/BAAI/bge-large-en-v1.5"
+          },
+          {
+            "property_id": "max_input_tokens",
+            "value": "512"
+          },
+          {
+            "property_id": "output_dimensions",
+            "value": "1024"
+          }
+        ]
+      },
+      {
+        "id": "01564c52-8717-47dc-8efd-907a2ca18301",
+        "source": 1,
+        "name": "@cf/deepgram/aura-2-en",
+        "description": "Aura-2 is a context-aware text-to-speech (TTS) model that applies natural pacing, expressiveness, and fillers based on the context of the provided text. The quality of your text input directly impacts the naturalness of the audio output.",
+        "task": {
+          "id": "b52660a1-9a95-4ab2-8b1d-f232be34604a",
+          "name": "Text-to-Speech",
+          "description": "Text-to-Speech (TTS) is the task of generating natural sounding speech given text input. TTS models can be extended to have a single model that generates speech for multiple speakers and multiple languages."
+        },
+        "created_at": "2025-10-09 22:19:34.483",
+        "tags": [],
+        "properties": [
+          {
+            "property_id": "async_queue",
+            "value": "true"
+          },
+          {
+            "property_id": "price",
+            "value": [
+              {
+                "unit": "per 1k characters",
+                "price": 0.03,
+                "currency": "USD"
+              }
+            ]
+          },
+          {
+            "property_id": "partner",
+            "value": "true"
+          },
+          {
+            "property_id": "terms",
+            "value": "https://deepgram.com/terms"
+          },
+          {
+            "property_id": "realtime",
+            "value": "true"
+          }
+        ]
+      }
+    ]
+  },
+  "websearch": {
+    "value": {
+      "response": {
+        "status": 200,
+        "headers": {
+          "cf-aig-cache-status": "MISS",
+          "cf-aig-event-id": "01a2113d-bbc7-748e-8337-1a200f48ee33",
+          "cf-aig-request-id": "01a2113d-bbc7-748e-8337-1a200f48ee33",
+          "cf-aig-trace-id": "ba9331f496f14665838d04101f53cde1",
+          "cf-worker-status": "ok",
+          "content-type": "application/json"
+        },
+        "webSocket": null,
+        "size": 3608,
+        "json": {
+          "items": [
+            {
+              "url": "https://developers.cloudflare.com/durable-objects/",
+              "title": "Overview · Cloudflare Durable Objects docs",
+              "description": "Overview · Cloudflare Durable Objects docs\n\n Use this file to discover all available pages before exploring further.  Skip to content      \n\n Cloudflare Durable Objects         \n\n Create AI agents, collaborative applications, real-time interactions like chat, and more without needing to coordinate state, have separate storage, or manage infrastructure.\n\n Durable Objects provide a building block for stateful applications and distributed systems.\n\n  Use Durable Objects to build applications that need coordination among multiple clients, like collaborative editing tools, interactive chat, multiplayer games, live notifications, and deep distributed systems, without requiring you to build serialization and coordination primitives on your own.\n\n  SQLite-backed Durable Objects are now available on the Workers Free plan with these limits .\n\n  SQLite storage and corresponding Storage API methods like  sql.exec have moved from beta to general availability. New Durable Object classes should use wrangler configuration for SQLite storage .\n\n  What are Durable Objects? \n\n A Durable Object is a special kind of Cloudflare Worker which uniquely combines compute with storage. Like a Worker, a Durable Object is automatically provisioned geographically close to where it is first requested, starts up quickly when needed, and shuts down when idle. You can have millions of them around the world. However, unlike regular Workers:\n\n  Each Durable Object has a  globally-unique name , which allows you to send requests to a specific object from anywhere in the world. Thus, a Durable Object can be used to coordinate between multiple clients who need to work together.  Each Durable Object has some  durable storage attached. Since this storage lives together with the object, it is strongly consistent yet fast to access. \n\n  Therefore, Durable Objects enable  stateful serverless applications.\n\n  For more information, refer to the full What are Durable Objects? page.\n\n Learn how Durable Objects coordinate connections among multiple clients or events.\n\n Learn how Durable Objects provide transactional, strongly consistent, and serializable storage.\n\n Learn how WebSocket Hibernation allows you to manage the connections of multiple clients at scale.\n\n Learn how to use alarms to trigger a Durable Object and perform compute in the future at customizable intervals.\n\n Cloudflare Workers provides a serverless execution environment that allows you to create new applications or augment existing ones without configuring or maintaining infrastructure.\n\n D1 is Cloudflare's SQL-based native serverless database. Create a database by importing data or defining your tables and writing your queries within a Worker or through the API.\n\n Cloudflare R2 Storage allows developers to store large amounts of unstructured data without the costly egress bandwidth fees associated with typical cloud storage services.\n\n   More resources Learn about Durable Objects limits.\n\n Learn more about storage and database options you can build with Workers.\n\n Connect with the Workers community on Discord to ask questions, show what you are building, and discuss the platform with other developers.\n\n Follow @CloudflareDev on Twitter to learn about product announcements, and what is new in Cloudflare Developer Platform."
+            }
+          ],
+          "metadata": {
+            "query": "Cloudflare Durable Objects",
+            "requestId": "01a2113d-bbc7-748e-8337-1a200f48ee33",
+            "latencyMs": 130
+          }
+        }
+      }
+    }
+  },
+  "websearchExa": {
+    "value": {
+      "response": {
+        "status": 200,
+        "headers": {
+          "cf-aig-cache-status": "MISS",
+          "cf-aig-event-id": "01a2113d-bc94-71bb-a9b6-717108823f22",
+          "cf-aig-request-id": "01a2113d-bc94-71bb-a9b6-717108823f22",
+          "cf-aig-trace-id": "de0556a1770149fd8c3173f2b0f00412",
+          "cf-worker-status": "ok",
+          "content-type": "application/json"
+        },
+        "webSocket": null,
+        "size": 5695,
+        "json": {
+          "items": [
+            {
+              "url": "https://developers.cloudflare.com/durable-objects/",
+              "title": "Overview · Cloudflare Durable Objects docs",
+              "description": "# Cloudflare Durable Objects\n\nCreate AI agents, collaborative applications, real-time interactions like chat, and more without needing to coordinate state, have separate storage, or manage infrastructure.\n\nAvailable on Free and Paid plans\n\nDurable Objects provide a building block for stateful applications and distributed systems.\n\nUse Durable Objects to build applications that need coordination among multiple clients, like collaborative editing tools, interactive chat, multiplayer games, live notifications, and deep distributed systems, without requiring you to build serialization and coordination primitives on your own.\n\nNote\n\nSQLite-backed Durable Objects are now available on the Workers Free plan with these limits.\n\nSQLite storage and corresponding Storage API methods like `sql.exec` have moved from beta to general availability. New Durable Object classes should use wrangler configuration for SQLite storage.\n\n### What are Durable Objects?\n\nA Durable Object is a special kind of Cloudflare Worker which uniquely combines compute with storage. Like a Worker, a Durable Object is automatically provisioned geographically close to where it is first requested, starts up quickly when needed, and shuts down when idle. You can have millions of them around the world. However, unlike regular Workers:\n\n- Each Durable Object has a globally-unique name, which allows you to send requests to a specific object from anywhere in the world. Thus, a Durable Object can be used to coordinate between multiple clients who need to work together.\n- Each Durable Object has some durable storage attached. Since this storage lives together with the object, it is strongly consistent yet fast to access.\n\nTherefore, Durable Objects enable stateful serverless applications.\n\nFor more information, refer to the full What are Durable Objects? page.\n\n## Features\n\nIn-memory State\n\nLearn how Durable Objects coordinate connections among multiple clients or events.\n\nUse In-memory State\n\nStorage API\n\nLearn how Durable Objects provide transactional, strongly consistent, and serializable storage.\n\nUse Storage API\n\nWebSocket Hibernation\n\nLearn how WebSocket Hibernation allows you to manage the connections of multiple clients at scale.\n\nUse WebSocket Hibernation\n\nDurable Objects Alarms\n\nLearn how to use alarms to trigger a Durable Object and perform compute in the future at customizable intervals.",
+              "imageUrl": "https://developers.cloudflare.com/durable-objects/og.png?v=42dcc327de648b4d"
+            },
+            {
+              "url": "https://www.cloudflare.com/products/durable-objects/",
+              "title": "Cloudflare Durable Objects - Stateful Serverless Functions",
+              "description": "# Build real-time & multiplayer apps without a degree in distributed systems. \n\n### Ship multiplayer systems, chat services, session stores and other coordination-heavy apps using Durable Objects. \n\n Stateful serverless \n\nDurable Objects are stateful serverless functions: they run for as long as you need them, can compute in the background, and handle multiple requests concurrently.\n\n WebSockets included \n\nEvery Durable Object is also a WebSocket server and client. Broadcast and coordinate state in real-time with just a few lines of code.\n\n Like a micro-VM \n\nThink of every Durable Object as a micro-VM: create thousands (or millions) of them to do work, and throw them away when you're done.\n\n Embedded SQL database \n\nEvery Durable Object has a built-in, embedded SQLite database. Serverless doesn't have to be stateless.\n\n Schedule Work \n\nEvery Durable Object can do work in the background, periodically poll an API, and programmatically execute code in the future with the Alarms API (it's built-in).\n\n @cloudflare/actors \n\nThe @cloudflare/actors library provides a set of powerful abstractions over Durable Objects: the container to Durable Object's micro-VM.\n\n#### The building block for real-time apps \n\n Power chat rooms, multiplayer sessions, collaborative docs, and live dashboards. Durable Objects run close to users, maintain consistent state, and broadcast updates instantly – no Redis clusters or orchestration required.\n\n...\n\nGlobal co-ordination without the infrastructure hassle \n\n Coordinate compute and state across thousands (or millions) of clients: route users to the same Durable Object, no matter where they are in the world. \n\n Fan-out, fan-in \n\n Durable Objects can speak WebSockets: connect thousands of clients per object and create millions of objects to broadcast real time events. \n\n An embedded SQL database in every Durable Object \n\n Every Durable Object has a built-in, zero-latency SQLite database: store per-user state, buffer events, and/or persist message histories without having to scale out another database.\n\n...\n\nDurable Objects Pricing \n\n Stateful compute for real-time coordination. View Compute pricing details \n\n Requests \n\nFree\n\n 100,000 requests / day \n\nPaid\n\n $0.15 / million requests \n\n Duration \n\n 13,000 GB-s / day \n\n $12.50 / million GB-s \n\n SQL Rows Read \n\n 50M / day \n\n $0.001 / million rows \n\n SQL Rows Written \n\n 100K / day \n\n $1.00 / million rows \n\n SQL Stored Data \n\n 5 GB \n\n $0.20 / GB-month \n\n $0.20 / million rows \n\n $1.00 / million rows \n\n Delete Request Units (KV Storage Backend) \n\n $1.00 / million\n\n...\n\nStored Data (KV Storage Backend)",
+              "imageUrl": "https://www.cloudflare.com/preview.png"
+            }
+          ],
+          "metadata": {
+            "query": "Cloudflare Durable Objects",
+            "requestId": "01a2113d-bc94-71bb-a9b6-717108823f22",
+            "latencyMs": 84
+          }
+        }
+      }
+    }
+  },
+  "websearchBadGateway": {
+    "value": {
+      "response": {
+        "status": 400,
+        "headers": {
+          "cf-aig-event-id": "01a2113d-bd2f-74cc-97aa-7cf4153f9ac3",
+          "cf-aig-request-id": "01a2113d-bd2f-74cc-97aa-7cf4153f9ac3",
+          "cf-aig-trace-id": "af736f300d8a4be4946cf81cacdf69fe",
+          "cf-worker-status": "ok",
+          "content-type": "application/json"
+        },
+        "webSocket": null,
+        "size": 334,
+        "json": {
+          "success": false,
+          "result": [],
+          "messages": [],
+          "error": [
+            {
+              "code": 2001,
+              "message": "Please configure AI Gateway in the Cloudflare dashboard"
+            }
+          ],
+          "name": "AiGatewayError",
+          "httpCode": 400,
+          "internalCode": 2001,
+          "message": "Please configure AI Gateway in the Cloudflare dashboard",
+          "description": "Please configure AI Gateway in the Cloudflare dashboard"
+        }
+      }
+    }
+  },
+  "nova": {
+    "messages": [
+      {
+        "type": "Metadata",
+        "transaction_key": "deprecated",
+        "request_id": "01a2113e-689c-7aa3-a56b-d96a4018dd4e",
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "created": "2026-11-25T05:47:12.425Z",
+        "duration": 0,
+        "channels": 0
+      }
+    ],
+    "closed": {
+      "code": 1000,
+      "reason": ""
+    }
+  },
+  "jevBare": {
+    "value": {
+      "state": "Completed",
+      "result": {
+        "model": "jev-1.13.0",
+        "answers": {
+          "urgent": {
+            "type": "noul",
+            "noul": 0.97
+          },
+          "team": {
+            "type": "choice",
+            "choice": "technical",
+            "probabilities": {
+              "billing": 0,
+              "technical": 1,
+              "sales": 0
+            },
+            "confidence": 1
+          },
+          "severity": {
+            "type": "score",
+            "score": 2.99,
+            "legend": {
+              "0": "No impact",
+              "1": "Minor",
+              "2": "Major",
+              "3": "Critical"
+            },
+            "probabilities": {
+              "0": 0,
+              "1": 0,
+              "2": 0.01,
+              "3": 0.99
+            },
+            "confidence": 0.99
+          }
+        },
+        "usage": {
+          "input_tokens": 402,
+          "output_tokens": 68
+        }
+      }
+    }
+  },
+  "novaStream": {
+    "value": {
+      "status": 101,
+      "messages": [
+        {
+          "type": "Results",
+          "channel_index": [
+            0,
+            1
+          ],
+          "duration": 0.81,
+          "start": 0,
+          "is_final": true,
+          "speech_final": true,
+          "channel": {
+            "alternatives": [
+              {
+                "transcript": "The quick",
+                "confidence": 0.9373183,
+                "words": [
+                  {
+                    "word": "the",
+                    "start": 0.16,
+                    "end": 0.39999998,
+                    "confidence": 0.9337298,
+                    "punctuated_word": "The"
+                  },
+                  {
+                    "word": "quick",
+                    "start": 0.39999998,
+                    "end": 0.71999997,
+                    "confidence": 0.9373183,
+                    "punctuated_word": "quick"
+                  }
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+            "model_info": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            },
+            "model_uuid": "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          },
+          "from_finalize": false
+        },
+        {
+          "type": "Results",
+          "channel_index": [
+            0,
+            1
+          ],
+          "duration": 1.04,
+          "start": 0.81,
+          "is_final": true,
+          "speech_final": true,
+          "channel": {
+            "alternatives": [
+              {
+                "transcript": "brown fox",
+                "confidence": 0.9969139,
+                "words": [
+                  {
+                    "word": "brown",
+                    "start": 0.81,
+                    "end": 1.13,
+                    "confidence": 0.9783998,
+                    "punctuated_word": "brown"
+                  },
+                  {
+                    "word": "fox",
+                    "start": 1.13,
+                    "end": 1.53,
+                    "confidence": 0.9969139,
+                    "punctuated_word": "fox"
+                  }
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+            "model_info": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            },
+            "model_uuid": "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          },
+          "from_finalize": false
+        },
+        {
+          "type": "Results",
+          "channel_index": [
+            0,
+            1
+          ],
+          "duration": 1.0500001,
+          "start": 1.85,
+          "is_final": false,
+          "speech_final": false,
+          "channel": {
+            "alternatives": [
+              {
+                "transcript": "jumps over the",
+                "confidence": 0.99860185,
+                "words": [
+                  {
+                    "word": "jumps",
+                    "start": 1.9300001,
+                    "end": 2.41,
+                    "confidence": 0.99860185,
+                    "punctuated_word": "jumps"
+                  },
+                  {
+                    "word": "over",
+                    "start": 2.41,
+                    "end": 2.57,
+                    "confidence": 0.9998702,
+                    "punctuated_word": "over"
+                  },
+                  {
+                    "word": "the",
+                    "start": 2.57,
+                    "end": 2.73,
+                    "confidence": 0.99834204,
+                    "punctuated_word": "the"
+                  }
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+            "model_info": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            },
+            "model_uuid": "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          },
+          "from_finalize": false
+        },
+        {
+          "type": "Results",
+          "channel_index": [
+            0,
+            1
+          ],
+          "duration": 1.67,
+          "start": 1.85,
+          "is_final": true,
+          "speech_final": true,
+          "channel": {
+            "alternatives": [
+              {
+                "transcript": "jumps over the lazy dog.",
+                "confidence": 0.99859697,
+                "words": [
+                  {
+                    "word": "jumps",
+                    "start": 1.9300001,
+                    "end": 2.41,
+                    "confidence": 0.99859697,
+                    "punctuated_word": "jumps"
+                  },
+                  {
+                    "word": "over",
+                    "start": 2.41,
+                    "end": 2.65,
+                    "confidence": 0.9999199,
+                    "punctuated_word": "over"
+                  },
+                  {
+                    "word": "the",
+                    "start": 2.65,
+                    "end": 2.81,
+                    "confidence": 0.9993056,
+                    "punctuated_word": "the"
+                  },
+                  {
+                    "word": "lazy",
+                    "start": 2.81,
+                    "end": 3.13,
+                    "confidence": 0.9952224,
+                    "punctuated_word": "lazy"
+                  },
+                  {
+                    "word": "dog",
+                    "start": 3.13,
+                    "end": 3.37,
+                    "confidence": 0.9262769,
+                    "punctuated_word": "dog."
+                  }
+                ]
+              }
+            ]
+          },
+          "metadata": {
+            "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+            "model_info": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            },
+            "model_uuid": "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          },
+          "from_finalize": false
+        },
+        {
+          "type": "Results",
+          "channel_index": [
+            0,
+            1
+          ],
+          "duration": 0.055999994,
+          "start": 3.52,
+          "is_final": true,
+          "speech_final": true,
+          "channel": {
+            "alternatives": [
+              {
+                "transcript": "",
+                "confidence": 0,
+                "words": []
+              }
+            ]
+          },
+          "metadata": {
+            "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+            "model_info": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            },
+            "model_uuid": "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          },
+          "from_finalize": true
+        },
+        {
+          "type": "Results",
+          "channel_index": [
+            0,
+            1
+          ],
+          "duration": 0,
+          "start": 3.576,
+          "is_final": true,
+          "speech_final": true,
+          "channel": {
+            "alternatives": [
+              {
+                "transcript": "",
+                "confidence": 0,
+                "words": []
+              }
+            ]
+          },
+          "metadata": {
+            "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+            "model_info": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            },
+            "model_uuid": "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          },
+          "from_finalize": true
+        },
+        {
+          "type": "Metadata",
+          "transaction_key": "deprecated",
+          "request_id": "01a2113f-13a2-7f20-b6a0-636c2ce1f51a",
+          "sha256": "eeb58ee9118bdf860cf2dc5b73fe8d5de4af88ac8249e52c491ab8f70f57cc35",
+          "created": "2026-11-25T05:47:56.249Z",
+          "duration": 3.576,
+          "channels": 1,
+          "models": [
+            "40bd3654-e622-47c4-a111-63a61b23bfe8"
+          ],
+          "model_info": {
+            "40bd3654-e622-47c4-a111-63a61b23bfe8": {
+              "name": "general-nova-3",
+              "version": "2025-04-17.21547",
+              "arch": "nova-3"
+            }
+          }
+        }
+      ],
+      "closed": {
+        "code": 1000,
+        "reason": ""
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { createAppRouteTree } from '../../../lib/app-routes';
+import { createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+import { strategy } from '../../../lib/strategy';
+
+type AuthContext = { subject: string } | null;
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: null,
+  schema: defineContextSchema<AuthContext>({ dataValidator: () => okValidation<AuthContext>(null) }),
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+const StrategyPage: ComponentType<never> = () => null;
+const SyncPage = strategy.sync(async () => ({ default: StrategyPage }));
+const LazyPage = strategy.lazy(async () => ({ default: StrategyPage }));
+const StaticPage = strategy.static(async () => ({ default: StrategyPage }));
+
+const tree = createAppRouteTree({ auth: authCodec })
+  .public()
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    member: o
+      .deferred('member', {
+        context: ['auth'] as const,
+        resolve: async () => {},
+      })
+      .segments((s) => ({
+        plain: s.leaf('plain').page({ component: PlainPage }),
+        sync: s.leaf('sync').page({ component: SyncPage }),
+        lazy: s.leaf('lazy').page({ component: LazyPage }),
+      })),
+  }));
+
+void tree;
+void StaticPage;

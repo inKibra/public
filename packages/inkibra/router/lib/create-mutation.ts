@@ -4,13 +4,23 @@
  * Mutations define:
  * - apiRoutes: Which API route DEFINITIONS this mutation uses (not handlers)
  * - map: How to map input args to API calls + cache selections
- * - optimistic: Optional optimistic update logic
+ * - optimistic: Optional optimistic update logic (a whole version of one
+ *   entity, until the server answers)
+ * - optimisticUpdates: Optional changes shown at once on entities the cache
+ *   holds, made again on top of whatever the server says meanwhile, and kept
+ *   until what they changed is read again
  *
  * Execution happens via mutation() helper which binds actual handlers.
  */
 
-import type { AnyApiRoute, RouteHandlerArgs, RouteResponse } from './api-route';
-import type { Selection } from './create-query';
+import type { CacheEntity, Immutable } from '@inkibra/query-cache';
+import type {
+  AnyApiRoute,
+  ClientApiExecutionResult,
+  RouteHandlerArgs,
+} from './api-route';
+import type { Query, Selection } from './create-query';
+import type { ApiRouteMap } from './app-route';
 
 // ============================================================================
 // Types
@@ -29,13 +39,72 @@ export type MutationMapping<R extends AnyApiRoute, Ctx> = {
   select: Selection | Selection[];
 };
 
+/** Entity contract comes from the declared routes, never callback inference. */
+export type MutationEntity<TRoutes extends Record<string, AnyApiRoute>> =
+  Extract<
+    Extract<
+      ClientApiExecutionResult<TRoutes[keyof TRoutes]>,
+      { type: 'Ok' }
+    >['value'],
+    CacheEntity
+  > &
+    CacheEntity;
 /**
  * Optimistic update function
  */
-export type OptimisticUpdateFn<TArgs, TData> = (
+export type OptimisticUpdateFn<TArgs, TData extends CacheEntity> = (
   args: TArgs,
-  currentData: TData | undefined,
-) => TData;
+  currentData: Immutable<TData> | undefined,
+) => TData | undefined;
+
+/**
+ * A change a mutation shows before the server answers, on one entity the
+ * cache holds (`optimisticUpdate` makes one for a known entity type). It is
+ * made again on every read, on top of the entity as the server last said it
+ * and the changes before it: a read that lands while the write is under way
+ * shows with the change still on it, quick changes add up, and a failed
+ * write's change goes back alone. Once the write is answered it stays until
+ * its entity is read again, so the screen never falls back in between.
+ */
+export type OptimisticUpdate = {
+  readonly type: string;
+  readonly id: string;
+  /** The entity with the change, or undefined to leave it as it is. */
+  readonly apply: (current: Immutable<unknown>) => unknown;
+};
+
+/** An `OptimisticUpdate` of an entity whose type is known. */
+export function optimisticUpdate<T extends CacheEntity>(
+  select: Pick<T, 'type' | 'id'>,
+  /** Must not edit `current`; returns the changed entity, or undefined for no change. */
+  apply: (current: Immutable<T>) => Immutable<T> | undefined,
+): OptimisticUpdate {
+  return {
+    type: select.type,
+    id: select.id,
+    // The cache holds entities untyped; `select` names the type changed.
+    apply: (current) => apply(current as Immutable<T>),
+  };
+}
+
+/** What a mutation reads to say what it changes: the cache as it is now, other writes' changes included. */
+export type OptimisticRead<TCtx> = {
+  /** A shared query's answer as cached; undefined when it was never read. Reads nothing. */
+  readonly query: <TArgs, TResult, TRoutes extends ApiRouteMap>(
+    query: Query<TArgs, TResult, TCtx, TRoutes>,
+    args: TArgs,
+  ) => Immutable<TResult> | undefined;
+  /** An entity as cached; undefined when the cache does not hold it. */
+  readonly entity: <T extends CacheEntity>(
+    select: Pick<T, 'type' | 'id'>,
+  ) => Immutable<T> | undefined;
+};
+
+export type OptimisticUpdatesFn<TArgs, TCtx> = (
+  args: TArgs,
+  ctx: TCtx,
+  read: OptimisticRead<TCtx>,
+) => readonly OptimisticUpdate[];
 
 /**
  * Mutation definition config - uses route DEFINITIONS, not handlers
@@ -58,7 +127,15 @@ export type MutationDefinition<
   };
 
   /** Optional optimistic update (before server response) */
-  optimistic?: OptimisticUpdateFn<TArgs, unknown>;
+  optimistic?: OptimisticUpdateFn<TArgs, MutationEntity<TApiRoutes>>;
+
+  /**
+   * Changes shown at once on entities the cache holds (`OptimisticUpdate`),
+   * worked out from the cache as it is when the mutation runs. Use it when
+   * the write changes entities its answer does not carry (logging something
+   * a challenge counts), or when a read may land while it is under way.
+   */
+  optimisticUpdates?: OptimisticUpdatesFn<TArgs, TCtx>;
 };
 
 /**
@@ -85,7 +162,10 @@ export type Mutation<
   readonly _definition: MutationDefinition<TApiRoutes, TArgs, TResult, TCtx>;
 
   /** Internal: optimistic update function */
-  readonly _optimistic?: OptimisticUpdateFn<TArgs, unknown>;
+  readonly _optimistic?: OptimisticUpdateFn<TArgs, MutationEntity<TApiRoutes>>;
+
+  /** Internal: changes shown on top of the cache until read again */
+  readonly _optimisticUpdates?: OptimisticUpdatesFn<TArgs, TCtx>;
 };
 
 // ============================================================================
@@ -127,7 +207,7 @@ export function createMutation<
   TApiRoutes extends Record<string, AnyApiRoute>,
   TArgs,
   TResult = {
-    [K in keyof TApiRoutes]: RouteResponse<TApiRoutes[K]>;
+    [K in keyof TApiRoutes]: ClientApiExecutionResult<TApiRoutes[K]>;
   },
   TCtx = unknown,
 >(
@@ -160,6 +240,9 @@ export function createMutation<
 
     _definition: definition,
     _optimistic: definition.optimistic,
+    ...(definition.optimisticUpdates
+      ? { _optimisticUpdates: definition.optimisticUpdates }
+      : {}),
   };
 
   return mutation;
@@ -172,61 +255,29 @@ export function createMutation<
 /**
  * Extract the args type from a mutation
  */
-export type MutationArgs<M> = M extends Mutation<
-  infer A,
-  unknown,
-  unknown,
-  Record<string, AnyApiRoute>
->
-  ? A
-  : never;
+export type MutationArgs<M> =
+  M extends Mutation<infer A, infer _R, infer _C, infer _Routes> ? A : never;
 
 /**
  * Extract the result type from a mutation
  */
-export type MutationResult<M> = M extends Mutation<
-  unknown,
-  infer R,
-  unknown,
-  Record<string, AnyApiRoute>
->
-  ? R
-  : never;
+export type MutationResult<M> =
+  M extends Mutation<infer _A, infer R, infer _C, infer _Routes> ? R : never;
 
 /**
  * Extract the context type from a mutation
  */
-export type MutationContext<M> = M extends Mutation<
-  unknown,
-  unknown,
-  infer C,
-  Record<string, AnyApiRoute>
->
-  ? C
-  : never;
+export type MutationContext<M> =
+  M extends Mutation<infer _A, infer _R, infer C, infer _Routes> ? C : never;
 
 /**
  * Extract the required API routes from a mutation
  */
-export type MutationApiRoutes<M> = M extends Mutation<
-  unknown,
-  unknown,
-  unknown,
-  infer R
->
-  ? R
-  : never;
-
-/**
- * Check if a mutation's required routes are available in the provided implementations
- */
-export type MutationRoutesAvailable<
-  M extends AnyMutation,
-  TAvailable extends Record<string, AnyApiRoute>,
-> = keyof MutationApiRoutes<M> extends keyof TAvailable ? true : false;
+export type MutationApiRoutes<M> =
+  M extends Mutation<infer _A, infer _R, infer _C, infer R> ? R : never;
 
 /**
  * Any mutation (for generic constraints)
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic constraints
+// eslint-disable-next-line typescript/no-explicit-any -- Required for generic constraints
 export type AnyMutation = Mutation<any, any, any, any>;

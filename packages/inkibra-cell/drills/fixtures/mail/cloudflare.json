@@ -1,0 +1,170 @@
+{
+  "noRecipient": {
+    "threw": "TypeError",
+    "name": "TypeError",
+    "message": "Email must have at least one recipient in \"to\", \"cc\", or \"bcc\".",
+    "code": null
+  },
+  "namelessAddress": {
+    "threw": "TypeError",
+    "name": "TypeError",
+    "message": "Incorrect type for the 'name' field on 'EmailAddress': the provided value is not of type 'string'.",
+    "code": null
+  },
+  "noFrom": {
+    "threw": "TypeError",
+    "name": "TypeError",
+    "message": "Cannot initialize EmailAddress with required members from an undefined or null value.",
+    "code": null
+  },
+  "noSubject": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "destination address is not a verified address",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "noContent": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "badAddress": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "Invalid email address: Missing domain or user",
+    "code": "E_VALIDATION_ERROR"
+  },
+  "tooManyRecipients": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "tooManyAttachments": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "headerUsesField": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "senderNotAllowed": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "senderNotAllowedNamed": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "recipientNotAllowed": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email to someone@example.com not allowed",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "recipientNotAllowedCc": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email to someone@example.com not allowed",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "fixedOther": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email to someone@example.com not allowed",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "rawNotAllowed": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email to someone@example.com not allowed",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "rawSenderNotAllowed": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from other@inkibra.com not allowed",
+    "code": "E_SENDER_NOT_VERIFIED"
+  },
+  "rawNoMessageId": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from cell-conf.invalid not allowed because domain was not found",
+    "code": "E_SENDER_DOMAIN_NOT_AVAILABLE"
+  },
+  "rawNoFrom": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from cell-conf.invalid not allowed because domain was not found",
+    "code": "E_SENDER_DOMAIN_NOT_AVAILABLE"
+  },
+  "domainNotOnboarded": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from cell-conf.invalid not allowed because domain was not found",
+    "code": "E_SENDER_DOMAIN_NOT_AVAILABLE"
+  },
+  "rawDomainNotOnboarded": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "email from cell-conf.invalid not allowed because domain was not found",
+    "code": "E_SENDER_DOMAIN_NOT_AVAILABLE"
+  },
+  "openNoContent": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "destination address is not a verified address",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "openTooManyRecipients": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "maximum of recipients exceeded (given 51 out of 50)",
+    "code": "E_TOO_MANY_RECIPIENTS"
+  },
+  "openTooManyAttachments": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "maximum of attachments exceeded (given 33 out of 32)",
+    "code": "E_TOO_MANY_ATTACHMENTS"
+  },
+  "openHeaderUsesField": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "custom header 'From' is not allowed. Only whitelisted headers and X-* headers are accepted.",
+    "code": "E_VALIDATION_ERROR"
+  },
+  "openHeaderNotAllowed": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "custom header 'Return-Path' is not allowed. Only whitelisted headers and X-* headers are accepted.",
+    "code": "E_VALIDATION_ERROR"
+  },
+  "openBadAddress": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "Invalid email address: Missing domain or user",
+    "code": "E_VALIDATION_ERROR"
+  },
+  "openRawNoMessageId": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "destination address is not a verified address",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  },
+  "openRawNoFrom": {
+    "threw": "Error",
+    "name": "Error",
+    "message": "destination address is not a verified address",
+    "code": "E_RECIPIENT_NOT_ALLOWED"
+  }
+}

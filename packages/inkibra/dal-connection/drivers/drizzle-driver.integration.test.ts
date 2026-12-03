@@ -120,6 +120,21 @@ function createTestComment(overrides: Partial<TestComment> = {}): TestComment {
   };
 }
 
+/**
+ * The numeric side of a value-indexed field two types share.
+ *
+ * `TEST_COMMENT` stores text under the same `rank` key; it is inserted as its
+ * own literal rather than through this type, which is the whole point of the
+ * regression.
+ */
+interface RankedRow extends TypedObjectBase {
+  type: 'TEST_POST';
+  id: string;
+  rank: number;
+  created: string;
+  modified: string;
+}
+
 // Collection schema for tests
 const testCollectionSchema: CollectionSchema = {
   name: 'test_posts',
@@ -692,14 +707,14 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
           opsCollectionName,
           post.id,
         );
-        expect(existsTrue.exists).toBe(true);
+        expect(existsTrue._unsafeUnwrap().value).toBe(true);
 
         const existsFalse = await driver.exists(
           mockLogger,
           opsCollectionName,
           'non_existent',
         );
-        expect(existsFalse.exists).toBe(false);
+        expect(existsFalse._unsafeUnwrap().value).toBe(false);
       });
 
       test('insertMany batch inserts', async () => {
@@ -868,12 +883,11 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
       });
 
       test('find with pagination', async () => {
-        // Insert 10 posts
+        // Insert 10 posts by one author; the clock may tick between posts.
+        const runId = Date.now();
+        const authorId = `paginate_author_${runId}`;
         const posts = Array.from({ length: 10 }, (_, i) =>
-          createTestPost({
-            id: `paginate_${Date.now()}_${i}`,
-            authorId: `paginate_author_${Date.now()}`,
-          }),
+          createTestPost({ id: `paginate_${runId}_${i}`, authorId }),
         );
 
         for (const post of posts) {
@@ -887,10 +901,7 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
           'TEST_POST',
           {
             filter: {
-              authorId: {
-                operator: Filter.Operators.EQUAL,
-                value: posts[0]!.authorId,
-              },
+              authorId: { operator: Filter.Operators.EQUAL, value: authorId },
             },
             limit: 5,
           },
@@ -912,7 +923,7 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
           await driver.insert(mockLogger, opsCollectionName, post);
         }
 
-        const countResult = await driver.countFiltered<TestPost>(
+        const countResult = await driver.countFiltered(
           mockLogger,
           opsCollectionName,
           'TEST_POST',
@@ -943,16 +954,14 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
         );
       }, TEST_TIMEOUT);
 
-      test('await using auto-commits', async () => {
-        const post = createTestPost({ id: `tx_auto_${Date.now()}` });
+      test('await using rolls back unless explicitly committed', async () => {
+        const post = createTestPost({ id: `tx_uncommitted_${Date.now()}` });
 
         {
           await using tx = await driver.beginTransaction();
           await tx.insert(mockLogger, txCollectionName, post);
-          // Auto-commits on scope exit
         }
 
-        // Verify committed
         const getResult = await driver.get<TestPost>(
           mockLogger,
           txCollectionName,
@@ -960,7 +969,7 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
         );
         expect(getResult.isOk()).toBe(true);
         if (getResult.isOk()) {
-          expect(getResult.value.value).toBeDefined();
+          expect(getResult.value.value).toBeUndefined();
         }
       });
 
@@ -979,7 +988,7 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
         );
         expect(getResult.isOk()).toBe(true);
         if (getResult.isOk()) {
-          expect(getResult.value.value).toBeDefined();
+          expect(getResult.value.value?.value.id).toBe(post.id);
         }
       });
 
@@ -1173,6 +1182,65 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
           ).toBe(true);
         }
       });
+      test('numeric range ignores another type storing text under the same key', async () => {
+        // `val_<field>` is ONE generated column for the whole multi-type table —
+        // `data->>'field'` for every row, with none of the `CASE WHEN type = …`
+        // guarding that partition columns get. The `type = …` restriction is a
+        // separate AND term the planner may evaluate second, so a numeric range
+        // for one type can meet another type's text under the same key. Casting
+        // outside the discriminator aborted the whole query with `invalid input
+        // syntax for type numeric`; casting inside it yields NULL for the
+        // foreign row, which simply fails the comparison.
+        const collection = `mixed_numeric_${Date.now()}`;
+        await driver.ensureCollection(
+          mockLogger,
+          {
+            name: collection,
+            dals: [
+              { type: 'TEST_POST', valueIndexes: ['rank'] },
+              { type: 'TEST_COMMENT', valueIndexes: ['rank'] },
+            ],
+          },
+          { createIfNotExists: true },
+        );
+        const now = new Date().toISOString();
+        await driver.insert(mockLogger, collection, {
+          id: `ranked_${Date.now()}`,
+          type: 'TEST_POST',
+          rank: 99,
+          created: now,
+          modified: now,
+        });
+        await driver.insert(mockLogger, collection, {
+          id: `unranked_${Date.now()}`,
+          type: 'TEST_COMMENT',
+          rank: 'not-a-number',
+          created: now,
+          modified: now,
+        });
+
+        const result = await driver.find<RankedRow>(
+          mockLogger,
+          collection,
+          'TEST_POST',
+          {
+            filter: {
+              rank: {
+                operator: Filter.Operators.BETWEEN,
+                firstValue: 99,
+                secondValue: 130,
+              },
+            },
+          },
+        );
+
+        expect(result.isOk()).toBe(true);
+        if (result.isOk()) {
+          // 99 must be inside 99..130 — the bug this guards also made '99' sort
+          // after '130', so a lexicographic comparison returned nothing at all.
+          expect(result.value.value.length).toBe(1);
+        }
+      });
 
       test('NOT_EQUAL filter', async () => {
         const result = await driver.find<TestPost>(
@@ -1320,6 +1388,7 @@ function createDriverTestSuite(driverName: string, factory: DriverFactory) {
           expect(
             Date.parse(getResult.value.value.value.modified),
           ).not.toBeNaN();
+          expect(getResult.value.value.value.deleted).toBeUndefined();
         }
       });
 
@@ -1399,6 +1468,25 @@ if (DATABASE_URL) {
   });
 }
 
+// postgres-js with the client options a Hyperdrive binding gets (no type
+// discovery, capped pool). Hyperdrive itself is a Workers binding; the wire
+// protocol it serves is Postgres, so the driver contract is exercised here.
+if (DATABASE_URL) {
+  createDriverTestSuite('postgres-js (Hyperdrive client)', async () => {
+    const driver = new DrizzleDriver({
+      connectionString: DATABASE_URL,
+      pooler: 'hyperdrive',
+    });
+
+    return {
+      driver,
+      cleanup: async () => {
+        await driver.disconnect();
+      },
+    };
+  });
+}
+
 // Bun SQL - Requires DATABASE_URL + Bun runtime
 if (DATABASE_URL && isBun) {
   createDriverTestSuite('Bun SQL', async () => {
@@ -1414,5 +1502,49 @@ if (DATABASE_URL && isBun) {
         await driver.disconnect();
       },
     };
+  });
+}
+
+// Prepared statements outlive schema pushes: the driver's cached statements
+// select explicit columns, so adding a column (a schema push) leaves their
+// result type unchanged and a transaction reusing one is not aborted.
+if (DATABASE_URL) {
+  describe('DrizzleDriver prepared statements across a schema change', () => {
+    test('a cached statement still runs inside a transaction after a column is added', async () => {
+      const collection = `prepared_ddl_${Date.now()}`;
+      const driver = new DrizzleDriver({
+        connectionString: DATABASE_URL,
+        maxConnections: 1,
+      });
+      try {
+        await driver.ensureCollection(
+          mockLogger,
+          { name: collection, dals: [{ type: 'TEST_POST' }] },
+          { createIfNotExists: true },
+        );
+        const post = createTestPost({ id: `prepared_ddl_${Date.now()}` });
+        expect((await driver.insert(mockLogger, collection, post)).isOk()).toBe(
+          true,
+        );
+        // Prepare the point read on the only connection.
+        expect((await driver.get(mockLogger, collection, post.id)).isOk()).toBe(
+          true,
+        );
+        await driver.executeRaw(
+          mockLogger,
+          `ALTER TABLE "${collection}" ADD COLUMN schema_push_probe integer`,
+        );
+        await using tx = await driver.beginTransaction();
+        const read = await tx.get<TestPost>(mockLogger, collection, post.id);
+        expect(read.isOk() && read.value.value?.value.id).toBe(post.id);
+        expect((await tx.commit()).isOk()).toBe(true);
+      } finally {
+        await driver.executeRaw(
+          mockLogger,
+          `DROP TABLE IF EXISTS "${collection}"`,
+        );
+        await driver.disconnect();
+      }
+    });
   });
 }

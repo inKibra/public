@@ -36,17 +36,34 @@ import {
   type ReactComponent,
   type RouteEntryConstraint,
 } from './app-route';
-import type { CapabilityImplementation } from './capability';
+import type { ErrorBoundaryWrapperProps as RouteErrorBoundaryWrapperProps } from './app-routes';
+import {
+  type CapabilityImplementation,
+  type CapabilitySlot,
+  createCapabilitySlot,
+} from './capability';
 import type {
+  AnyContextCodec,
   ContextCodecMap,
-  ContextCodecMapDataTypes,
+  ContextCodecMapNonResponseDataTypes,
   ContextCodecMapResultTypes,
+  ContextCodecResult,
   ContextResult,
+  ReadContextFn,
 } from './context-codec';
+import type { ContextPair } from './context-runtime';
+import { readMountPathMeta } from './create-app-shared';
 import type { LocationSource } from './location-source';
 import { buildCheckpointUrl } from './location-source';
+import { scheduleFragmentScroll } from './fragment-navigation';
 import { QueryClient } from './query-client';
 import type { SerializableResult } from './result';
+import {
+  appendRouterFragment,
+  brandRouterHref,
+  mergeRouterSearchParams,
+  type RouterHref,
+} from './router-href';
 import {
   isLazyComponent,
   isPlainComponent,
@@ -57,8 +74,10 @@ import {
   type RouteComponent,
   resolveComponent,
 } from './strategy';
+
 import type { StorageScope } from './transport';
 
+export type { ReadContextFn } from './context-codec';
 // ============================================================================
 // Types
 // ============================================================================
@@ -75,7 +94,7 @@ import type { StorageScope } from './transport';
  */
 export type RouteEntry<
   TRoute extends RouteEntryConstraint = RouteEntryConstraint,
-  // biome-ignore lint/suspicious/noExplicitAny: Loose constraints allow specific types through
+  // eslint-disable-next-line typescript/no-explicit-any -- Loose constraints allow specific types through
   TComponent extends RouteComponent<any> = RouteComponent<any>,
 > = {
   appRoute: TRoute;
@@ -87,9 +106,7 @@ export type RouteEntry<
  * { a: X } | { b: Y } => { a: X } & { b: Y }
  */
 type UnionToIntersection<U> = (
-  U extends unknown
-    ? (k: U) => void
-    : never
+  U extends unknown ? (k: U) => void : never
 ) extends (k: infer I) => void
   ? I
   : never;
@@ -121,7 +138,7 @@ type RouteContextType<R extends AnyApiRoute> = R extends {
   contextCodec: infer C;
 }
   ? C extends ContextCodecMap
-    ? ContextCodecMapDataTypes<C>
+    ? ContextCodecMapNonResponseDataTypes<C>
     : Record<string, never>
   : Record<string, never>;
 
@@ -140,7 +157,9 @@ type RouteContextResultType<R extends AnyApiRoute> = R extends {
  */
 export type RequiredApiImplementations<TRoutes extends readonly RouteEntry[]> =
   {
-    [K in keyof MergedApiRoutes<TRoutes>]: MergedApiRoutes<TRoutes>[K] extends AnyApiRoute
+    [
+      K in keyof MergedApiRoutes<TRoutes>
+    ]: MergedApiRoutes<TRoutes>[K] extends AnyApiRoute
       ? ApiRouteHandler<
           MergedApiRoutes<TRoutes>[K],
           RouteContextType<MergedApiRoutes<TRoutes>[K]>,
@@ -169,16 +188,13 @@ export type ExtractAllContextCodecs<TRoutes extends readonly RouteEntry[]> =
  * Extract all context codec maps from API routes in a routes array
  * Gets both contextCodec (read) and createsContextCodec (write) from all API routes
  */
-type ExtractApiRouteCodecs<TApiRoutes> = TApiRoutes extends Record<
-  string,
-  infer R
->
-  ? R extends { contextCodec?: infer C; createsContextCodec?: infer CC }
-    ?
-        | (C extends ContextCodecMap ? C : never)
+type ExtractApiRouteCodecs<TApiRoutes> =
+  TApiRoutes extends Record<string, infer R>
+    ? R extends { contextCodec?: infer C; createsContextCodec?: infer CC }
+      ? | (C extends ContextCodecMap ? C : never)
         | (CC extends ContextCodecMap ? CC : never)
-    : never
-  : never;
+      : never
+    : never;
 
 /**
  * Extract all context codec maps from a single route entry
@@ -188,19 +204,15 @@ type ExtractRouteCodecs<TRoute> = TRoute extends {
   apiRoutes?: infer A;
   additionalContextCodecs?: infer C;
 }
-  ?
-      | NonEmptyCodecMap<ExtractApiRouteCodecs<A>>
-      | NonEmptyCodecMap<C extends ContextCodecMap ? C : never>
+  ? | NonEmptyCodecMap<ExtractApiRouteCodecs<A>>
+    | NonEmptyCodecMap<C extends ContextCodecMap ? C : never>
   : never;
 
 /**
  * Filter out empty codec maps (Record<string, never> or never)
  */
-type NonEmptyCodecMap<T> = T extends Record<string, never>
-  ? never
-  : T extends never
-    ? never
-    : T;
+type NonEmptyCodecMap<T> =
+  T extends Record<string, never> ? never : T extends never ? never : T;
 
 /**
  * Merge all context codec maps from all routes
@@ -235,8 +247,10 @@ export type MergedContextCodecs<TRoutes extends readonly RouteEntry[]> =
  * ```
  */
 export type RequiredContext<TRoutes extends readonly RouteEntry[]> = {
-  [K in keyof ContextCodecMapDataTypes<MergedContextCodecs<TRoutes>>]:
-    | ContextCodecMapDataTypes<MergedContextCodecs<TRoutes>>[K]
+  [
+    K in keyof ContextCodecMapNonResponseDataTypes<MergedContextCodecs<TRoutes>>
+  ]:
+    | ContextCodecMapNonResponseDataTypes<MergedContextCodecs<TRoutes>>[K]
     | undefined;
 };
 
@@ -284,13 +298,14 @@ type ExtractRouteCodecsByScope<TRoute, TScope extends StorageScope> =
 type MergedCodecsByScope<
   TRoutes extends readonly RouteEntry[],
   TScope extends StorageScope,
-> = UnionToIntersection<
-  ExtractRouteCodecsByScope<TRoutes[number]['appRoute'], TScope>
-> extends ContextCodecMap
-  ? UnionToIntersection<
-      ExtractRouteCodecsByScope<TRoutes[number]['appRoute'], TScope>
-    >
-  : Record<string, never>;
+> =
+  UnionToIntersection<
+    ExtractRouteCodecsByScope<TRoutes[number]['appRoute'], TScope>
+  > extends ContextCodecMap
+    ? UnionToIntersection<
+        ExtractRouteCodecsByScope<TRoutes[number]['appRoute'], TScope>
+      >
+    : Record<string, never>;
 
 /**
  * Required context grouped by scope (session/device)
@@ -299,45 +314,29 @@ type MergedCodecsByScope<
 export type RequiredContextByScope<TRoutes extends readonly RouteEntry[]> = {
   session: {
     [K in keyof MergedCodecsByScope<TRoutes, 'session'>]:
-      | MergedCodecsByScope<TRoutes, 'session'>[K]['_dataType']
-      | undefined;
+      MergedCodecsByScope<TRoutes, 'session'>[K]['_dataType'] | undefined;
   };
   device: {
     [K in keyof MergedCodecsByScope<TRoutes, 'device'>]:
-      | MergedCodecsByScope<TRoutes, 'device'>[K]['_dataType']
-      | undefined;
+      MergedCodecsByScope<TRoutes, 'device'>[K]['_dataType'] | undefined;
   };
 };
 
 /**
- * Read context function - stateless context reader
- *
- * @param storageScope - Where the context is stored ('session' | 'device')
- * @param appName - The app name (used as key prefix)
- * @param codecName - The context codec name
- * @returns The parsed context value, or undefined if not found
- */
-export type ReadContextFn = (
-  storageScope: StorageScope,
-  appName: string,
-  codecName: string,
-) => unknown;
-
-/**
  * Codec registry entry - metadata about a context codec
  */
-export type CodecRegistryEntry = {
-  /** Storage scope for this codec */
-  scope: StorageScope;
-  /** Default value from the codec, used when context is not found */
-  defaultValue?: unknown;
+export type CodecRegistryEntry<C extends AnyContextCodec = AnyContextCodec> = {
+  /** Codec used to decode the stored context */
+  codec: C;
 };
 
 /**
  * Codec registry - maps codec names to their metadata
  * Extracted from app routes at hydrate/render time
  */
-export type CodecRegistry = Record<string, CodecRegistryEntry>;
+export type CodecRegistry<M extends ContextCodecMap = ContextCodecMap> = {
+  [K in keyof M]: CodecRegistryEntry<M[K]>;
+};
 
 /**
  * API implementations map
@@ -346,7 +345,7 @@ export type CodecRegistry = Record<string, CodecRegistryEntry>;
  */
 export type ApiImplementations = Record<
   string,
-  // biome-ignore lint/suspicious/noExplicitAny: Implementations have dynamic signatures
+  // eslint-disable-next-line typescript/no-explicit-any -- Implementations have dynamic signatures
   ApiRouteHandler<AnyApiRoute, any, any>
 >;
 
@@ -356,7 +355,7 @@ export type ApiImplementations = Record<
  */
 export type EventStreamImplementations = Record<
   string,
-  // biome-ignore lint/suspicious/noExplicitAny: Implementations have dynamic signatures
+  // eslint-disable-next-line typescript/no-explicit-any -- Implementations have dynamic signatures
   { name: string; getBus: (...args: any[]) => any }
 >;
 
@@ -364,34 +363,35 @@ export type EventStreamImplementations = Record<
  * Router Provider configuration
  * Passed to runServerSideRender (server) or hydrate (client)
  */
-export type RouterProviderConfig = {
-  /** Location source - handles server/client location state */
-  source: LocationSource;
-  /** API route implementations */
-  apiImplementations: ApiImplementations;
-  /** EventStream route implementations */
-  eventStreamImplementations: EventStreamImplementations;
-  /** Context reader function */
-  readContext: ReadContextFn;
-  /** App name (used for context key prefixing) */
-  appName: string;
-  /** Codec registry - extracted from app routes */
-  codecRegistry: CodecRegistry;
-  /**
-   * Initial loader data from SSR (for hydration).
-   * When provided, skips loader execution on first render.
-   * Keyed by route name.
-   */
-  initialLoaderData?: Record<string, SerializableResult<unknown, unknown>>;
-  /** Base path prefix (e.g., for micro-frontends) */
-  basePath?: string;
-  /** Custom checkpoint handler (defaults to history.pushState on client) */
-  onCheckpoint?: (url: string) => void;
-  /** Root error boundary component */
-  rootErrorBoundary?: ReactComponent<{ error: unknown; reset: () => void }>;
-  /** QueryClient for caching and invalidation */
-  queryClient?: QueryClient;
-};
+export type RouterProviderConfig<M extends ContextCodecMap = ContextCodecMap> =
+  {
+    /** Location source - handles server/client location state */
+    source: LocationSource;
+    /** API route implementations */
+    apiImplementations: ApiImplementations;
+    /** EventStream route implementations */
+    eventStreamImplementations: EventStreamImplementations;
+    /** Context reader function */
+    readContext: ReadContextFn;
+    /** App name (used for context key prefixing) */
+    appName: string;
+    /** Codec registry - extracted from app routes */
+    codecRegistry: CodecRegistry<M>;
+    /**
+     * Initial loader data from SSR (for hydration).
+     * When provided, skips loader execution on first render.
+     * Keyed by route name.
+     */
+    initialLoaderData?: Record<string, SerializableResult<unknown, unknown>>;
+    /** Base path prefix (e.g., for micro-frontends) */
+    basePath?: string;
+    /** Custom checkpoint handler (defaults to history.pushState on client) */
+    onCheckpoint?: (url: string) => void;
+    /** Root error boundary component */
+    rootErrorBoundary?: ReactComponent<{ error: unknown; reset: () => void }>;
+    /** QueryClient for caching and invalidation */
+    queryClient?: QueryClient;
+  };
 
 /**
  * Router configuration - generic over routes for type extraction
@@ -408,12 +408,13 @@ export type RouterConfig<TRoutes extends readonly RouteEntry[] = RouteEntry[]> =
 export type NavigateOptions = {
   replace?: boolean;
   state?: unknown;
+  params?: Record<string, string | null>;
+  clearParams?: boolean;
+  fragment?: string;
 };
 
-/**
- * Navigation function type
- */
-export type NavigateFn = (path: string, options?: NavigateOptions) => void;
+/** Navigation function for branded internal router destinations. */
+export type NavigateFn = (path: RouterHref, options?: NavigateOptions) => void;
 
 /**
  * Route match result
@@ -435,6 +436,8 @@ type RegisteredCapabilities = Record<
   string,
   CapabilityImplementation<unknown, unknown>
 >;
+
+type CapabilitySlots = Record<string, CapabilitySlot<unknown, unknown>>;
 
 /**
  * Outlet context value - includes element and capabilities
@@ -473,10 +476,29 @@ type StaticParentContextValue = {
  * Portal registry value - manages portal targets for static parents
  */
 type PortalRegistryValue = {
-  /** Register a portal target */
   registerPortal: (outletId: string, element: React.ReactNode) => void;
-  /** Unregister a portal target */
   unregisterPortal: (outletId: string) => void;
+};
+
+type StaticCapabilityRegistryValue = {
+  registerRouteParentCapabilities: (
+    routeId: string,
+    capabilities: RegisteredCapabilities,
+  ) => void;
+  registerOutletCapabilities: (
+    outletId: string,
+    capabilities: RegisteredCapabilities,
+  ) => void;
+  getRouteParentCapabilities: (
+    routeId: string,
+  ) => RegisteredCapabilities | undefined;
+  getOutletCapabilities: (
+    outletId: string,
+  ) => RegisteredCapabilities | undefined;
+};
+
+type StaticCapabilityRegistrationContextValue = {
+  enabled: boolean;
 };
 
 // ============================================================================
@@ -514,6 +536,19 @@ const PortalRegistryContext = createContext<PortalRegistryValue>({
   unregisterPortal: () => {},
 });
 
+const StaticCapabilityRegistryContext =
+  createContext<StaticCapabilityRegistryValue>({
+    registerRouteParentCapabilities: () => {},
+    registerOutletCapabilities: () => {},
+    getRouteParentCapabilities: () => undefined,
+    getOutletCapabilities: () => undefined,
+  });
+
+const StaticCapabilityRegistrationContext =
+  createContext<StaticCapabilityRegistrationContextValue>({
+    enabled: false,
+  });
+
 /**
  * Checkpoint function type
  */
@@ -524,8 +559,14 @@ export type CheckpointFn = () => string;
  */
 type RouterContextValue = {
   navigate: NavigateFn;
+  preload?: (href: RouterHref) => Promise<void>;
   checkpoint: CheckpointFn;
   currentPath: string;
+  /**
+   * The current location as the location source records it, including its
+   * query and fragment (inside the hash for hash-routed native hosts).
+   */
+  readLocation?: () => string;
   isPending: boolean;
   mountPath?: string;
 };
@@ -586,6 +627,32 @@ export function useCurrentPath(): string {
 }
 
 /**
+ * Navigate to the current location again, as-is (path, query and fragment),
+ * replacing the history entry. Every navigation rebuilds route context from
+ * storage, so a component can pick up context written after the page
+ * rendered (such as a session stored by sign-in) without reloading the
+ * document or leaving its location source.
+ */
+export function useReenterCurrentRoute(): () => void {
+  const context = useContext(RouterContext);
+  if (!context) {
+    throw new Error('useReenterCurrentRoute must be used within a Router');
+  }
+  const { navigate, currentPath, readLocation } = context;
+  // Providers may supply a new reader each render; the latest one is read at
+  // call time so the returned callback stays stable for the route.
+  const readLocationRef = useRef(readLocation);
+  readLocationRef.current = readLocation;
+  return useCallback(
+    () =>
+      navigate(brandRouterHref(readLocationRef.current?.() ?? currentPath), {
+        replace: true,
+      }),
+    [navigate, currentPath],
+  );
+}
+
+/**
  * Get the checkpoint function for creating shareable URLs
  */
 export function useCheckpoint(): CheckpointFn {
@@ -603,7 +670,18 @@ export function useCheckpoint(): CheckpointFn {
  */
 export function useMountPath(): string {
   const context = useContext(RouterContext);
-  return context?.mountPath ?? '';
+  if (context?.mountPath !== undefined) return context.mountPath;
+  if (typeof window === 'undefined') return '';
+  return readMountPathMeta();
+}
+
+export function resolveMountedRouterHref(
+  mountPath: string,
+  to: RouterHref,
+): RouterHref {
+  return mountPath && to.startsWith('/') && !to.startsWith(mountPath)
+    ? brandRouterHref(`${mountPath}${to}`)
+    : to;
 }
 
 /**
@@ -980,6 +1058,7 @@ type RouteRendererProps = {
   navigate: NavigateFn;
   checkpoint: CheckpointFn;
   parentCapabilities: RegisteredCapabilities;
+  staticCapabilityRegistrationOnly?: boolean;
 };
 
 // ============================================================================
@@ -1100,21 +1179,35 @@ function createStableOutletComponent(name: string): OutletComponent {
   const StableOutlet: React.FC<OutletProps> = ({ capabilities = {} }) => {
     const registry = useContext(OutletRegistryContext);
     const staticParent = useContext(StaticParentContext);
+    const parentOutletContext = useContext(OutletContext);
+    const staticCapabilityRegistry = useContext(
+      StaticCapabilityRegistryContext,
+    );
+    const staticCapabilityRegistration = useContext(
+      StaticCapabilityRegistrationContext,
+    );
+    const registeredCapabilities = useMemo(() => {
+      if (typeof window === 'undefined') return {};
+      const inheritedCapabilities = parentOutletContext?.capabilities;
+      const outletCapabilities = capabilities as RegisteredCapabilities;
+      return inheritedCapabilities
+        ? { ...inheritedCapabilities, ...outletCapabilities }
+        : outletCapabilities;
+    }, [parentOutletContext, capabilities]);
+
     const childElement = registry.childElements.get(name) ?? null;
 
-    // Register capabilities so child routes can access them
-    // This updates the ref synchronously during render
-    registry.registerCapabilities(name, capabilities as RegisteredCapabilities);
+    // Register capabilities so child routes can access them.
+    registry.registerCapabilities(name, registeredCapabilities);
 
-    // Provide capabilities via context for child routes
+    // Provide capabilities via context for child routes.
     const outletValue = useMemo(
       () => ({
         element: childElement,
-        capabilities: capabilities as RegisteredCapabilities,
+        capabilities: registeredCapabilities,
       }),
-      [childElement, capabilities],
+      [childElement, registeredCapabilities],
     );
-
     // If parent is static, render with placeholder wrapper
     if (staticParent.isStatic) {
       const outletId = generateOutletId(
@@ -1122,6 +1215,13 @@ function createStableOutletComponent(name: string): OutletComponent {
         staticParent.routePath,
         name,
       );
+
+      staticCapabilityRegistry.registerOutletCapabilities(
+        outletId,
+        registeredCapabilities,
+      );
+
+      if (staticCapabilityRegistration.enabled) return null;
 
       // On SSR: render placeholder div with child inside
       // On client: the static parent preserves this HTML, and
@@ -1160,9 +1260,14 @@ function RouteRenderer({
   navigate,
   checkpoint,
   parentCapabilities,
+  staticCapabilityRegistrationOnly = false,
 }: RouteRendererProps): React.ReactNode {
   const currentMatch = matches[matchIndex];
   const providerConfig = useRouterProviderConfig();
+  const staticCapabilityRegistry = useContext(StaticCapabilityRegistryContext);
+  const parentOutletContext = useContext(OutletContext);
+  const effectiveParentCapabilities =
+    parentOutletContext?.capabilities ?? parentCapabilities;
 
   // Check if parent route is static (for portal rendering on client)
   const parentMatch = matchIndex > 0 ? matches[matchIndex - 1] : null;
@@ -1188,12 +1293,18 @@ function RouteRenderer({
     [],
   );
 
-  // Build the child element (next match in chain)
-  // Capabilities are read from the ref which is updated by outlet components
-  const mainCapabilities = outletCapabilitiesRef.current.get('main') ?? {};
-
+  // Build the child element (next match in chain).
+  // Capabilities are read from the ref updated by the matching outlet component.
+  const childTargetOutletName =
+    currentMatch && matchIndex < matches.length - 1
+      ? (matches[matchIndex + 1]?.route.path.targetOutlet ?? 'main')
+      : 'main';
+  const childCapabilities =
+    outletCapabilitiesRef.current.get(childTargetOutletName) ?? {};
   const childElement =
-    currentMatch && matchIndex < matches.length - 1 ? (
+    currentMatch &&
+    !staticCapabilityRegistrationOnly &&
+    matchIndex < matches.length - 1 ? (
       <RouteRenderer
         matches={matches}
         matchIndex={matchIndex + 1}
@@ -1206,7 +1317,7 @@ function RouteRenderer({
         revalidate={revalidate}
         navigate={navigate}
         checkpoint={checkpoint}
-        parentCapabilities={mainCapabilities}
+        parentCapabilities={childCapabilities}
       />
     ) : null;
 
@@ -1214,10 +1325,10 @@ function RouteRenderer({
   // Child elements are keyed by outlet name
   const registryValue = useMemo<OutletRegistryValue>(
     () => ({
-      childElements: new Map([['main', childElement]]),
+      childElements: new Map([[childTargetOutletName, childElement]]),
       registerCapabilities,
     }),
-    [childElement, registerCapabilities],
+    [childElement, childTargetOutletName, registerCapabilities],
   );
 
   // Create getOutlet function - returns stable cached outlet components
@@ -1241,25 +1352,28 @@ function RouteRenderer({
     if (!currentMatch) return {};
 
     const requestedCapabilities = currentMatch.route.requestsCapabilities ?? [];
-    const result: RegisteredCapabilities = {};
+    const result: CapabilitySlots = {};
 
     for (const capDef of requestedCapabilities) {
-      const impl = parentCapabilities[capDef.name];
-      if (impl) {
-        result[capDef.name] = impl;
-      }
+      result[capDef.name] = createCapabilitySlot(
+        capDef,
+        typeof window === 'undefined'
+          ? undefined
+          : effectiveParentCapabilities[capDef.name],
+      );
     }
 
     return result;
-  }, [currentMatch, parentCapabilities]);
+  }, [currentMatch, effectiveParentCapabilities]);
 
-  // Create outlet context value with default empty capabilities
+  // Preserve inherited provider implementations for nested outlet providers.
   const outletValue = useMemo(
     () => ({
       element: childElement,
-      capabilities: {},
+      capabilities:
+        typeof window === 'undefined' ? {} : effectiveParentCapabilities,
     }),
-    [childElement],
+    [childElement, effectiveParentCapabilities],
   );
 
   // Check if this route is static (uses strategy.static)
@@ -1328,6 +1442,13 @@ function RouteRenderer({
     ? `${providerConfig.appName}:static-${route.path.pattern}:${JSON.stringify(params)}`
     : null;
 
+  if (staticRouteId && typeof window !== 'undefined') {
+    staticCapabilityRegistry.registerRouteParentCapabilities(
+      staticRouteId,
+      effectiveParentCapabilities,
+    );
+  }
+
   // Render the component with props including capabilities and getOutlet
   const componentElement = (
     <Component
@@ -1350,7 +1471,9 @@ function RouteRenderer({
 
   // For static routes: wrap with container and handle SSR/client differently
   const element =
-    isCurrentRouteStatic && staticRouteId ? (
+    isCurrentRouteStatic &&
+    staticRouteId &&
+    !staticCapabilityRegistrationOnly ? (
       <StaticRouteWrapper id={staticRouteId}>
         {componentElement}
       </StaticRouteWrapper>
@@ -1383,7 +1506,12 @@ function RouteRenderer({
   // On SSR or non-static parent: render normally in the tree
   const isClient = typeof window !== 'undefined';
 
-  if (isParentStatic && isClient && portalOutletId) {
+  if (
+    isParentStatic &&
+    isClient &&
+    portalOutletId &&
+    !staticCapabilityRegistrationOnly
+  ) {
     // Use portal to render into the static parent's outlet placeholder
     const target = document.getElementById(portalOutletId);
     if (target) {
@@ -1400,8 +1528,7 @@ function RouteRenderer({
 // Error Boundary Wrapper
 // ============================================================================
 
-type ErrorBoundaryWrapperProps = {
-  ErrorBoundary: ReactComponent<{ error: unknown; reset: () => void }>;
+type ErrorBoundaryWrapperProps = RouteErrorBoundaryWrapperProps & {
   children: React.ReactNode;
 };
 
@@ -1480,6 +1607,90 @@ function PortalRenderer({
   });
 
   return <>{portalElements}</>;
+}
+
+function StaticCapabilityRegistrationPortal(
+  props: RouteRendererProps,
+): React.ReactNode {
+  const target = useMemo(
+    () =>
+      typeof document === 'undefined' ? null : document.createElement('div'),
+    [],
+  );
+
+  if (!target) return null;
+
+  return createPortal(
+    <StaticCapabilityRegistrationContext.Provider value={{ enabled: true }}>
+      <RouteRenderer {...props} staticCapabilityRegistrationOnly={true} />
+    </StaticCapabilityRegistrationContext.Provider>,
+    target,
+  );
+}
+
+function StaticChildPortalRouteRenderer({
+  portalOutletId,
+  ...props
+}: RouteRendererProps & { portalOutletId: string }): React.ReactNode {
+  const staticCapabilityRegistry = useContext(StaticCapabilityRegistryContext);
+  return (
+    <RouteRenderer
+      {...props}
+      parentCapabilities={
+        staticCapabilityRegistry.getOutletCapabilities(portalOutletId) ?? {}
+      }
+    />
+  );
+}
+
+function setRouterContextValue<
+  M extends ContextCodecMap,
+  K extends Extract<keyof M, string>,
+>(
+  pair: Partial<ContextPair<M>>,
+  key: K,
+  codec: M[K],
+  result: ContextCodecResult<M[K]> | undefined,
+): void {
+  const contextValue =
+    result === undefined
+      ? {
+          type: 'Ok' as const,
+          value: codec.defaultValue,
+          decodeWarnings: [{ type: 'ContextNotFound' as const }],
+          warnings: [],
+        }
+      : result;
+  pair.ctx = {
+    ...pair.ctx,
+    [key]: contextValue.value,
+  } as ContextPair<M>['ctx'];
+  pair.ctxResult = {
+    ...pair.ctxResult,
+    [key]: contextValue,
+  } as ContextPair<M>['ctxResult'];
+}
+
+function buildRouterContextPair<M extends ContextCodecMap>(
+  registry: CodecRegistry<M>,
+  appName: string,
+  readContext: ReadContextFn,
+): ContextPair<M> {
+  const pair: Partial<ContextPair<M>> = {};
+  const readCodec = <K extends Extract<keyof M, string>>(key: K): void => {
+    const entry = registry[key];
+    if (entry === undefined) {
+      throw new Error(`No context codec registered for "${key}"`);
+    }
+    const codec = entry.codec;
+    setRouterContextValue(pair, key, codec, readContext(appName, codec));
+  };
+
+  for (const key of Object.keys(registry) as Array<Extract<keyof M, string>>) {
+    readCodec(key);
+  }
+
+  return pair as ContextPair<M>;
 }
 
 // ============================================================================
@@ -1565,6 +1776,35 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
     'incoming' | 'outgoing' | false
   >(false);
 
+  const staticRouteParentCapabilitiesRef = useRef<
+    Map<string, RegisteredCapabilities>
+  >(new Map());
+  const staticOutletCapabilitiesRef = useRef<
+    Map<string, RegisteredCapabilities>
+  >(new Map());
+
+  const staticCapabilityRegistryValue = useMemo<StaticCapabilityRegistryValue>(
+    () => ({
+      registerRouteParentCapabilities: (
+        routeId: string,
+        capabilities: RegisteredCapabilities,
+      ) => {
+        staticRouteParentCapabilitiesRef.current.set(routeId, capabilities);
+      },
+      registerOutletCapabilities: (
+        outletId: string,
+        capabilities: RegisteredCapabilities,
+      ) => {
+        staticOutletCapabilitiesRef.current.set(outletId, capabilities);
+      },
+      getRouteParentCapabilities: (routeId: string) =>
+        staticRouteParentCapabilitiesRef.current.get(routeId),
+      getOutletCapabilities: (outletId: string) =>
+        staticOutletCapabilitiesRef.current.get(outletId),
+    }),
+    [],
+  );
+
   // Portal targets for dynamic children of static parents
   const [portalTargets, setPortalTargets] = useState<
     Map<string, React.ReactNode>
@@ -1592,74 +1832,10 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
   );
 
   // Build context + ctxResult by reading all codecs from the registry
-  const { context, contextResult } = useMemo(() => {
-    const ctx: Record<string, unknown> = {};
-    const ctxResult: Record<
-      string,
-      ContextResult<unknown, unknown, unknown>
-    > = {};
-
-    for (const [codecName, entry] of Object.entries(codecRegistry)) {
-      const raw = readContext(entry.scope, appName, codecName);
-
-      if (
-        raw &&
-        typeof raw === 'object' &&
-        'type' in raw &&
-        (raw as { type: string }).type === 'Ok' &&
-        'value' in raw
-      ) {
-        const value = (raw as { value: unknown }).value;
-        ctx[codecName] = value;
-        ctxResult[codecName] = {
-          type: 'Ok',
-          value,
-          decodeWarnings: [],
-          warnings: [],
-        };
-        continue;
-      }
-
-      if (
-        raw &&
-        typeof raw === 'object' &&
-        'type' in raw &&
-        (raw as { type: string }).type === 'Err'
-      ) {
-        const defaultValue = entry.defaultValue;
-        ctx[codecName] = defaultValue;
-        ctxResult[codecName] = {
-          type: 'Ok',
-          value: defaultValue,
-          decodeWarnings: [{ type: 'ContextNotFound' }],
-          warnings: [],
-        };
-        continue;
-      }
-
-      if (raw === undefined) {
-        const defaultValue = entry.defaultValue;
-        ctx[codecName] = defaultValue;
-        ctxResult[codecName] = {
-          type: 'Ok',
-          value: defaultValue,
-          decodeWarnings: [{ type: 'ContextNotFound' }],
-          warnings: [],
-        };
-        continue;
-      }
-
-      ctx[codecName] = raw;
-      ctxResult[codecName] = {
-        type: 'Ok',
-        value: raw,
-        decodeWarnings: [],
-        warnings: [],
-      };
-    }
-
-    return { context: ctx, contextResult: ctxResult };
-  }, [readContext, appName, codecRegistry]);
+  const { ctx: context, ctxResult: contextResult } = useMemo(
+    () => buildRouterContextPair(codecRegistry, appName, readContext),
+    [readContext, appName, codecRegistry],
+  );
 
   // Build route tree on mount
   useEffect(() => {
@@ -1708,7 +1884,7 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
   // Initial load - runs once on mount (client-side only)
   // If we have initial loader data from SSR, we've already initialized state synchronously above.
   // If not, we need to run loaders on the client.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Intentionally runs only on mount
+  // eslint-disable-next-line react/exhaustive-deps -- Intentionally runs only on mount
   useEffect(() => {
     // Mark initial data as used (whether we had it or not)
     if (initialLoaderData && !hasUsedInitialData.current) {
@@ -1720,7 +1896,7 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
     // No initial loader data - need to run loaders on client
     if (!hasUsedInitialData.current) {
       hasUsedInitialData.current = true;
-      runMatchAndLoad(currentPath);
+      void runMatchAndLoad(currentPath);
     }
   }, []);
 
@@ -1729,11 +1905,34 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
     setHasMounted(true);
   }, []);
 
+  const preload = useCallback(
+    async (href: RouterHref) => {
+      const destination = new URL(href, 'http://router.local');
+      const matchingRoutes = routes.filter((entry) =>
+        entry.appRoute.match(destination.pathname),
+      );
+      const components = matchingRoutes
+        .map((entry) => entry.component)
+        .filter(isStrategyComponent)
+        .filter((component) => !isStaticComponent(component));
+      await Promise.all(components.map(preloadComponent));
+    },
+    [routes],
+  );
+
   // Navigation function - uses source for navigation
   const navigate = useCallback<NavigateFn>(
     (path, options = {}) => {
-      const fullPath = basePath + path;
-
+      const destination = mergeRouterSearchParams(
+        path,
+        source.getQuery(),
+        options.params,
+        options.clearParams,
+      );
+      const fullPath = appendRouterFragment(
+        (basePath + destination) as RouterHref,
+        options.fragment,
+      );
       // Check if current route has static parent with portal children
       // If so, we need to "unwind" (disable portals) before navigating
       // to avoid React reconciler errors during unmount
@@ -1801,13 +2000,14 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
 
         startTransition(() => {
           // Use source for navigation
-          source.navigate(fullPath, options);
+          source.navigate(fullPath, { replace: options.replace });
 
           setCurrentPath(path);
           setPendingTransition('incoming');
 
-          runMatchAndLoad(path).then(() => {
+          void runMatchAndLoad(path).then(() => {
             setPendingTransition(false);
+            scheduleFragmentScroll(options.fragment);
           });
         });
       };
@@ -1920,11 +2120,14 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
   const routerContextValue = useMemo<RouterContextValue>(
     () => ({
       navigate,
+      preload,
       checkpoint,
       currentPath,
+      readLocation: () => source.getCheckpointState().path,
       isPending,
+      mountPath: basePath,
     }),
-    [navigate, checkpoint, currentPath, isPending],
+    [basePath, navigate, preload, checkpoint, currentPath, isPending, source],
   );
 
   // Portal registry callbacks
@@ -2012,15 +2215,42 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
           parentMatch.route.path.pattern,
           targetOutletName,
         );
+        const parentStaticRouteId = `${appName}:static-${
+          parentMatch.route.path.pattern
+        }:${JSON.stringify(parentMatch.params)}`;
 
         const target = document.getElementById(portalOutletId);
         if (target) {
+          // Check if this target has been cleared yet
+          staticChildPortals.push(
+            <StaticCapabilityRegistrationPortal
+              key={`${portalOutletId}:capabilities`}
+              matches={matches}
+              matchIndex={i - 1}
+              loaderDataMap={loaderDataMap}
+              implementationsMap={implementationsMap}
+              eventStreamsMap={eventStreamsMap}
+              ctx={context}
+              ctxResult={contextResult}
+              pendingTransition={pendingTransition}
+              revalidate={revalidate}
+              navigate={navigate}
+              checkpoint={checkpoint}
+              parentCapabilities={
+                staticCapabilityRegistryValue.getRouteParentCapabilities(
+                  parentStaticRouteId,
+                ) ?? {}
+              }
+            />,
+          );
+
           // Check if this target has been cleared yet
           if (clearedPortalTargets.has(portalOutletId)) {
             // Phase 2: Target is cleared, safe to render portal
             const portalContent = (
               <SavedStaticHtmlContext.Provider value={savedStaticHtml}>
-                <RouteRenderer
+                <StaticChildPortalRouteRenderer
+                  portalOutletId={portalOutletId}
                   matches={matches}
                   matchIndex={i}
                   loaderDataMap={loaderDataMap}
@@ -2055,7 +2285,7 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
   targetsToClearRef.current = targetsToClear;
 
   // Effect: Clear targets and mark them as cleared (triggers re-render for Phase 2)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: We use refs to access current values
+  // eslint-disable-next-line react/exhaustive-deps -- We use refs to access current values
   useEffect(() => {
     const targets = targetsToClearRef.current;
     if (targets.length === 0) return;
@@ -2075,13 +2305,17 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
 
   return (
     <RouterContext.Provider value={routerContextValue}>
-      <PortalRegistryContext.Provider value={portalRegistryValue}>
-        {content}
-        {/* Render children of static parents via portal */}
-        {staticChildPortals}
-        {/* Render portals for dynamic children of static parents */}
-        <PortalRenderer portals={portalTargets} />
-      </PortalRegistryContext.Provider>
+      <StaticCapabilityRegistryContext.Provider
+        value={staticCapabilityRegistryValue}
+      >
+        <PortalRegistryContext.Provider value={portalRegistryValue}>
+          {content}
+          {/* Render children of static parents via portal */}
+          {staticChildPortals}
+          {/* Render portals for dynamic children of static parents */}
+          <PortalRenderer portals={portalTargets} />
+        </PortalRegistryContext.Provider>
+      </StaticCapabilityRegistryContext.Provider>
     </RouterContext.Provider>
   );
 }
@@ -2091,8 +2325,9 @@ export function Router({ routes }: RouterConfig): React.ReactNode {
 // ============================================================================
 
 export type RedirectProps = {
-  /** Path to redirect to */
-  to: string;
+  /** Internal router destination. */
+  to: RouterHref;
+  fragment?: string;
   /** If true, replaces current history entry instead of pushing */
   replace?: boolean;
 };
@@ -2106,9 +2341,8 @@ export type RedirectProps = {
  * @example
  * ```typescript
  * const ProfilePage: FC<ProfilePageProps> = ({ context }) => {
- *   // Redirect to login if not authenticated
  *   if (!context.session) {
- *     return <Redirect to="/login" />;
+ *     return <Redirect to={routes.$paths.login.getPath({})} />;
  *   }
  *
  *   return <div>Welcome, {context.session.username}!</div>;
@@ -2117,13 +2351,14 @@ export type RedirectProps = {
  */
 export function Redirect({
   to,
+  fragment,
   replace = false,
 }: RedirectProps): React.ReactNode {
   const navigate = useNavigate();
 
   useEffect(() => {
-    navigate(to, { replace });
-  }, [navigate, to, replace]);
+    navigate(to, { fragment, replace });
+  }, [fragment, navigate, to, replace]);
 
   // Render nothing while redirecting
   return null;
@@ -2133,47 +2368,121 @@ export function Redirect({
 // Link Component
 // ============================================================================
 
-export type LinkProps = React.AnchorHTMLAttributes<HTMLAnchorElement> & {
-  to: string;
-  replace?: boolean;
-};
+export type PrefetchPolicy = 'idle' | 'intent' | 'none';
+
+export type LinkProps = Omit<
+  React.AnchorHTMLAttributes<HTMLAnchorElement>,
+  'download' | 'href'
+> &
+  React.RefAttributes<HTMLAnchorElement> & {
+    to: RouterHref;
+    fragment?: string;
+    prefetch?: PrefetchPolicy;
+    replace?: boolean;
+  };
 
 /**
- * Link component for client-side navigation
+ * Link component for typed internal client-side navigation.
  */
 export function Link(linkProps: LinkProps): React.ReactNode {
-  const { to, replace = false, children, ...rest } = linkProps;
-  const navigate = useNavigate();
+  const {
+    to,
+    fragment,
+    prefetch = 'intent',
+    replace = false,
+    children,
+    onClick,
+    onFocus,
+    onMouseEnter,
+    onPointerDown,
+    onTouchStart,
+    target,
+    ...rest
+  } = linkProps;
+  const context = useContext(RouterContext);
   const mountPath = useMountPath();
+  if (!context) {
+    throw new Error('Link must be used within a Router');
+  }
+  const { navigate, preload } = context;
 
-  // Resolve mount-relative paths for the href attribute so right-click,
-  // middle-click, and "Copy link address" produce the full browser URL.
-  const resolvedHref =
-    mountPath && to.startsWith('/') && !to.startsWith(mountPath)
-      ? mountPath + to
-      : to;
+  const resolvedHref = appendRouterFragment(
+    resolveMountedRouterHref(mountPath, to),
+    fragment,
+  );
+
+  const startPrefetch = useCallback(() => {
+    if (prefetch === 'none' || !preload) return;
+    void preload(to).catch((error: unknown) => {
+      console.error(`[Router] Prefetch to "${to}" failed`, error);
+    });
+  }, [prefetch, preload, to]);
+
+  useEffect(() => {
+    if (prefetch !== 'idle') return;
+    let cancelled = false;
+    const run = () => {
+      if (!cancelled) startPrefetch();
+    };
+    if ('requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(run);
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(id);
+      };
+    }
+    const id = globalThis.setTimeout(run, 1);
+    return () => {
+      cancelled = true;
+      globalThis.clearTimeout(id);
+    };
+  }, [prefetch, startPrefetch]);
 
   const handleClick = useCallback(
-    (e: React.MouseEvent<HTMLAnchorElement>) => {
-      // Let browser handle if modifier key pressed
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
-        rest.onClick?.(e);
+    (event: React.MouseEvent<HTMLAnchorElement>) => {
+      onClick?.(event);
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        (target !== undefined && target !== '_self')
+      ) {
         return;
       }
 
-      // Prevent default and use client-side navigation
-      e.preventDefault();
-      rest.onClick?.(e);
-      navigate(to, { replace });
+      event.preventDefault();
+      navigate(to, { fragment, replace });
     },
-    [navigate, to, replace, rest.onClick],
+    [fragment, navigate, onClick, replace, target, to],
   );
 
-  const anchorProps: React.AnchorHTMLAttributes<HTMLAnchorElement> = {
-    ...rest,
-    href: resolvedHref,
-    onClick: handleClick,
-  };
-
-  return <a {...anchorProps}>{children}</a>;
+  return (
+    <a
+      {...rest}
+      href={resolvedHref}
+      target={target}
+      onClick={handleClick}
+      onFocus={(event) => {
+        onFocus?.(event);
+        if (!event.defaultPrevented) startPrefetch();
+      }}
+      onMouseEnter={(event) => {
+        onMouseEnter?.(event);
+        if (!event.defaultPrevented) startPrefetch();
+      }}
+      onPointerDown={(event) => {
+        onPointerDown?.(event);
+        if (!event.defaultPrevented) startPrefetch();
+      }}
+      onTouchStart={(event) => {
+        onTouchStart?.(event);
+        if (!event.defaultPrevented) startPrefetch();
+      }}
+    >
+      {children}
+    </a>
+  );
 }

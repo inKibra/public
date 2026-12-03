@@ -1,3 +1,3 @@
 [default]
 description = "Default permissions for the plugin"
-permissions = ["allow-authenticate"]
+permissions = ["allow-authenticate", "allow-sign-in-with-apple"]

@@ -1,0 +1,23 @@
+// The Cloudflare bridge's Worker (worker.ts), for `wrangler deploy`.
+//
+//   bun build worker.ts --format esm --external cloudflare:email --outfile dist/bridge.js
+//   wrangler secret put BRIDGE_SECRET     # the secret the fleet holds too
+//   wrangler deploy
+//
+// Mail in: route addresses to this Worker in Email Routing (the dashboard,
+// or its API). Mail out: the domain is set up for Email Sending. Delivery
+// events: subscribe the queue below to the domain's email sending events.
+{
+  "name": "cell-bridge",
+  "main": "dist/bridge.js",
+  "compatibility_date": "2026-07-28",
+  "workers_dev": true,
+  "vars": {
+    // The fleet deployment's public URL (the Worker on Cell that takes mail and queue batches).
+    "FLEET_URL": "https://mail.example.com"
+  },
+  "send_email": [{ "name": "EMAIL" }],
+  "queues": {
+    "consumers": [{ "queue": "mail-delivery", "max_batch_size": 10, "max_batch_timeout": 5 }]
+  }
+}

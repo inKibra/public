@@ -1,6 +1,6 @@
 # @inkibra/api-base
 
-Core API infrastructure including type-safe route definitions, HTTP handling, SSE support, and SDK foundations. Provides classes for API routing, event streaming, session management, and form data/blob handling.
+Shared API primitives used across Inkibra packages: typed form-data and typed blob helpers, session event types with `SessionEventBus`, remote binary locator request utilities, HTTP constants (`StatusCode`, `HttpMethod`, `MimeType`), `SerializableResult`, query and file-input description helpers, and load-time typia validators from `schemas.ts`.
 
 ## Install
 

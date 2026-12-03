@@ -76,8 +76,6 @@ export function isShipMode(): boolean {
  * Plugin configuration for client builds.
  */
 export type ClientBuildPlugins = {
-  /** Enable vanilla-extract CSS processing (default: true) */
-  vanillaExtract?: boolean;
   /** Enable asset path resolution (default: true) */
   assetsPath?: boolean;
   /** Enable typia schema loading (default: true) */
@@ -85,6 +83,9 @@ export type ClientBuildPlugins = {
   /** Enable React Refresh for HMR (default: false in manifest-first builds) */
   reactRefresh?: boolean;
 };
+
+export type InvalidSplitEsmPolicy =
+  'warn-and-rebuild-without-splitting' | 'fail';
 
 /**
  * Client build configuration.
@@ -100,7 +101,6 @@ export type ClientBuildPlugins = {
  * export const buildConfig = defineClientBuild({
  *   clientDir: 'tempo',
  *   plugins: {
- *     vanillaExtract: true,
  *     assetsPath: true,
  *   },
  * });
@@ -117,7 +117,7 @@ export type ClientBuildConfig = {
 
   /**
    * Plugin configuration.
-   * @default { vanillaExtract: true, assetsPath: true, loadSchemas: true }
+   * @default { assetsPath: true, loadSchemas: true }
    */
   plugins?: ClientBuildPlugins;
 
@@ -134,11 +134,30 @@ export type ClientBuildConfig = {
   format?: 'esm' | 'iife';
 
   /**
+   * Policy for Bun split ESM output that references missing local export bindings.
+   *
+   * @default 'warn-and-rebuild-without-splitting'
+   */
+  invalidSplitEsmPolicy?: InvalidSplitEsmPolicy;
+
+  /**
    * Inline CSS into the JS bundle instead of extracting to a separate file.
    * Useful for IIFE builds where you want a single self-contained bundle.
    * @default false
    */
   inlineCss?: boolean;
+
+  /**
+   * Bundle the published files the extracted CSS references (fonts).
+   *
+   * Each entry is a module specifier for a directory that mirrors the
+   * published `/dist/` URL space (e.g. `@inkibra/recordless.ui/assets/dist`).
+   * Root-relative `url(/dist/...)` references in the extracted stylesheet are
+   * rewritten relative to the stylesheet and listed as hashed manifest
+   * outputs, so a client that mirrors the manifest's files (the native OTA
+   * cache) resolves them without the publishing host. Requires extracted CSS.
+   */
+  cssAssetRoots?: string[];
 
   /**
    * Generate an OTA (Over-The-Air) manifest for native app updates.
@@ -178,7 +197,7 @@ export type ClientBuildConfig = {
  *
  * export const buildConfig = defineClientBuild({
  *   clientDir: 'tempo',
- *   plugins: { vanillaExtract: true },
+ *   plugins: { assetsPath: true },
  * });
  * ```
  */
@@ -192,7 +211,6 @@ export function defineClientBuild(
  * Default plugin configuration.
  */
 export const defaultClientPlugins: Required<ClientBuildPlugins> = {
-  vanillaExtract: true,
   assetsPath: true,
   loadSchemas: true,
   reactRefresh: false,

@@ -22,4 +22,13 @@ impl<R: Runtime> Auth<R> {
       error: Some("Authentication is not supported on desktop platforms".into()),
     })
   }
+
+  pub fn sign_in_with_apple(
+    &self,
+    _: SignInWithAppleArgs,
+  ) -> crate::Result<SignInWithAppleResult> {
+    Ok(SignInWithAppleResult::Failed {
+      error: "Sign in with Apple is only available in the iOS app".into(),
+    })
+  }
 }

@@ -8,13 +8,13 @@
  * 3. Triggering React Fast Refresh to update components without losing state
  *
  * HMR is automatically initialized when you call `hydrate()` from
- * `@inkibra/router/react` in development mode. You don't need to
+ * `@inkibra/router/react/client` in development mode. You don't need to
  * manually call `connectHmr()` or `initReactRefresh()` anymore.
  *
  * @example
  * ```typescript
  * // HMR auto-initializes when hydrate() is called in dev mode
- * import { hydrate } from '@inkibra/router/react';
+ * import { hydrate } from '@inkibra/router/react/client';
  * await hydrate({ ... });
  *
  * // Manual initialization (advanced use cases only)
@@ -123,13 +123,13 @@ export async function initReactRefresh(): Promise<void> {
     const hasStubs = typeof (window as any).$RefreshReg$ === 'function';
     if (!hasStubs) {
       // Fallback: set up functions directly if stubs weren't created
-      // biome-ignore lint/suspicious/noExplicitAny: React Refresh global type
+      // eslint-disable-next-line typescript/no-explicit-any -- React Refresh global type
       (window as any).$RefreshReg$ = (type: any, id: string) => {
         if (RefreshRuntime?.register) {
           RefreshRuntime.register(type, id);
         }
       };
-      // biome-ignore lint/suspicious/noExplicitAny: React Refresh global type
+      // eslint-disable-next-line typescript/no-explicit-any -- React Refresh global type
       (window as any).$RefreshSig$ =
         RefreshRuntime.createSignatureFunctionForTransform ||
         (() => (type: unknown) => type);
@@ -411,19 +411,28 @@ export async function connectHmr(): Promise<void> {
   if (typeof window === 'undefined') {
     return;
   }
+  // Only a page the dev server served can reach its /_hmr socket. A page
+  // loaded from a custom scheme (a native shell's ota:// or tauri://, file:)
+  // would retry a socket that can never open.
+  if (
+    window.location.protocol !== 'http:' &&
+    window.location.protocol !== 'https:'
+  ) {
+    return;
+  }
 
   // Initialize React Refresh first
   await initReactRefresh();
 
   // Expose diagnostic helper for debugging
-  // biome-ignore lint/suspicious/noExplicitAny: Diagnostic helper needs window access
+  // eslint-disable-next-line typescript/no-explicit-any -- Diagnostic helper needs window access
   (window as any).logHmrDiagnostics = () => {
     console.group('[HMR Diagnostics]');
     console.log('RefreshRuntime:', RefreshRuntime ? '✓' : '✗');
     console.log('Connection:', connectionState);
-    // biome-ignore lint/suspicious/noExplicitAny: Internal React Refresh implementation detail
+    // eslint-disable-next-line typescript/no-explicit-any -- Internal React Refresh implementation detail
     if (RefreshRuntime && (RefreshRuntime as any)._familiesByType) {
-      // biome-ignore lint/suspicious/noExplicitAny: Internal React Refresh implementation detail
+      // eslint-disable-next-line typescript/no-explicit-any -- Internal React Refresh implementation detail
       console.log(
         'Components:',
         (RefreshRuntime as any)._familiesByType.size || 0,

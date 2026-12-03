@@ -1,33 +1,39 @@
 {
   "name": "@inkibra/api-base",
-  "version": "5.1.0",
+  "version": "6.2.1",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "The api-base",
+  "description": "Shared API primitives: typed files, session events, remote binary locators, HTTP constants, serializable results, query and file-input helpers",
   "main": "./index.ts",
   "types": "./index.ts",
   "exports": {
     ".": "./index.ts",
     "./constants": "./constants/index.ts",
     "./constants/*": "./constants/*.ts",
-    "./schemas": "./schemas.js",
-    "./classes/*": "./classes/*.ts",
+    "./schemas": "./schemas.ts",
+    "./json-value": "./json-value.ts",
+    "./classes/session-event-bus": "./classes/session-event-bus.ts",
+    "./classes/typed-blob": "./classes/typed-blob.ts",
+    "./classes/typed-form-data": "./classes/typed-form-data.ts",
     "./constants/remote-binary-locator": "./constants/remote-binary-locator.ts",
-    "./constants/mime-type": "./constants/mime-type.ts"
+    "./constants/mime-type": "./constants/mime-type.ts",
+    "./constants/model-reference": "./constants/model-reference.ts"
   },
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
-    "clean": "rm -rf build",
-    "generate:schemas": "bun run ../build-pack/generate-schemas.ts"
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "clean": "rm -rf build"
   },
   "dependencies": {
     "@inkibra/error-base": "workspace:*",
     "@inkibra/logger": "workspace:*",
     "@inkibra/observable-cache": "workspace:*",
+    "@types/bun": "catalog:",
     "@types/node-fetch": "^2.5.0",
-    "internal-storage": "^0.1.2"
+    "internal-storage": "catalog:"
   },
   "peerDependencies": {
     "@types/react": "catalog:",
@@ -35,6 +41,7 @@
     "react": "catalog:"
   },
   "devDependencies": {
+    "@inkibra/build-pack": "workspace:*",
     "typia": "catalog:"
   },
   "repository": {

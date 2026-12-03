@@ -17,11 +17,15 @@ export type AppManifestInfo = {
   fullHash: string;
 };
 
+export type BunOutputKind = 'entry-point' | 'chunk' | 'asset';
+
 /**
  * Information about a single chunk produced by bundle splitting.
  * Internal type used by getClientAssetTags.
  */
 export type ChunkInfo = {
+  /** Relative path from output directory */
+  path: string;
   /** Public URL to the chunk */
   url: string;
   /** Short hash (8 chars) used in filenames for cache busting */
@@ -31,7 +35,7 @@ export type ChunkInfo = {
   /** Original import path (e.g., './routes/layout') */
   importPath: string;
   /** How Bun classified this output */
-  kind: 'entry-point' | 'chunk';
+  kind: BunOutputKind;
 };
 
 /**
@@ -42,7 +46,7 @@ export type ClientBundleInfo = {
   /** Package version from package.json (e.g., "1.2.3") */
   version: string;
   /** Monotonic build timestamp (Date.now() at build time).
-   * Used by site-asset-worker for thrash protection during rolling deploys. */
+   * Used for thrash protection during rolling deploys. */
   buildNumber: number;
   /** Main entry script URL */
   entryUrl: string;
@@ -50,8 +54,14 @@ export type ClientBundleInfo = {
   entryHash: string;
   /** Full SHA256 hash (64 chars) for integrity verification (e.g., OTA updates) */
   entryFullHash: string;
+  /** Full SHA256 over the complete externally-loaded asset inventory */
+  bundleFullHash?: string;
+  /** Short hash derived from bundleFullHash */
+  bundleHash?: string;
   /** All chunks with their metadata */
   chunks: ChunkInfo[];
+  /** Exhaustive Bun build output inventory, including asset outputs such as WASM */
+  outputs: ChunkInfo[];
   /**
    * Map from import path to chunk URL for quick lookup.
    * e.g., { './routes/layout': '/dist/chunks/routes-layout.abc123.js' }
@@ -63,6 +73,8 @@ export type ClientBundleInfo = {
   cssUrl?: string;
   /** CSS content hash (when cssOutput is 'external') */
   cssHash?: string;
+  /** Full CSS content SHA256 (when cssOutput is 'external') */
+  cssFullHash?: string;
   /** Output format for the entry bundle */
   format?: 'esm' | 'iife';
 };
@@ -76,7 +88,6 @@ export type ClientBundleInfo = {
  *
  * Returns React elements for:
  * - CSS <link rel="stylesheet"> tag (if external CSS is present)
- * - <link rel="modulepreload"> tags for chunks (when code splitting is enabled)
  * - JS <script type="module"> tag for the entry point
  *
  * @example

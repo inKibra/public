@@ -1,0 +1,29 @@
+# Spike 4: celld's own node drives Bun cells (crates/celld/bun_engine.rs).
+# The harness runs spike 3's fault-injection suite against two celld nodes on
+# a local MinIO bucket. See README.md and the celld node spike.
+[package]
+name = "inkibra-cell-celld-node"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-MIT"
+publish = false
+
+[[bin]]
+name = "celld-node-spike"
+path = "src/main.rs"
+
+[dependencies]
+inkibra-cell-executor = { path = "../executor" }
+inkibra-cell-sqlite = { path = "../sqlite" }
+anyhow.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+libc.workspace = true
+object_store = { workspace = true, features = ["aws"] }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync"] }

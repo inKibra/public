@@ -35,6 +35,8 @@ export {
   getServerPackageDir,
   setServerPackageDir,
 } from './client-manifest';
+export type { OtaAssetManifest } from './client-manifest-urls';
+export { withAbsoluteAssetUrls } from './client-manifest-urls';
 // Client stub exports (types only - functions moved to client-manifest)
 export type {
   AppManifestInfo,
@@ -43,8 +45,8 @@ export type {
 } from './client-stub';
 // Generic code binding marker
 export { defineCodeBinding } from './code-binding';
-// Schema generation
-export { generateSchemas } from './generate-schemas';
+export type { DenzelAssetDescriptor } from './denzel-asset';
+export { isDenzelAssetDescriptor } from './denzel-asset';
 // HMR (Hot Module Replacement) plugins
 export type { ReactRefreshPluginOptions } from './hmr';
 export { createHmrRuntimePlugin, createReactRefreshPlugin } from './hmr';
@@ -63,27 +65,10 @@ export type {
 export { parseClientBuildArgs } from './plugins/client-build-cli-args';
 export { clientBuildPlugin } from './plugins/client-build-plugin';
 export { clientStubPlugin } from './plugins/client-stub-plugin';
-export { loadSchemasPlugin } from './plugins/load-schemas-plugin';
-// Vanilla Extract noop plugin (for SSR without build support)
-export { vanillaExtractNoopPlugin } from './plugins/vanilla-extract-noop-plugin';
-export { vanillaBuildPlugin } from './plugins/vanilla-extract-plugin';
-// Vanilla Extract SSR pre-compile plugin
-export type {
-  PrecompileConfig as VanillaExtractPrecompileConfig,
-  PrecompileResult as VanillaExtractPrecompileResult,
-  VanillaExtractSsrConfig,
-} from './plugins/vanilla-extract-precompile';
 export {
-  clearPrecompileCache as clearVanillaExtractCache,
-  createVanillaExtractPrecompiledPlugin,
-  createVanillaExtractRedirectPlugin,
-  createVanillaExtractSsrPlugin,
-  getCachedPrecompileResult as getVanillaExtractPrecompileResult,
-  getPrecompiledCss as getVanillaExtractCss,
-  getPrecompiledCssPath as getVanillaExtractCssPath,
-  loadPrecompiledVanillaExtract,
-  precompileVanillaExtract,
-} from './plugins/vanilla-extract-precompile';
+  createLoadSchemasPlugin,
+  loadSchemasPlugin,
+} from './plugins/load-schemas-plugin';
 // Preload runner (new API for reducing boilerplate)
 export type {
   PreloadConfig,
@@ -92,6 +77,15 @@ export type {
   PreloadPlugins,
 } from './preload-runner';
 export { createPreload } from './preload-runner';
+export { buildBunTarget } from './bun-build-target';
+export {
+  buildWorkerTarget,
+  buildWorkerTargetOnBun,
+  createWorkerdWasmPlugin,
+  type WorkerdWasmPlugin,
+  externalizeWorkerdNodeCompatPlugin,
+  publishedClientManifestsDefine,
+} from './worker-build-target';
 // Version utilities
 export {
   getAssetBasePath,
@@ -106,18 +100,3 @@ export {
   connectVersionedAssets,
   createVersionedAssetsMiddleware,
 } from './versioned-assets-middleware';
-export { runAssetWorkerCli } from './workers/asset-worker/cli';
-export type { AssetWorkerConfig } from './workers/asset-worker/config';
-// Site asset worker (multi-origin with stale-while-revalidate)
-export { runSiteAssetWorkerCli } from './workers/site-asset-worker/cli';
-export type {
-  SiteAssetWorkerConfig,
-  SiteAssetWorkerEnv,
-  SiteAssetWorkerHost,
-  SiteAssetWorkerOrigin,
-} from './workers/site-asset-worker/config';
-export {
-  buildOriginMappings,
-  buildRoutes,
-  DEFAULT_CACHE_TTLS,
-} from './workers/site-asset-worker/config';

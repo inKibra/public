@@ -2,12 +2,6 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { BunPlugin } from 'bun';
 
-// Load the template code as a string
-const clientBuildTemplateCode = fs.readFileSync(
-  path.join(import.meta.dir, 'client-build-template.ts'),
-  'utf-8',
-);
-
 type ClientBuildPluginOptions = {
   /**
    * Output directory for built client files
@@ -98,6 +92,10 @@ type ClientBuildPluginOptions = {
 export function clientBuildPlugin(
   options: ClientBuildPluginOptions,
 ): BunPlugin {
+  const clientBuildTemplateCode = fs.readFileSync(
+    path.join(import.meta.dir, 'client-build-template.ts'),
+    'utf-8',
+  );
   const {
     outdir = './dist',
     publicPath = '/dist',

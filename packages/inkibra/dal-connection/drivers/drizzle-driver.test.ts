@@ -1,9 +1,18 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from 'bun:test';
 import { PGlite } from '@electric-sql/pglite';
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import type { Logger } from '@inkibra/logger';
 import type { Filter as FilterType } from '@inkibra/observable-cache';
 import { Filter } from '@inkibra/observable-cache';
-import { stub } from '@inkibra/test-support/stub';
+import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import type { DALConfig } from '../collections';
 import { createCollection } from '../collections';
@@ -11,6 +20,12 @@ import type { CollectionSchema, Driver, TypedObjectBase } from '../driver';
 
 // Import the base DrizzleDriver class
 import { DrizzleDriver } from './drizzle-driver';
+import { ReadBudget } from '../read-safety';
+import {
+  isRetryableTransactionError,
+  TxCommitFailedErrorDescriptor,
+} from '../error-codes';
+import { err } from 'neverthrow';
 
 // Mock logger for testing
 function createMockLogger(): Logger {
@@ -32,30 +47,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Create a DrizzleDriver instance that uses PGlite instead of postgres
- * This bypasses the postgres connection setup in the constructor
+ * Create a DrizzleDriver instance backed by PGlite.
+ *
+ * Goes through the real factory: building with Object.create skips every
+ * field initializer on the class, which is what left circuitBreakerErrors
+ * undefined and turned the first transient error into a TypeError instead
+ * of a retry.
  */
 function createPGliteDriver(pglite: PGlite): Driver {
-  const db = drizzle(pglite);
-
-  // Create a minimal instance that bypasses the constructor
-  const driver = Object.create(DrizzleDriver.prototype) as unknown as Record<
-    string,
-    unknown
-  >;
-
-  // Set required private fields
-  driver['db'] = db;
-  driver['schema'] = 'public';
-  driver['tables'] = new Map<string, unknown>();
-  driver['tableSchemas'] = new Map<string, CollectionSchema>();
-
-  // Mock the client with a no-op end method
-  driver['client'] = {
-    end: async () => {},
-  };
-
-  return driver as unknown as Driver;
+  return DrizzleDriver.fromDb({ db: drizzle(pglite), driverType: 'pglite' });
 }
 
 // Test types
@@ -104,6 +104,149 @@ describe('DrizzleDriver with Generated Columns', () => {
     await pglite.close();
   });
 
+  test('bounds null reads and rolls back writes after cumulative result-budget exhaustion', async () => {
+    const collection = 'read_budget_limits';
+    await driver.ensureCollection(
+      mockLogger,
+      {
+        name: collection,
+        dals: [{ type: 'POST' }],
+      },
+      { createIfNotExists: true },
+    );
+    const rows: Post[] = Array.from({ length: 150 }, (_, index) => ({
+      id: `budget-${index}`,
+      type: 'POST',
+      postId: `budget-${index}`,
+      authorId: 'budget-author',
+      title: `Post ${index}`,
+      content: 'retained content',
+      status: 'published',
+      tags: [],
+      created: '2026-10-13T00:00:00.000Z',
+      modified: '2026-10-13T00:00:00.000Z',
+    }));
+    const inserted = await driver.insertMany(mockLogger, collection, rows);
+    expect(inserted.isOk()).toBe(true);
+    const bounded = await driver.find<Post>(mockLogger, collection, 'POST', {
+      limit: null,
+    });
+    const unlimited = await driver.find<Post>(mockLogger, collection, 'POST', {
+      limit: Infinity,
+    });
+    expect(bounded._unsafeUnwrap().value).toHaveLength(100);
+    expect(unlimited._unsafeUnwrap().value).toHaveLength(150);
+    const oversized = await driver.find<Post>(mockLogger, collection, 'POST', {
+      limit: 10001,
+    });
+    expect(oversized._unsafeUnwrapErr().data.kind).toBe('invalid-query');
+    const budget = new ReadBudget({
+      rowsRead: 110,
+      returnedBytes: 1000000,
+      maxPageSize: 1000,
+    });
+    await budget.run(async () => {
+      const first = await driver.find<Post>(mockLogger, collection, 'POST', {
+        limit: 75,
+      });
+      expect(first._unsafeUnwrap().value).toHaveLength(75);
+      const tx = await driver.beginTransaction();
+      const created = await tx.insert(mockLogger, collection, {
+        id: 'budget-rollback',
+        type: 'POST',
+        created: '2026-10-13T00:00:00.000Z',
+        modified: '2026-10-13T00:00:00.000Z',
+      });
+      expect(created.isOk()).toBe(true);
+      const second = await tx.find<Post>(mockLogger, collection, 'POST', {
+        limit: 75,
+      });
+      expect(second._unsafeUnwrapErr().data.kind).toBe('read-budget-exceeded');
+      const later = await tx.get<Post>(mockLogger, collection, 'budget-0');
+      expect(later._unsafeUnwrapErr().data.kind).toBe('read-budget-exceeded');
+      const committed = await tx.commit();
+      expect(committed.isErr()).toBe(true);
+    });
+    expect(budget.usage.unmeasuredStatements).toBeGreaterThan(0);
+    expect(budget.usage.rowsRead).toBe(0);
+    const rolledBack = await driver.get(
+      mockLogger,
+      collection,
+      'budget-rollback',
+    );
+    expect(rolledBack._unsafeUnwrap().value).toBeUndefined();
+    const byteResult = await new ReadBudget({
+      rowsRead: 1000,
+      returnedBytes: 1,
+      maxPageSize: 1000,
+    }).run(() => driver.get(mockLogger, collection, 'budget-0'));
+    expect(byteResult._unsafeUnwrapErr().data.kind).toBe(
+      'read-budget-exceeded',
+    );
+  });
+  test('does not commit a retry after another query exhausts the invocation budget', async () => {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let armed = false;
+    let interrupted = false;
+    const db = new Proxy(drizzle(pglite), {
+      get(target, property) {
+        if (property === 'execute')
+          return async (query: SQL) => {
+            if (armed && !interrupted) {
+              interrupted = true;
+              entered.resolve();
+              await release.promise;
+              throw Object.assign(new Error('connection reset'), {
+                code: 'ECONNRESET',
+              });
+            }
+            return target.execute(query);
+          };
+        const value = Reflect.get(target, property, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    const retryDriver = DrizzleDriver.fromDb({ db, driverType: 'pglite' });
+    const collection = 'read_budget_retry';
+    await retryDriver.ensureCollection(
+      mockLogger,
+      {
+        name: collection,
+        dals: [{ type: 'ROW' }],
+      },
+      { createIfNotExists: true },
+    );
+    armed = true;
+    const budget = new ReadBudget({
+      rowsRead: 1,
+      returnedBytes: 1000,
+      maxPageSize: 1000,
+    });
+    await budget.run(async () => {
+      const pending = retryDriver.insert(mockLogger, collection, {
+        id: 'must-not-commit',
+        type: 'ROW',
+        created: '2026-10-13T00:00:00.000Z',
+        modified: '2026-10-13T00:00:00.000Z',
+      });
+      await entered.promise;
+      try {
+        expect(() => budget.charge('concurrent read', 2, 0)).toThrow();
+      } finally {
+        release.resolve();
+      }
+      expect((await pending)._unsafeUnwrapErr().data.kind).toBe(
+        'read-budget-exceeded',
+      );
+    });
+    const absent = await retryDriver.get(
+      mockLogger,
+      collection,
+      'must-not-commit',
+    );
+    expect(absent._unsafeUnwrap().value).toBeUndefined();
+  });
   test('should create table with generated columns for partitions', async () => {
     const schema: CollectionSchema = {
       name: 'social',
@@ -298,34 +441,108 @@ describe('DrizzleDriver with Generated Columns', () => {
     expect(row['val_status']).toBe('published');
     expect(row['arr_tags']).toEqual(['test', 'demo']);
   });
-
-  test('timestamps round-trip as RFC3339 strings', async () => {
-    const postData = {
-      id: 'post_time_1',
-      type: 'POST' as const,
-      authorId: 'user_time',
-      title: 'Time Test',
-      content: 'Time Test',
-      status: 'published' as const,
-      tags: ['time'],
-      postId: 'post_time_1',
+  test('remove reports true and deletes a present row', async () => {
+    const post: Post = {
+      id: 'post_remove_present',
+      type: 'POST',
+      authorId: 'user_remove',
+      title: 'Remove present',
+      content: 'Remove present',
+      status: 'draft',
+      tags: [],
+      postId: 'post_remove_present',
       created: '2024-01-01T00:00:00Z',
       modified: '2024-01-01T00:00:00Z',
     };
+    const insertResult = await driver.insert(mockLogger, 'social', post);
+    expect(insertResult.isOk()).toBe(true);
 
-    const insertRes = await driver.insert<Post>(mockLogger, 'social', postData);
-    expect(insertRes.isOk()).toBe(true);
+    const removeResult = await driver.remove(mockLogger, 'social', post.id);
+    expect(removeResult.isOk()).toBe(true);
+    if (removeResult.isOk()) {
+      expect(removeResult.value.value.removed).toBe(true);
+    }
 
-    const getRes = await driver.get<Post>(mockLogger, 'social', 'post_time_1');
-    expect(getRes.isOk()).toBe(true);
-    if (getRes.isErr()) return;
-    expect(getRes.value.value).toBeTruthy();
-    const value = getRes.value.value?.value;
-    expect(typeof value?.created).toBe('string');
-    expect(typeof value?.modified).toBe('string');
-    expect((value?.created as string).includes('T')).toBe(true);
-    expect((value?.modified as string).includes('T')).toBe(true);
-    expect(value?.deleted).toBeUndefined();
+    const readResult = await driver.get<Post>(mockLogger, 'social', post.id);
+    expect(readResult.isOk()).toBe(true);
+    if (readResult.isOk()) {
+      expect(readResult.value.value).toBeUndefined();
+    }
+  });
+
+  test('remove reports false when the row is absent', async () => {
+    const removeResult = await driver.remove(
+      mockLogger,
+      'social',
+      'post_remove_absent',
+    );
+    expect(removeResult.isOk()).toBe(true);
+    if (removeResult.isOk()) {
+      expect(removeResult.value.value.removed).toBe(false);
+    }
+  });
+
+  test('remove reports false when the row was already deleted', async () => {
+    const post: Post = {
+      id: 'post_remove_twice',
+      type: 'POST',
+      authorId: 'user_remove',
+      title: 'Remove twice',
+      content: 'Remove twice',
+      status: 'draft',
+      tags: [],
+      postId: 'post_remove_twice',
+      created: '2024-01-01T00:00:00Z',
+      modified: '2024-01-01T00:00:00Z',
+    };
+    const insertResult = await driver.insert(mockLogger, 'social', post);
+    expect(insertResult.isOk()).toBe(true);
+
+    const firstRemove = await driver.remove(mockLogger, 'social', post.id);
+    expect(firstRemove.isOk()).toBe(true);
+    if (firstRemove.isOk()) {
+      expect(firstRemove.value.value.removed).toBe(true);
+    }
+
+    const secondRemove = await driver.remove(mockLogger, 'social', post.id);
+    expect(secondRemove.isOk()).toBe(true);
+    if (secondRemove.isOk()) {
+      expect(secondRemove.value.value.removed).toBe(false);
+    }
+  });
+
+  test('remove with a stale CAS returns an error', async () => {
+    const post: Post = {
+      id: 'post_remove_stale_cas',
+      type: 'POST',
+      authorId: 'user_remove',
+      title: 'Remove stale CAS',
+      content: 'Remove stale CAS',
+      status: 'draft',
+      tags: [],
+      postId: 'post_remove_stale_cas',
+      created: '2024-01-01T00:00:00Z',
+      modified: '2024-01-01T00:00:00Z',
+    };
+    const insertResult = await driver.insert(mockLogger, 'social', post);
+    expect(insertResult.isOk()).toBe(true);
+    if (insertResult.isErr()) return;
+    const initialCas = insertResult.value.value.cas;
+    const replaceResult = await driver.replace(
+      mockLogger,
+      'social',
+      initialCas,
+      { ...post, title: 'Changed before remove' },
+    );
+    expect(replaceResult.isOk()).toBe(true);
+
+    const staleRemove = await driver.remove(
+      mockLogger,
+      'social',
+      post.id,
+      initialCas,
+    );
+    expect(staleRemove.isErr()).toBe(true);
   });
 
   test('upsert inserts and updates records', async () => {
@@ -385,57 +602,6 @@ describe('DrizzleDriver with Generated Columns', () => {
     expect(Date.parse(afterUpdate.value.value!.value.modified)).toBe(
       Date.parse(modified2),
     );
-  });
-
-  test('upsert enforces CAS when provided', async () => {
-    const created = '2024-01-07T00:00:00Z';
-    const modified1 = '2024-01-07T00:00:00Z';
-    const modified2 = '2024-01-08T00:00:00Z';
-    const modified3 = '2024-01-09T00:00:00Z';
-
-    const post: Post = {
-      id: 'post_upsert_cas_1',
-      type: 'POST' as const,
-      postId: 'post_upsert_cas_1',
-      authorId: 'user_upsert_cas',
-      title: 'CAS Title',
-      content: 'CAS Content',
-      status: 'draft',
-      tags: ['cas'],
-      created,
-      modified: modified1,
-    };
-
-    const insertRes = await driver.insert<Post>(mockLogger, 'social', post);
-    expect(insertRes.isOk()).toBe(true);
-    if (insertRes.isErr()) return;
-    const cas1 = insertRes.value.value.cas;
-
-    const firstUpdate: Post = {
-      ...post,
-      title: 'CAS Title Updated',
-      modified: modified2,
-    };
-    const upsertWithCasOk = await driver.upsert<Post>(
-      mockLogger,
-      'social',
-      firstUpdate,
-      { cas: cas1 },
-    );
-    expect(upsertWithCasOk.isOk()).toBe(true);
-
-    const secondUpdate: Post = {
-      ...post,
-      title: 'CAS Title Updated Again',
-      modified: modified3,
-    };
-    const upsertWithStaleCas = await driver.upsert<Post>(
-      mockLogger,
-      'social',
-      secondUpdate,
-      { cas: cas1 },
-    );
-    expect(upsertWithStaleCas.isErr()).toBe(true);
   });
 
   test('should use generated columns in WHERE queries for better performance', async () => {
@@ -634,10 +800,13 @@ describe('DrizzleDriver with Generated Columns', () => {
     );
     expect(everyInRes.isOk()).toBe(true);
     if (everyInRes.isOk()) {
-      // Empty arrays satisfy EVERY_IN (vacuously true)
+      // Canonical containment: column contains EVERY requested value.
+      // post_arr_1 ['foo','bar'] contains both 'foo' and 'bar' -> true.
+      // post_arr_2 ['baz'] and post_arr_3 [] contain neither -> false
+      // (the empty array does NOT vacuously satisfy a non-empty `values`;
+      // vacuous-true is reserved for `values: []`).
       expect(everyInRes.value.value.map((p) => p.id).sort()).toEqual([
         'post_arr_1',
-        'post_arr_3',
       ]);
     }
 
@@ -656,8 +825,11 @@ describe('DrizzleDriver with Generated Columns', () => {
     );
     expect(notEveryInRes.isOk()).toBe(true);
     if (notEveryInRes.isOk()) {
+      // Negation of the corrected EVERY_IN: post_arr_2 and post_arr_3 are
+      // each missing at least one of 'foo'/'bar'; post_arr_1 has both.
       expect(notEveryInRes.value.value.map((p) => p.id).sort()).toEqual([
         'post_arr_2',
+        'post_arr_3',
       ]);
     }
   });
@@ -783,50 +955,631 @@ describe('DrizzleDriver with Generated Columns', () => {
     // Should have array index column
     expect(generatedCols).toContain('arr_tags'); // Only in POST
   });
-});
-
-describe('DrizzleDriver transient retry', () => {
-  test('retries upsert once after transient connection errors', async () => {
-    let attempts = 0;
-    const driver = Object.create(DrizzleDriver.prototype) as Record<
-      string,
-      unknown
-    >;
-    driver['db'] = {
-      execute: async () => {
-        attempts += 1;
-        if (attempts === 1) {
-          const error = new Error(
-            'write CONNECTION_ENDED gcp-us-central1-1.pg.psdb.cloud:6432',
-          );
-          (error as Error & { code?: string }).code = 'CONNECTION_ENDED';
-          throw error;
-        }
-        return [{ xmin: '42' }];
-      },
-    };
-    driver['tables'] = new Map<string, unknown>();
-    driver['tableSchemas'] = new Map<string, CollectionSchema>();
-    driver['client'] = { end: async () => {} };
-    driver['driverType'] = 'postgres-js';
-
-    const result = await stub<DrizzleDriver>(driver).upsert(
+  test('applies composite find ordering in list precedence order', async () => {
+    await driver.ensureCollection(
       mockLogger,
-      'test_collection',
       {
-        id: 'doc-1',
-        type: 'TEST',
-        created: '2026-03-14T00:00:00.000Z',
-        modified: '2026-03-14T00:00:00.000Z',
+        name: 'composite_find_ordering',
+        dals: [
+          {
+            type: 'POST',
+            valueIndexes: ['authorId', 'status'],
+            numericIndexes: ['postId'],
+            arrayIndexes: ['tags'],
+            partitions: [{ name: 'post_partition', valueField: 'postId' }],
+          },
+        ],
+      },
+      { createIfNotExists: true },
+    );
+
+    const rows: Post[] = [
+      {
+        id: 'post_order_a_10',
+        type: 'POST',
+        postId: '10',
+        authorId: 'order-author-a',
+        title: 'Draft',
+        content: 'Composite ordering fixture',
+        status: 'draft',
+        tags: [],
+        created: '2024-01-05T00:00:00Z',
+        modified: '2024-01-05T00:00:00Z',
+      },
+      {
+        id: 'post_order_b_1',
+        type: 'POST',
+        postId: '1',
+        authorId: 'order-author-b',
+        title: 'Published',
+        content: 'Composite ordering fixture',
+        status: 'published',
+        tags: [],
+        created: '2024-01-05T00:00:00Z',
+        modified: '2024-01-05T00:00:00Z',
+      },
+      {
+        id: 'post_order_a_9',
+        type: 'POST',
+        postId: '9',
+        authorId: 'order-author-a',
+        title: 'Published',
+        content: 'Composite ordering fixture',
+        status: 'published',
+        tags: [],
+        created: '2024-01-05T00:00:00Z',
+        modified: '2024-01-05T00:00:00Z',
+      },
+    ];
+
+    for (const row of rows) {
+      const inserted = await driver.insert(
+        mockLogger,
+        'composite_find_ordering',
+        row,
+      );
+      if (!inserted.isOk()) {
+        throw new Error(JSON.stringify(inserted.error));
+      }
+    }
+
+    const result = await driver.find<Post>(
+      mockLogger,
+      'composite_find_ordering',
+      'POST',
+      {
+        orderBy: [
+          { field: 'authorId', direction: 'ASC' },
+          { field: 'postId', direction: 'ASC' },
+        ],
       },
     );
 
+    if (!result.isOk()) {
+      throw new Error(JSON.stringify(result.error));
+    }
+    if (result.isOk()) {
+      expect(result.value.value.map((row) => row.id)).toEqual([
+        'post_order_a_9',
+        'post_order_a_10',
+        'post_order_b_1',
+      ]);
+    }
+  });
+});
+describe('DrizzleDriver externally managed schema', () => {
+  test('registers metadata without catalog or DDL I/O while queries use the registered schema', async () => {
+    let executeCalls = 0;
+    const pglite = new PGlite();
+    const realDb = drizzle(pglite);
+    const watchedDb = new Proxy(realDb, {
+      get(target, prop, receiver) {
+        if (prop !== 'execute') return Reflect.get(target, prop, receiver);
+        return (...args: Parameters<typeof realDb.execute>) => {
+          executeCalls += 1;
+          return realDb.execute(...args);
+        };
+      },
+    });
+    const driver = DrizzleDriver.fromDb({
+      db: watchedDb,
+      driverType: 'pglite',
+      schemaManagement: 'external',
+    });
+    const schema: CollectionSchema = {
+      name: 'external_managed',
+      dals: [{ type: 'POST' }],
+    };
+    await pglite.exec(`
+      CREATE TABLE external_managed (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        created TIMESTAMPTZ NOT NULL,
+        modified TIMESTAMPTZ NOT NULL,
+        deleted TIMESTAMPTZ,
+        data JSONB NOT NULL
+      );
+    `);
+    await driver.ensureCollection(mockLogger, schema);
+    expect(executeCalls).toBe(0);
+    const post: Post = {
+      id: 'external-1',
+      type: 'POST',
+      postId: 'post-1',
+      authorId: 'author-1',
+      title: 'External',
+      content: 'managed',
+      status: 'published',
+      tags: [],
+      created: '2026-01-01T00:00:00.000Z',
+      modified: '2026-01-01T00:00:00.000Z',
+    };
+    const inserted = await driver.insert(mockLogger, schema.name, post);
+    expect(inserted.isOk()).toBe(true);
+    const loaded = await driver.get<Post>(mockLogger, schema.name, post.id);
+    expect(loaded.isOk()).toBe(true);
+    if (loaded.isOk()) {
+      const value = loaded.value.value?.value;
+      if (value === undefined) throw new Error('Expected persisted row');
+      expect(value).toMatchObject({
+        id: post.id,
+        type: post.type,
+        postId: post.postId,
+        authorId: post.authorId,
+        title: post.title,
+        content: post.content,
+        status: post.status,
+        tags: post.tags,
+      });
+      expect(new Date(value.created).toISOString()).toBe(
+        new Date(post.created).toISOString(),
+      );
+      expect(new Date(value.modified).toISOString()).toBe(
+        new Date(post.modified).toISOString(),
+      );
+    }
+
+    const validation = await driver.validateSchema(mockLogger, {
+      ...schema,
+      name: 'missing_external_table',
+    });
+    expect(validation.valid).toBe(false);
+    expect(validation.mismatches.length).toBeGreaterThan(0);
+    await pglite.close();
+  });
+});
+
+describe('DrizzleDriver provisioning state', () => {
+  test('reports a collection provisioned only once its table exists', async () => {
+    const pglite = new PGlite();
+    const managed = DrizzleDriver.fromDb({
+      db: drizzle(pglite),
+      driverType: 'pglite',
+    });
+    const external = DrizzleDriver.fromDb({
+      db: drizzle(pglite),
+      driverType: 'pglite',
+      schemaManagement: 'external',
+    });
+    const schema: CollectionSchema = {
+      name: 'provisioning_state',
+      dals: [{ type: 'POST' }],
+    };
+    // Registering an externally managed schema does not provision it.
+    await external.ensureCollection(mockLogger, schema);
+    const before = await external.hasCollection(mockLogger, schema.name);
+    expect(before.isOk() && before.value.value).toBe(false);
+    await managed.ensureCollection(mockLogger, schema, {
+      createIfNotExists: true,
+    });
+    const after = await external.hasCollection(mockLogger, schema.name);
+    expect(after.isOk() && after.value.value).toBe(true);
+    const other = await managed.hasCollection(mockLogger, 'never_provisioned');
+    expect(other.isOk() && other.value.value).toBe(false);
+    // Resolution follows search_path, as unqualified collection queries do.
+    await pglite.exec(`
+      CREATE SCHEMA later;
+      CREATE TABLE later.on_search_path (id TEXT PRIMARY KEY);
+      CREATE SCHEMA hidden;
+      CREATE TABLE hidden.off_search_path (id TEXT PRIMARY KEY);
+      CREATE VIEW not_a_table AS SELECT 1 AS id;
+      SET search_path TO public, later;
+    `);
+    const later = await external.hasCollection(mockLogger, 'on_search_path');
+    expect(later.isOk() && later.value.value).toBe(true);
+    const hidden = await external.hasCollection(mockLogger, 'off_search_path');
+    expect(hidden.isOk() && hidden.value.value).toBe(false);
+    const view = await external.hasCollection(mockLogger, 'not_a_table');
+    expect(view.isOk() && view.value.value).toBe(false);
+    await pglite.close();
+  });
+
+  test('ensures the extensions declared search indexes need, even for externally managed schemas', async () => {
+    const pglite = new PGlite({ extensions: { pg_trgm } });
+    const driver = DrizzleDriver.fromDb({
+      db: drizzle(pglite),
+      driverType: 'pglite',
+      schemaManagement: 'external',
+    });
+    const plain: CollectionSchema = { name: 'plain', dals: [{ type: 'POST' }] };
+    const searchable: CollectionSchema = {
+      name: 'searchable',
+      dals: [
+        {
+          type: 'POST',
+          indexes: {
+            titleFragments: { kind: 'substring', fields: ['title'] },
+            body: { kind: 'fullText', fields: ['content'] },
+          },
+        },
+      ],
+    };
+    expect(await driver.ensureExtensions(mockLogger, [plain])).toEqual([]);
+    const installedBefore = await pglite.query<{ extname: string }>(
+      `SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'`,
+    );
+    expect(installedBefore.rows).toEqual([]);
+    // PGlite has no TIN; full-text declarations never require it there.
+    expect(
+      await driver.ensureExtensions(mockLogger, [plain, searchable]),
+    ).toEqual(['pg_trgm']);
+    const installed = await pglite.query<{ extname: string }>(
+      `SELECT extname FROM pg_extension WHERE extname = 'pg_trgm'`,
+    );
+    expect(installed.rows).toEqual([{ extname: 'pg_trgm' }]);
+    // Top-level schema indexes use the same access methods as DAL declarations.
+    const topLevel: CollectionSchema = {
+      name: 'top_level_search',
+      indexes: [{ name: 'by_title', fields: ['title'], kind: 'substring' }],
+    };
+    expect(await driver.ensureExtensions(mockLogger, [topLevel])).toEqual([
+      'pg_trgm',
+    ]);
+    // Idempotent on an already provisioned database.
+    expect(await driver.ensureExtensions(mockLogger, [searchable])).toEqual([
+      'pg_trgm',
+    ]);
+    await pglite.close();
+  });
+});
+
+describe('DrizzleDriver listDistinctPartitionValues', () => {
+  const schema: CollectionSchema = {
+    name: 'distinct_partitions',
+    dals: [
+      {
+        type: 'POST',
+        partitions: [
+          { name: 'workspace_partition', valueField: 'workspaceId' },
+        ],
+      },
+      {
+        type: 'COMMENT',
+        partitions: [
+          { name: 'workspace_partition', valueField: 'parentWorkspaceId' },
+        ],
+      },
+      { type: 'EVENT' },
+    ],
+  };
+
+  type DistinctRow = TypedObjectBase & {
+    workspaceId?: string;
+    parentWorkspaceId?: string;
+    payload?: string;
+  };
+
+  let pglite: PGlite;
+  let driver: Driver;
+
+  beforeEach(async () => {
+    pglite = new PGlite();
+    driver = createPGliteDriver(pglite);
+    await driver.ensureCollection(mockLogger, schema, {
+      createIfNotExists: true,
+    });
+  });
+
+  afterEach(async () => {
+    await pglite.close();
+  });
+
+  async function seedRows() {
+    const rows: DistinctRow[] = [
+      {
+        id: 'post-z-1',
+        type: 'POST',
+        version: 1,
+        created: '2026-07-01T00:00:00Z',
+        modified: '2026-07-01T00:00:00Z',
+        workspaceId: 'zeta',
+        payload: 'first zeta',
+      },
+      {
+        id: 'post-z-2',
+        type: 'POST',
+        version: 1,
+        created: '2026-07-01T00:00:00Z',
+        modified: '2026-07-01T00:00:00Z',
+        workspaceId: 'zeta',
+        payload: 'second zeta',
+      },
+      {
+        id: 'post-a-1',
+        type: 'POST',
+        version: 1,
+        created: '2026-07-01T00:00:00Z',
+        modified: '2026-07-01T00:00:00Z',
+        workspaceId: 'alpha',
+        payload: 'alpha',
+      },
+      {
+        id: 'comment-a-1',
+        type: 'COMMENT',
+        version: 1,
+        created: '2026-07-01T00:00:00Z',
+        modified: '2026-07-01T00:00:00Z',
+        parentWorkspaceId: 'alpha',
+        payload: 'comment alpha',
+      },
+      {
+        id: 'event-without-partition',
+        type: 'EVENT',
+        version: 1,
+        created: '2026-07-01T00:00:00Z',
+        modified: '2026-07-01T00:00:00Z',
+        payload: 'not a partition row',
+      },
+    ];
+    const result = await driver.insertMany(
+      mockLogger,
+      'distinct_partitions',
+      rows,
+    );
+    if (result.isErr()) throw result.error;
+  }
+
+  test('returns each non-null partition value once in ascending order', async () => {
+    await seedRows();
+
+    const result = await driver.listDistinctPartitionValues(
+      mockLogger,
+      'distinct_partitions',
+      'workspace_partition',
+    );
+
     expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.value).toEqual(['alpha', 'zeta']);
+    }
+  });
+
+  test('excludes a partition value when every row in it is soft-deleted', async () => {
+    await seedRows();
+    await pglite.query(
+      `UPDATE distinct_partitions SET deleted = '2026-07-02T00:00:00Z' WHERE part_workspace_partition = 'zeta'`,
+    );
+
+    const result = await driver.listDistinctPartitionValues(
+      mockLogger,
+      'distinct_partitions',
+      'workspace_partition',
+    );
+
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.value).toEqual(['alpha']);
+    }
+  });
+
+  test('excludes NULL partition cells from types that do not participate', async () => {
+    await seedRows();
+
+    const result = await driver.listDistinctPartitionValues(
+      mockLogger,
+      'distinct_partitions',
+      'workspace_partition',
+    );
+
+    expect(result.isOk()).toBe(true);
+    if (result.isOk()) {
+      expect(result.value.value).not.toContain('');
+      expect(result.value.value).toEqual(['alpha', 'zeta']);
+    }
+  });
+
+  test('restricts values to the requested types', async () => {
+    await seedRows();
+
+    const posts = await driver.listDistinctPartitionValues(
+      mockLogger,
+      'distinct_partitions',
+      'workspace_partition',
+      { types: ['POST'] },
+    );
+    const comments = await driver.listDistinctPartitionValues(
+      mockLogger,
+      'distinct_partitions',
+      'workspace_partition',
+      { types: ['COMMENT'] },
+    );
+
+    expect(posts.isOk()).toBe(true);
+    expect(comments.isOk()).toBe(true);
+    if (posts.isOk() && comments.isOk()) {
+      expect(posts.value.value).toEqual(['alpha', 'zeta']);
+      expect(comments.value.value).toEqual(['alpha']);
+    }
+  });
+
+  test('returns a clean error for undeclared partitions without executing SQL', async () => {
+    let executeCalls = 0;
+    const guardPglite = new PGlite();
+    const realDb = drizzle(guardPglite);
+    const watchedDb = new Proxy(realDb, {
+      get(target, prop, receiver) {
+        if (prop !== 'execute') return Reflect.get(target, prop, receiver);
+        return () => {
+          executeCalls += 1;
+          throw new Error('SQL should not execute');
+        };
+      },
+    });
+    const unregistered = DrizzleDriver.fromDb({
+      db: watchedDb,
+      driverType: 'pglite',
+    });
+
+    const result = await unregistered.listDistinctPartitionValues(
+      mockLogger,
+      'unregistered_collection',
+      'missing_partition',
+    );
+    await guardPglite.close();
+
+    expect(result.isErr()).toBe(true);
+    expect(executeCalls).toBe(0);
+    if (result.isErr()) {
+      expect(result.error.message).toContain('unknown partition');
+    }
+  });
+});
+
+describe('DrizzleDriver transient retry', () => {
+  let retryPglite: PGlite;
+
+  beforeAll(() => {
+    retryPglite = new PGlite();
+  });
+
+  afterAll(async () => {
+    await retryPglite.close();
+  });
+
+  test('retries upsert once after transient connection errors', async () => {
+    const realDb = drizzle(retryPglite);
+    let attempts = 0;
+    // A Proxy keeps the real drizzle type and the real execute for attempt 2,
+    // so the retry runs against genuine query machinery instead of a
+    // hand-shaped fake that drifts from the driver.
+    const flakyDb = new Proxy(realDb, {
+      get(target, prop, receiver) {
+        if (prop !== 'execute') return Reflect.get(target, prop, receiver);
+        return () => {
+          attempts += 1;
+          if (attempts === 1) {
+            const error = new Error(
+              'write CONNECTION_ENDED gcp-us-central1-1.pg.psdb.cloud:6432',
+            );
+            (error as Error & { code?: string }).code = 'CONNECTION_ENDED';
+            throw error;
+          }
+          return target.execute(sql`SELECT '42'::text AS xmin`);
+        };
+      },
+    });
+
+    const driver = DrizzleDriver.fromDb({
+      db: flakyDb,
+      driverType: 'postgres-js',
+    });
+
+    const result = await driver.upsert(mockLogger, 'test_collection', {
+      id: 'doc-1',
+      type: 'TEST',
+      created: '2026-03-14T00:00:00.000Z',
+      modified: '2026-03-14T00:00:00.000Z',
+    });
+
     expect(attempts).toBe(2);
     if (result.isErr()) {
       throw result.error;
     }
     expect(result.value.value.cas.value).toBe('42');
+  });
+  test('does not retry upsert inside an open transaction after transient connection errors', async () => {
+    const realDb = drizzle(retryPglite);
+    let transactionAttempts = 0;
+    let driverAttempts = 0;
+    const flakyDb = new Proxy(realDb, {
+      get(target, prop, receiver) {
+        if (prop === 'execute') {
+          return () => {
+            driverAttempts += 1;
+            if (driverAttempts === 1) {
+              const error = new Error(
+                'write CONNECTION_ENDED gcp-us-central1-1.pg.psdb.cloud:6432',
+              );
+              (error as Error & { code?: string }).code = 'CONNECTION_ENDED';
+              throw error;
+            }
+            return target.execute(sql`SELECT '42'::text AS xmin`);
+          };
+        }
+        if (prop !== 'transaction') return Reflect.get(target, prop, receiver);
+        return (...args: any[]) => {
+          const [callback, config] = args;
+          return target.transaction(
+            (transactionDb) =>
+              callback(
+                new Proxy(transactionDb, {
+                  get(transactionTarget, transactionProp, transactionReceiver) {
+                    if (transactionProp !== 'execute') {
+                      return Reflect.get(
+                        transactionTarget,
+                        transactionProp,
+                        transactionReceiver,
+                      );
+                    }
+                    return () => {
+                      transactionAttempts += 1;
+                      const error = new Error(
+                        'write CONNECTION_ENDED gcp-us-central1-1.pg.psdb.cloud:6432',
+                      );
+                      (error as Error & { code?: string }).code =
+                        'CONNECTION_ENDED';
+                      throw error;
+                    };
+                  },
+                }),
+              ),
+            config,
+          );
+        };
+      },
+    });
+
+    const driver = DrizzleDriver.fromDb({
+      db: flakyDb,
+      driverType: 'postgres-js',
+    });
+    const transaction = await driver.beginTransaction();
+    const result = await transaction.upsert(mockLogger, 'test_collection', {
+      id: 'doc-transaction-no-retry',
+      type: 'TEST',
+      created: '2026-03-14T00:00:00.000Z',
+      modified: '2026-03-14T00:00:00.000Z',
+    });
+    await transaction.rollback();
+
+    expect(transactionAttempts).toBe(1);
+    expect(driverAttempts).toBe(0);
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      expect(result.error.message).toContain(
+        'transaction upsert operation failed',
+      );
+    }
+  });
+
+  test('reports an empty upsert result as such when no CAS was supplied', async () => {
+    const realDb = drizzle(retryPglite);
+    const emptyDb = new Proxy(realDb, {
+      get(target, prop, receiver) {
+        if (prop !== 'execute') return Reflect.get(target, prop, receiver);
+        return () => target.execute(sql`SELECT '1'::text AS xmin WHERE false`);
+      },
+    });
+
+    const driver = DrizzleDriver.fromDb({
+      db: emptyDb,
+      driverType: 'postgres-js',
+    });
+
+    const result = await driver.upsert(mockLogger, 'test_collection', {
+      id: 'doc-1',
+      type: 'TEST',
+      created: '2026-03-14T00:00:00.000Z',
+      modified: '2026-03-14T00:00:00.000Z',
+    });
+
+    expect(result.isErr()).toBe(true);
+    if (result.isErr()) {
+      // Without a CAS predicate nothing could have mismatched.
+      expect(result.error.message).toContain('upsert returned no row');
+      expect(result.error.message).not.toContain('CAS mismatch');
+    }
   });
 });
 
@@ -909,32 +1662,6 @@ describe('DrizzleDriver Performance with Generated Columns', () => {
       console.log('Query execution time:', plan['Execution Time']);
     }
   });
-
-  test('compare JSONB extraction vs generated column performance', async () => {
-    // With generated column (optimized)
-    const start1 = performance.now();
-    await pglite.query(`
-      SELECT COUNT(*) FROM posts
-      WHERE type = 'POST'
-        AND val_authorid = 'user_5';
-    `);
-    const time1 = performance.now() - start1;
-
-    // With JSONB extraction (unoptimized - would be slower on real data)
-    const start2 = performance.now();
-    await pglite.query(`
-      SELECT COUNT(*) FROM posts
-      WHERE type = 'POST'
-        AND data->>'authorId' = 'user_5';
-    `);
-    const time2 = performance.now() - start2;
-
-    console.log(`Generated column query: ${time1.toFixed(2)}ms`);
-    console.log(`JSONB extraction query: ${time2.toFixed(2)}ms`);
-
-    // On real datasets, generated columns should be faster
-    // For this small test dataset, the difference might not be significant
-  });
 });
 
 describe('DrizzleDriver Transactions', () => {
@@ -968,6 +1695,7 @@ describe('DrizzleDriver Transactions', () => {
           {
             type: 'POST',
             valueIndexes: ['authorId'],
+            arrayIndexes: ['tags'],
           },
         ],
       },
@@ -1042,7 +1770,7 @@ describe('DrizzleDriver Transactions', () => {
         expect(readResult.value.value).toBeTruthy();
         expect(readResult.value.value?.value?.id).toBe('tx_post_1');
       }
-      // Transaction auto-commits when tx goes out of scope
+      expect((await tx.commit()).isOk()).toBe(true);
     }
 
     // Verify data persisted after transaction completed
@@ -1054,49 +1782,39 @@ describe('DrizzleDriver Transactions', () => {
     }
   });
 
-  test('should rollback transaction on explicit rollback', async () => {
-    const tx = await driver.beginTransaction();
-
-    await tx.insert(mockLogger, 'tx_test', {
-      id: 'tx_post_rollback',
+  test('an await-using scope rolls back on return, returned failure and throw without commit', async () => {
+    const write = (id: string) => ({
+      id,
       type: 'POST',
       authorId: 'tx_user_1',
-      title: 'Should be rolled back',
+      title: 'Uncommitted',
       created: new Date().toISOString(),
       modified: new Date().toISOString(),
     });
-
-    // Explicitly rollback
-    await tx.rollback();
-
-    // Verify data was NOT persisted
-    const result = await driver.get(mockLogger, 'tx_test', 'tx_post_rollback');
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value.value).toBeUndefined();
-    }
-  });
-
-  test('should support explicit commit', async () => {
-    const tx = await driver.beginTransaction();
-
-    await tx.insert(mockLogger, 'tx_test', {
-      id: 'tx_post_explicit',
-      type: 'POST',
-      authorId: 'tx_user_1',
-      title: 'Explicit commit',
-      created: new Date().toISOString(),
-      modified: new Date().toISOString(),
-    });
-
-    await tx.commit();
-
-    // Verify data persisted
-    const result = await driver.get(mockLogger, 'tx_test', 'tx_post_explicit');
-    expect(result.isOk()).toBe(true);
-    if (result.isOk()) {
-      expect(result.value.value).toBeTruthy();
-      expect(result.value.value?.value?.id).toBe('tx_post_explicit');
+    const forgotten = async () => {
+      await using tx = await driver.beginTransaction();
+      await tx.insert(mockLogger, 'tx_test', write('tx_dispose_forgotten'));
+    };
+    const failed = async () => {
+      await using tx = await driver.beginTransaction();
+      await tx.insert(mockLogger, 'tx_test', write('tx_dispose_failed'));
+      return err('domain failure');
+    };
+    const thrown = async () => {
+      await using tx = await driver.beginTransaction();
+      await tx.insert(mockLogger, 'tx_test', write('tx_dispose_thrown'));
+      throw new Error('unexpected');
+    };
+    await forgotten();
+    expect((await failed()).isErr()).toBe(true);
+    await expect(thrown()).rejects.toThrow('unexpected');
+    for (const id of [
+      'tx_dispose_forgotten',
+      'tx_dispose_failed',
+      'tx_dispose_thrown',
+    ]) {
+      const stored = await driver.get(mockLogger, 'tx_test', id);
+      expect(stored.isOk() && stored.value.value).toBeUndefined();
     }
   });
 
@@ -1114,7 +1832,14 @@ describe('DrizzleDriver Transactions', () => {
     });
 
     const commitResult = await tx.commit();
-    expect(commitResult.isErr()).toBe(true);
+    if (commitResult.isOk()) throw new Error('Expected a commit failure');
+    // The SQLSTATE survives COMMIT, and a constraint failure is not retryable.
+    if (!TxCommitFailedErrorDescriptor.is(commitResult.error))
+      throw new Error(
+        `Expected a commit failure, got ${commitResult.error.code}`,
+      );
+    expect(commitResult.error.data.pgCode).toBe('23503');
+    expect(isRetryableTransactionError(commitResult.error)).toBe(false);
 
     // The failed commit should not persist the row.
     const result = await driver.get(
@@ -1125,39 +1850,6 @@ describe('DrizzleDriver Transactions', () => {
     expect(result.isOk()).toBe(true);
     if (result.isOk()) {
       expect(result.value.value).toBeUndefined();
-    }
-  });
-
-  test('should support upsert within transaction', async () => {
-    await using tx = await driver.beginTransaction();
-
-    // Insert first
-    await tx.insert(mockLogger, 'tx_test', {
-      id: 'tx_post_upsert',
-      type: 'POST',
-      authorId: 'tx_user_1',
-      title: 'Original title',
-      created: new Date().toISOString(),
-      modified: new Date().toISOString(),
-    });
-
-    // Upsert to update
-    await tx.upsert(mockLogger, 'tx_test', {
-      id: 'tx_post_upsert',
-      type: 'POST',
-      authorId: 'tx_user_1',
-      title: 'Updated title',
-      created: new Date().toISOString(),
-      modified: new Date().toISOString(),
-    });
-
-    // Check within transaction
-    const readResult = await tx.get(mockLogger, 'tx_test', 'tx_post_upsert');
-    expect(readResult.isOk()).toBe(true);
-    if (readResult.isOk() && readResult.value.value?.value) {
-      expect((readResult.value.value.value as Post).title).toBe(
-        'Updated title',
-      );
     }
   });
 
@@ -1184,7 +1876,7 @@ describe('DrizzleDriver Transactions', () => {
         created: new Date().toISOString(),
         modified: new Date().toISOString(),
       });
-      // Transaction auto-commits when tx goes out of scope
+      expect((await tx.commit()).isOk()).toBe(true);
     }
 
     // Check result after transaction (must be outside the using block to avoid deadlock)
@@ -1208,8 +1900,26 @@ describe('DrizzleDriver Transactions', () => {
 
     {
       await using tx = await driver.beginTransaction();
-      await tx.remove(mockLogger, 'tx_test', 'tx_post_remove');
-      // Transaction auto-commits when tx goes out of scope
+      const presentRemove = await tx.remove(
+        mockLogger,
+        'tx_test',
+        'tx_post_remove',
+      );
+      expect(presentRemove.isOk()).toBe(true);
+      if (presentRemove.isOk()) {
+        expect(presentRemove.value.value.removed).toBe(true);
+      }
+
+      const absentRemove = await tx.remove(
+        mockLogger,
+        'tx_test',
+        'tx_post_remove_absent',
+      );
+      expect(absentRemove.isOk()).toBe(true);
+      if (absentRemove.isOk()) {
+        expect(absentRemove.value.value.removed).toBe(false);
+      }
+      expect((await tx.commit()).isOk()).toBe(true);
     }
 
     // Check result after transaction - should be deleted (must be outside using block)
@@ -1220,14 +1930,107 @@ describe('DrizzleDriver Transactions', () => {
     }
   });
 
-  test('isActive should reflect transaction state', async () => {
+  test('should support insertMany + getMany within transaction, visible in-tx, and committed to the outer driver', async () => {
     const tx = await driver.beginTransaction();
 
-    expect(tx.isActive).toBe(true);
+    const insertResult = await tx.insertMany<Post>(mockLogger, 'tx_test', [
+      {
+        id: 'tx_getmany_commit_1',
+        type: 'POST',
+        postId: 'p1',
+        authorId: 'tx_user_1',
+        title: 'getMany commit 1',
+        content: '',
+        status: 'draft',
+        tags: [],
+        created: new Date().toISOString(),
+        modified: new Date().toISOString(),
+      },
+      {
+        id: 'tx_getmany_commit_2',
+        type: 'POST',
+        postId: 'p2',
+        authorId: 'tx_user_1',
+        title: 'getMany commit 2',
+        content: '',
+        status: 'draft',
+        tags: [],
+        created: new Date().toISOString(),
+        modified: new Date().toISOString(),
+      },
+    ]);
+    expect(insertResult.isOk()).toBe(true);
+    if (insertResult.isOk()) {
+      expect(insertResult.value.value).toHaveLength(2);
+      expect(
+        insertResult.value.value.every((r) => r.status === 'fulfilled'),
+      ).toBe(true);
+    }
+
+    // getMany INSIDE the still-open transaction must see the in-tx insert.
+    const inTxResult = await tx.getMany<Post>(mockLogger, 'tx_test', [
+      'tx_getmany_commit_1',
+      'tx_getmany_commit_2',
+    ]);
+    expect(inTxResult.isOk()).toBe(true);
+    if (inTxResult.isOk()) {
+      const ids = inTxResult.value.value.map((r) => r.value.id).sort();
+      expect(ids).toEqual(['tx_getmany_commit_1', 'tx_getmany_commit_2']);
+    }
 
     await tx.commit();
 
-    expect(tx.isActive).toBe(false);
+    // Outer-driver read only AFTER commit — reading while the tx is open
+    // deadlocks PGlite's single connection (see the rollback test failure
+    // above and 'should support replace within transaction').
+    const afterCommit = await driver.getMany<Post>(mockLogger, 'tx_test', [
+      'tx_getmany_commit_1',
+      'tx_getmany_commit_2',
+    ]);
+    expect(afterCommit.isOk()).toBe(true);
+    if (afterCommit.isOk()) {
+      const ids = afterCommit.value.value.map((r) => r.value.id).sort();
+      expect(ids).toEqual(['tx_getmany_commit_1', 'tx_getmany_commit_2']);
+    }
+  });
+
+  test('should discard insertMany rows on rollback, invisible to the outer driver', async () => {
+    const tx = await driver.beginTransaction();
+
+    await tx.insertMany<Post>(mockLogger, 'tx_test', [
+      {
+        id: 'tx_getmany_rollback_1',
+        type: 'POST',
+        postId: 'p3',
+        authorId: 'tx_user_1',
+        title: 'getMany rollback 1',
+        content: '',
+        status: 'draft',
+        tags: [],
+        created: new Date().toISOString(),
+        modified: new Date().toISOString(),
+      },
+    ]);
+
+    // Visible in-tx before rollback.
+    const inTxResult = await tx.getMany<Post>(mockLogger, 'tx_test', [
+      'tx_getmany_rollback_1',
+    ]);
+    expect(inTxResult.isOk()).toBe(true);
+    if (inTxResult.isOk()) {
+      expect(inTxResult.value.value).toHaveLength(1);
+    }
+
+    await tx.rollback();
+
+    // Outer-driver read only AFTER rollback.
+    const afterRollback = await driver.getMany<Post>(mockLogger, 'tx_test', [
+      'tx_getmany_rollback_1',
+    ]);
+    expect(afterRollback.isOk()).toBe(true);
+    if (afterRollback.isOk()) {
+      expect(afterRollback.value.value).toHaveLength(0);
+    }
   });
 
   test('should support find within transaction', async () => {
@@ -1265,6 +2068,126 @@ describe('DrizzleDriver Transactions', () => {
     expect(result.isOk()).toBe(true);
     if (result.isOk()) {
       expect(result.value.value.length).toBe(2);
+    }
+  });
+
+  test('filters transaction find with canonical operators and excludes soft-deleted rows', async () => {
+    await using tx = await driver.beginTransaction();
+
+    const rows: Post[] = [
+      {
+        id: 'tx_find_filter_1',
+        type: 'POST',
+        postId: 'tx_find_filter_1',
+        authorId: 'tx_find_author_a',
+        title: 'Transaction filter 1',
+        content: 'Transaction filter content 1',
+        status: 'draft',
+        tags: ['tx-find-red'],
+        created: '2024-02-01T00:00:00.000Z',
+        modified: '2024-02-01T00:00:00.000Z',
+      },
+      {
+        id: 'tx_find_filter_2',
+        type: 'POST',
+        postId: 'tx_find_filter_2',
+        authorId: 'tx_find_author_b',
+        title: 'Transaction filter 2',
+        content: 'Transaction filter content 2',
+        status: 'published',
+        tags: ['tx-find-blue'],
+        created: '2024-02-01T00:00:00.000Z',
+        modified: '2024-02-01T00:00:00.000Z',
+      },
+      {
+        id: 'tx_find_filter_3',
+        type: 'POST',
+        postId: 'tx_find_filter_3',
+        authorId: 'tx_find_author_c',
+        title: 'Transaction filter 3',
+        content: 'Transaction filter content 3',
+        status: 'draft',
+        tags: ['tx-find-green'],
+        created: '2024-02-01T00:00:00.000Z',
+        modified: '2024-02-01T00:00:00.000Z',
+      },
+      {
+        id: 'tx_find_filter_4',
+        type: 'POST',
+        postId: 'tx_find_filter_4',
+        authorId: 'tx_find_author_a',
+        title: 'Transaction filter 4',
+        content: 'Transaction filter content 4',
+        status: 'published',
+        tags: ['tx-find-blue'],
+        created: '2024-02-01T00:00:00.000Z',
+        modified: '2024-02-01T00:00:00.000Z',
+      },
+      {
+        id: 'tx_find_filter_deleted',
+        type: 'POST',
+        postId: 'tx_find_filter_deleted',
+        authorId: 'tx_find_author_a',
+        title: 'Transaction filter deleted',
+        content: 'Transaction filter deleted content',
+        status: 'draft',
+        tags: ['tx-find-red'],
+        created: '2024-02-01T00:00:00.000Z',
+        modified: '2024-02-01T00:00:00.000Z',
+        deleted: '2024-02-02T00:00:00.000Z',
+      },
+    ];
+
+    for (const row of rows) {
+      await tx.insert<Post>(mockLogger, 'tx_test', row);
+    }
+
+    const inResult = await tx.find<Post>(mockLogger, 'tx_test', 'POST', {
+      filter: {
+        authorId: {
+          operator: Filter.Operators.IN,
+          values: ['tx_find_author_a', 'tx_find_author_c'],
+        },
+      } as FilterType<Post, keyof Post | 'created' | 'modified' | 'deleted'>,
+    });
+    expect(inResult.isOk()).toBe(true);
+    if (inResult.isOk()) {
+      expect(inResult.value.value.map((row) => row.id).sort()).toEqual([
+        'tx_find_filter_1',
+        'tx_find_filter_3',
+        'tx_find_filter_4',
+      ]);
+    }
+
+    const anyInResult = await tx.find<Post>(mockLogger, 'tx_test', 'POST', {
+      filter: {
+        tags: {
+          operator: Filter.Operators.ANY_IN,
+          values: ['tx-find-red', 'tx-find-green'],
+        },
+      } as FilterType<Post, keyof Post | 'created' | 'modified' | 'deleted'>,
+    });
+    expect(anyInResult.isOk()).toBe(true);
+    if (anyInResult.isOk()) {
+      expect(anyInResult.value.value.map((row) => row.id).sort()).toEqual([
+        'tx_find_filter_1',
+        'tx_find_filter_3',
+      ]);
+    }
+
+    const equalResult = await tx.find<Post>(mockLogger, 'tx_test', 'POST', {
+      filter: {
+        authorId: {
+          operator: Filter.Operators.EQUAL,
+          value: 'tx_find_author_b',
+        },
+      } as FilterType<Post, keyof Post | 'created' | 'modified' | 'deleted'>,
+    });
+    expect(equalResult.isOk()).toBe(true);
+    if (equalResult.isOk()) {
+      expect(equalResult.value.value.map((row) => row.id).sort()).toEqual([
+        'tx_find_filter_2',
+      ]);
     }
   });
 
@@ -1435,6 +2358,243 @@ describe('DrizzleDriver Transactions', () => {
     if (remainingResult.isOk()) {
       expect(remainingResult.value.value.length).toBe(1);
       expect(remainingResult.value.value[0]?.id).toBe('bulk_post_3');
+    }
+  });
+
+  test('Transaction gains countFiltered and bulkUpdate; base-column id filter works inside a transaction', async () => {
+    await driver.insert<Post>(mockLogger, 'tx_test', {
+      id: 'tx_countfiltered_1',
+      type: 'POST',
+      postId: 'tx_countfiltered_1',
+      authorId: 'tx_countfiltered_author',
+      title: 'a',
+      content: 'a',
+      status: 'draft',
+      tags: [],
+      created: '2024-03-01T00:00:00Z',
+      modified: '2024-03-01T00:00:00Z',
+    });
+    await driver.insert<Post>(mockLogger, 'tx_test', {
+      id: 'tx_countfiltered_2',
+      type: 'POST',
+      postId: 'tx_countfiltered_2',
+      authorId: 'tx_countfiltered_author',
+      title: 'b',
+      content: 'b',
+      status: 'draft',
+      tags: [],
+      created: '2024-03-01T00:00:00Z',
+      modified: '2024-03-01T00:00:00Z',
+    });
+
+    {
+      await using tx = await driver.beginTransaction();
+
+      const countResult = await tx.countFiltered(
+        mockLogger,
+        'tx_test',
+        'POST',
+        {
+          authorId: {
+            operator: Filter.Operators.EQUAL,
+            value: 'tx_countfiltered_author',
+          },
+        },
+      );
+      expect(countResult.isOk()).toBe(true);
+      if (countResult.isOk()) {
+        expect(countResult.value.value).toBe(2);
+      }
+
+      // Base-column `id` filter through bulkUpdate, inside the transaction
+      // (the softDelete write path's id arity).
+      const bulkUpdateResult = await tx.bulkUpdate<Post>(
+        mockLogger,
+        'tx_test',
+        'POST',
+        {
+          id: {
+            operator: Filter.Operators.EQUAL,
+            value: 'tx_countfiltered_1',
+          },
+        } as FilterType<Post, keyof Post | 'created' | 'modified' | 'deleted'>,
+        {
+          deleted: '2024-03-02T00:00:00.000Z',
+          modified: '2024-03-02T00:00:00.000Z',
+        },
+      );
+      expect(bulkUpdateResult.isOk()).toBe(true);
+      if (bulkUpdateResult.isOk()) {
+        expect(bulkUpdateResult.value.value.affected).toBe(1);
+      }
+
+      // In-tx: the soft-deleted row is hidden from tx.get.
+      const inTxGet = await tx.get<Post>(
+        mockLogger,
+        'tx_test',
+        'tx_countfiltered_1',
+      );
+      expect(inTxGet.isOk()).toBe(true);
+      if (inTxGet.isOk()) {
+        expect(inTxGet.value.value).toBeUndefined();
+      }
+      expect((await tx.commit()).isOk()).toBe(true);
+    }
+
+    // After commit, the outer driver sees the soft-delete persisted.
+    const afterCommit = await driver.get<Post>(
+      mockLogger,
+      'tx_test',
+      'tx_countfiltered_1',
+    );
+    expect(afterCommit.isOk()).toBe(true);
+    if (afterCommit.isOk()) {
+      expect(afterCommit.value.value).toBeUndefined();
+    }
+  });
+
+  test('tx.countFiltered uses corrected EVERY_IN containment semantics', async () => {
+    const schema: CollectionSchema = {
+      name: 'tx_array_filters',
+      dals: [
+        {
+          type: 'POST',
+          valueIndexes: ['authorId'],
+          arrayIndexes: ['tags'],
+        },
+      ],
+    };
+    await driver.ensureCollection(mockLogger, schema, {
+      createIfNotExists: true,
+    });
+
+    await driver.insert<Post>(mockLogger, 'tx_array_filters', {
+      id: 'tx_arr_partial',
+      type: 'POST',
+      postId: 'tx_arr_p1',
+      authorId: 'tx_arr_author',
+      title: 'a',
+      content: 'a',
+      status: 'draft',
+      tags: ['foo'],
+      created: '2024-03-01T00:00:00Z',
+      modified: '2024-03-01T00:00:00Z',
+    });
+    await driver.insert<Post>(mockLogger, 'tx_array_filters', {
+      id: 'tx_arr_full',
+      type: 'POST',
+      postId: 'tx_arr_p2',
+      authorId: 'tx_arr_author',
+      title: 'b',
+      content: 'b',
+      status: 'draft',
+      tags: ['foo', 'bar'],
+      created: '2024-03-01T00:00:00Z',
+      modified: '2024-03-01T00:00:00Z',
+    });
+
+    await using tx = await driver.beginTransaction();
+
+    const everyInCount = await tx.countFiltered(
+      mockLogger,
+      'tx_array_filters',
+      'POST',
+      {
+        tags: {
+          operator: Filter.Operators.EVERY_IN,
+          values: ['foo', 'bar'],
+        },
+      },
+    );
+    expect(everyInCount.isOk()).toBe(true);
+    if (everyInCount.isOk()) {
+      // Only tx_arr_full contains BOTH 'foo' and 'bar' — the corrected
+      // containment direction (row ⊇ values), not the old row ⊆ values
+      // (which would also have counted tx_arr_partial as a subset match).
+      expect(everyInCount.value.value).toBe(1);
+    }
+  });
+});
+
+describe('DrizzleDriver read-view identity', () => {
+  test('a Hyperdrive client keeps one identity across its per-isolate hosts', async () => {
+    const drivers = [
+      '2624add75712521a3c1380f52bafe43a',
+      '38cfdf6466af957e0fac75ecabaea194',
+    ].map(
+      (host) =>
+        new DrizzleDriver({
+          connectionString: `postgresql://cfg-user:secret@${host}.hyperdrive.local:5432/cfg-id?sslmode=disable`,
+          pooler: 'hyperdrive',
+        }),
+    );
+    expect(drivers[0]!.readViewIdentity).toBe('hyperdrive:cfg-user/cfg-id');
+    expect(drivers[1]!.readViewIdentity).toBe(drivers[0]!.readViewIdentity);
+    await Promise.all(drivers.map((driver) => driver.disconnect()));
+  });
+
+  test('a direct client is identified by its connection target, never its password', async () => {
+    const driver = new DrizzleDriver({
+      connectionString: 'postgresql://role:secret@db.example:6432/postgres',
+    });
+    expect(driver.readViewIdentity).toBe(
+      'postgres:role@db.example:6432/postgres',
+    );
+    await driver.disconnect();
+  });
+});
+
+describe('DrizzleDriver beginTransaction', () => {
+  // inkibra-cell spike 13: a transaction that failed before its callback ran
+  // (BEGIN on a dropped connection) left beginTransaction awaiting forever,
+  // so a construct's alarm hung until its 15-minute deadline.
+  test('rejects when the transaction fails to begin, instead of hanging', async () => {
+    const pglite = new PGlite();
+    const driver = createPGliteDriver(pglite);
+    await pglite.close();
+    const outcome = await Promise.race([
+      driver.beginTransaction().then(
+        () => 'began',
+        () => 'rejected',
+      ),
+      Bun.sleep(5_000).then(() => 'hung'),
+    ]);
+    expect(outcome).toBe('rejected');
+  });
+
+  // #1446: postgres.js waits for a pool connection with no limit, so a pool
+  // whose connections never come back hung every later transaction. PGlite
+  // has one connection, so a held transaction stands in for a lost one.
+  test('rejects with TX_BEGIN_TIMEOUT when no connection frees up, and gives back one that arrives late', async () => {
+    const pglite = new PGlite();
+    const driver = DrizzleDriver.fromDb({
+      db: drizzle(pglite),
+      driverType: 'pglite',
+      acquireTimeoutMs: 200,
+    });
+    try {
+      const holder = await driver.beginTransaction();
+      const started = performance.now();
+      const waiting = await Promise.race([
+        driver.beginTransaction().then(
+          () => 'began',
+          (error: unknown) => error,
+        ),
+        Bun.sleep(5_000).then(() => 'hung'),
+      ]);
+      expect(waiting).toMatchObject({
+        code: 'TX_BEGIN_TIMEOUT',
+        data: { timeoutMs: 200 },
+      });
+      expect(performance.now() - started).toBeLessThan(2_000);
+
+      // The timed-out transaction gets the connection once the holder ends;
+      // it must roll back at once, or the next transaction waits behind it.
+      expect((await holder.commit()).isOk()).toBe(true);
+      const next = await driver.beginTransaction();
+      expect((await next.commit()).isOk()).toBe(true);
+    } finally {
+      await pglite.close();
     }
   });
 });

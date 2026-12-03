@@ -5,7 +5,7 @@
  * context handling with explicit warning/error types.
  */
 
-import type { IValidation } from 'typia/lib';
+import type { IValidation } from 'typia/lib/module';
 
 // ============================================================================
 // Context Schema Types
@@ -95,7 +95,7 @@ export function defineContextSchema<
 }): ContextSchema<TData, TWarning, TError> {
   if (!config) {
     throw new Error(
-      'defineContextSchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'defineContextSchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 
@@ -114,32 +114,17 @@ export function defineContextSchema<
 /**
  * Extract the data type from a ContextSchema
  */
-export type ContextSchemaDataType<T> = T extends ContextSchema<
-  infer TData,
-  unknown,
-  unknown
->
-  ? TData
-  : never;
+export type ContextSchemaDataType<T> =
+  T extends ContextSchema<infer TData, unknown, unknown> ? TData : never;
 
 /**
  * Extract the warning type from a ContextSchema
  */
-export type ContextSchemaWarningType<T> = T extends ContextSchema<
-  unknown,
-  infer TWarning,
-  unknown
->
-  ? TWarning
-  : never;
+export type ContextSchemaWarningType<T> =
+  T extends ContextSchema<unknown, infer TWarning, unknown> ? TWarning : never;
 
 /**
  * Extract the error type from a ContextSchema
  */
-export type ContextSchemaErrorType<T> = T extends ContextSchema<
-  unknown,
-  unknown,
-  infer TError
->
-  ? TError
-  : never;
+export type ContextSchemaErrorType<T> =
+  T extends ContextSchema<unknown, unknown, infer TError> ? TError : never;

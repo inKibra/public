@@ -1,0 +1,43 @@
+{
+  "name": "@inkibra/streams-runtime",
+  "version": "0.4.1",
+  "type": "module",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Hosted SQLite persistence and execution for Inkibra streams",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./streams.backend": "./streams.backend.ts"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@inkibra/dal-connection": "workspace:*",
+    "@inkibra/logger": "workspace:*",
+    "@inkibra/observable-cache": "workspace:*",
+    "@inkibra/router": "workspace:*",
+    "@inkibra/router-runtime": "workspace:*",
+    "@inkibra/streams-api": "workspace:*",
+    "neverthrow": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/test-support": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "@types/bun": "catalog:",
+    "miniflare": "catalog:",
+    "typia": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  }
+}

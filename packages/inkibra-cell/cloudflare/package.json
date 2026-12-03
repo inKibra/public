@@ -1,0 +1,32 @@
+{
+  "name": "@inkibra-cell/cloudflare",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "Cloudflare Workers and Durable Object APIs as an adapter over the native Cell API: DurableObjectState over ctx, env bindings over native resources.",
+  "exports": {
+    "./worker": "./worker.ts",
+    "./workers": "./workers.ts",
+    "./wrangler": "./wrangler.ts",
+    "./modules/*": "./modules/*.ts",
+    "./loader": "./loader.ts",
+    "./node-loader": "./node-loader.ts",
+    "./upload": "./upload.ts"
+  },
+  "scripts": {
+    "test": "bun test --path-ignore-patterns 'cron.test.ts' --path-ignore-patterns 'queues.test.ts' --path-ignore-patterns 'node-loader.test.ts'",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test:native": "bun test cron.test.ts queues.test.ts node-loader.test.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/containers": "0.3.7",
+    "@types/bun": "catalog:"
+  },
+  "optionalDependencies": {
+    "@cloudflare/workerd-linux-64": "1.20261125.1"
+  }
+}

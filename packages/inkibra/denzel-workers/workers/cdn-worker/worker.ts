@@ -751,8 +751,7 @@ export default {
 };
 
 type PrivateAccessValidationResult =
-  | { ok: true }
-  | { ok: false; response: Response };
+  { ok: true } | { ok: false; response: Response };
 
 async function validatePrivateAccess(
   env: Env,

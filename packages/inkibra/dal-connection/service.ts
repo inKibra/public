@@ -1,7 +1,7 @@
 import type { Logger } from '@inkibra/logger';
 import { Filter } from '@inkibra/observable-cache';
 import { err, ok } from 'neverthrow';
-import type { DbResult, DbWarning, NonEmptyArray } from './db-result';
+import type { DbResult } from './db-result';
 import type {
   Cas,
   Driver,
@@ -9,29 +9,24 @@ import type {
   MutationResult,
   TypedObjectBase,
 } from './driver';
-import {
-  type CouchbaseDalConnection,
-  CouchbaseDriver,
-  type ITypedCouchbaseObject,
-} from './drivers/couchbase-driver';
 import { DALErrors } from './error-codes';
 
-export type FindOptions<
-  T extends ITypedCouchbaseObject | TypedObjectBase,
-  K extends keyof T,
-> = {
+export type FindOptions<T extends TypedObjectBase, K extends keyof T> = {
   limit?: number;
   offset?: number;
   filter?: Filter<T, K | 'created' | 'modified' | 'deleted'>;
-  orderBy?: {
-    field: K | 'created' | 'modified';
-    direction: 'ASC' | 'DESC';
-  };
+  orderBy?:
+    | {
+        field: K | 'created' | 'modified';
+        direction: 'ASC' | 'DESC';
+      }
+    | readonly {
+        field: K | 'created' | 'modified';
+        direction: 'ASC' | 'DESC';
+      }[];
 };
 
-// TODO: discuss indexes and adaptive indexes with couchbase
-
-type BaseObject = ITypedCouchbaseObject | TypedObjectBase;
+type BaseObject = TypedObjectBase;
 
 type OnlySimple<T> = {
   [P in keyof Required<T>]: Required<T>[P] extends string | number | boolean
@@ -46,14 +41,6 @@ type OnlySimpleArray<T> = {
     ? P
     : never;
 }[keyof Required<T>];
-
-function mergeWarnings(
-  a?: NonEmptyArray<DbWarning>,
-  b?: NonEmptyArray<DbWarning>,
-): NonEmptyArray<DbWarning> | undefined {
-  if (a && b) return [...a, ...b] as NonEmptyArray<DbWarning>;
-  return a ?? b;
-}
 
 type Deleted<TModel extends BaseObject> = {
   type: 'DELETED';
@@ -85,7 +72,6 @@ export class DalBase<
     logger: Logger,
     {
       driver,
-      db,
       type,
       version,
       valueIndexes,
@@ -94,8 +80,7 @@ export class DalBase<
       discriminator,
       ensureCollectionOptions,
     }: {
-      driver?: Driver;
-      db?: CouchbaseDalConnection;
+      driver: Driver;
       type: TModel['type'];
       version: TModel['version'];
       valueIndexes: TValueIndexes;
@@ -110,18 +95,6 @@ export class DalBase<
       method: 'init',
     });
 
-    // Handle backward compatibility: wrap CouchbaseDalConnection in driver
-    let actualDriver: Driver;
-    if (driver) {
-      actualDriver = driver;
-    } else if (db) {
-      // Import dynamically to avoid circular dependency
-      const { CouchbaseDriver } = await import('./drivers/couchbase-driver');
-      actualDriver = new CouchbaseDriver(db);
-    } else {
-      throw new Error('Either driver or db must be provided');
-    }
-
     const dal = new DalBase<
       TModel,
       TValueIndexes,
@@ -129,7 +102,7 @@ export class DalBase<
       TUpdates,
       TCollectionName
     >({
-      driver: actualDriver,
+      driver,
       type,
       version,
       valueIndexes,
@@ -139,50 +112,45 @@ export class DalBase<
     });
 
     // Ensure collection and indexes
-    await actualDriver.ensureCollection(
+    await driver.ensureCollection(
       logger,
       {
         name: collection,
         indexes: [
-          { fields: ['type'], composite: false },
-          { fields: ['version'], composite: false },
-          { fields: ['id'], composite: false },
-          { fields: ['deleted'], composite: false },
-          ...valueIndexes.map((f) => ({ fields: [f], composite: false })),
-          ...arrayIndexes.map((f) => ({ fields: [f], composite: false })),
+          { fields: ['type'] },
+          { fields: ['version'] },
+          { fields: ['id'] },
+          { fields: ['deleted'] },
+          ...valueIndexes.map((f) => ({ fields: [f] })),
+          ...arrayIndexes.map((f) => ({ fields: [f] })),
         ],
       },
       ensureCollectionOptions,
     );
 
     // Ensure type-specific indexes
-    await actualDriver.ensureIndex(
-      logger,
-      collection,
-      { fields: ['type'], composite: false },
-      type,
-    );
+    await driver.ensureIndex(logger, collection, { fields: ['type'] }, type);
     if (version !== undefined) {
-      await actualDriver.ensureIndex(
+      await driver.ensureIndex(
         logger,
         collection,
-        { fields: ['version'], composite: false },
+        { fields: ['version'] },
         type,
       );
     }
     for (const indexedProperty of valueIndexes) {
-      await actualDriver.ensureIndex(
+      await driver.ensureIndex(
         logger,
         collection,
-        { fields: [indexedProperty], composite: false },
+        { fields: [indexedProperty] },
         type,
       );
     }
     for (const indexedProperty of arrayIndexes) {
-      await actualDriver.ensureIndex(
+      await driver.ensureIndex(
         logger,
         collection,
-        { fields: [indexedProperty], composite: false },
+        { fields: [indexedProperty] },
         type,
       );
     }
@@ -253,7 +221,7 @@ export class DalBase<
   ) {
     let queryClause = '';
     const queryArgs: Array<
-      string | boolean | number | Array<string> | Array<number>
+      string | boolean | number | readonly string[] | readonly number[]
     > = [this.type];
     const queryArgsOffset = 1;
     queryClause = `${queryClause}`;
@@ -270,6 +238,10 @@ export class DalBase<
         if (condition) {
           if ('operator' in condition) {
             switch (condition.operator) {
+              case Filter.Operators.IS_NULL:
+                throw new Error(
+                  'Null-presence filters are unsupported by the legacy collection service',
+                );
               case Filter.Operators.EQUAL:
                 // thing = 5;
                 queryClause = `${queryClause} AND \`${key}\`=$${
@@ -518,11 +490,11 @@ export class DalBase<
     }
 
     const ret: { value: TModel; cas: Cas }[] = [];
-    for (const item of result.value.value) {
+    for (const [index, item] of result.value.value.entries()) {
       if (this.#discriminator(item.value)) {
         ret.push(item);
       } else {
-        logger.warn(`getMany: type mismatch for id ${item.value.id}`);
+        logger.warn(`getMany: type mismatch for id ${ids[index]}`);
       }
     }
 
@@ -681,367 +653,5 @@ export class DalBase<
     );
 
     return result;
-  }
-}
-
-export class MigrationDal<
-  TOldModel extends ITypedCouchbaseObject,
-  TOldValueIndexes extends Array<Extract<OnlySimple<TOldModel>, string>>,
-  TOldArrayIndexes extends Array<Extract<OnlySimpleArray<TOldModel>, string>>,
-  TNewModel extends ITypedCouchbaseObject,
-  TNewValueIndexes extends Array<Extract<OnlySimple<TNewModel>, string>>,
-  TNewArrayIndexes extends Array<Extract<OnlySimpleArray<TNewModel>, string>>,
-  TUpdates,
-  TCollectionName extends string,
-> extends DalBase<
-  TNewModel,
-  TNewValueIndexes,
-  TNewArrayIndexes,
-  TUpdates,
-  TCollectionName
-> {
-  readonly #couchbaseConnection: CouchbaseDalConnection;
-  readonly #oldDal: DalBase<
-    TOldModel,
-    TOldValueIndexes,
-    TOldArrayIndexes,
-    TUpdates,
-    TCollectionName
-  >;
-  readonly #upgrade: (oldData: TOldModel) => TNewModel;
-  readonly #findOptionsConverter: (
-    newFindOptions: FindOptions<
-      TNewModel,
-      TNewValueIndexes[number] | TNewArrayIndexes[number]
-    >,
-  ) => FindOptions<
-    TOldModel,
-    TOldValueIndexes[number] | TOldArrayIndexes[number]
-  >;
-
-  private constructor(
-    oldDal: DalBase<
-      TOldModel,
-      TOldValueIndexes,
-      TOldArrayIndexes,
-      never,
-      TCollectionName
-    >,
-    newDalParams: {
-      db: CouchbaseDalConnection;
-      type: TNewModel['type'];
-      version: TNewModel['version'];
-      valueIndexes: TNewValueIndexes;
-      arrayIndexes: TNewArrayIndexes;
-      collection: TCollectionName;
-      discriminator: (data: unknown) => data is TNewModel;
-    },
-    upgrade: (oldData: TOldModel) => TNewModel,
-    findOptionsConverter: (
-      newFindOptions: FindOptions<
-        TNewModel,
-        TNewValueIndexes[number] | TNewArrayIndexes[number]
-      >,
-    ) => FindOptions<
-      TOldModel,
-      TOldValueIndexes[number] | TOldArrayIndexes[number]
-    >,
-  ) {
-    const couchbaseConnection = newDalParams.db;
-    super({
-      ...newDalParams,
-      driver: new CouchbaseDriver(couchbaseConnection),
-    });
-    this.#couchbaseConnection = couchbaseConnection;
-    this.#oldDal = oldDal;
-    this.#upgrade = upgrade;
-    this.#findOptionsConverter = findOptionsConverter;
-  }
-
-  public static async init<
-    TOldModel extends ITypedCouchbaseObject,
-    TOldValueIndexes extends Array<Extract<OnlySimple<TOldModel>, string>>,
-    TOldArrayIndexes extends Array<Extract<OnlySimpleArray<TOldModel>, string>>,
-    TNewModel extends ITypedCouchbaseObject,
-    TNewValueIndexes extends Array<Extract<OnlySimple<TNewModel>, string>>,
-    TNewArrayIndexes extends Array<Extract<OnlySimpleArray<TNewModel>, string>>,
-    TUpdates,
-    TCollectionName extends string,
-  >(
-    logger: Logger,
-    {
-      db,
-      type,
-      version,
-      valueIndexes,
-      arrayIndexes,
-      collection,
-      discriminator,
-      oldDal,
-      upgrade,
-      findOptionsConverter,
-      andMigrate,
-    }: {
-      db: CouchbaseDalConnection;
-      type: TNewModel['type'];
-      version: TNewModel['version'];
-      valueIndexes: TNewValueIndexes;
-      arrayIndexes: TNewArrayIndexes;
-      collection: TCollectionName;
-      discriminator: (data: unknown) => data is TNewModel;
-      oldDal: DalBase<
-        TOldModel,
-        TOldValueIndexes,
-        TOldArrayIndexes,
-        never,
-        TCollectionName
-      >;
-      upgrade: (oldData: TOldModel) => TNewModel;
-      findOptionsConverter: (
-        newFindOptions: FindOptions<
-          TNewModel,
-          TNewValueIndexes[number] | TNewArrayIndexes[number]
-        >,
-      ) => FindOptions<
-        TOldModel,
-        TOldValueIndexes[number] | TOldArrayIndexes[number]
-      >;
-      andMigrate?: 'naive' | 'stream';
-    },
-  ) {
-    await DalBase.init(logger, {
-      db,
-      type,
-      version,
-      valueIndexes,
-      arrayIndexes,
-      collection,
-      discriminator,
-    });
-    const dal = new MigrationDal<
-      TOldModel,
-      TOldValueIndexes,
-      TOldArrayIndexes,
-      TNewModel,
-      TNewValueIndexes,
-      TNewArrayIndexes,
-      TUpdates,
-      TCollectionName
-    >(
-      oldDal,
-      {
-        db,
-        type,
-        valueIndexes,
-        arrayIndexes,
-        version,
-        collection,
-        discriminator,
-      },
-      upgrade,
-      findOptionsConverter,
-    );
-
-    switch (andMigrate) {
-      case 'naive':
-        await dal.naiveMigrate(logger);
-        break;
-      case 'stream':
-        await dal.streamMigrate(logger);
-        break;
-    }
-
-    return dal;
-  }
-
-  public async find(
-    logger: Logger,
-    options: FindOptions<
-      TNewModel,
-      TNewValueIndexes[number] | TNewArrayIndexes[number]
-    >,
-    consistent = true,
-  ): Promise<DbResult<TNewModel[]>> {
-    logger = logger.child({
-      component: 'dal-connection: service',
-      method: 'find',
-    });
-    logger.trace('find', { options, consistent });
-
-    const oldDataResult = await this.#oldDal.find(
-      logger,
-      this.#findOptionsConverter(options),
-      consistent,
-    );
-
-    if (oldDataResult.isErr()) {
-      return err(oldDataResult.error);
-    }
-
-    // update old data
-    const updatedData = oldDataResult.value.value.map(this.#upgrade);
-
-    const newDataResult = await super.find(logger, options, consistent);
-
-    if (newDataResult.isErr()) {
-      return newDataResult;
-    }
-
-    // TODO: reapply sort options
-    return ok({
-      value: [...updatedData, ...newDataResult.value.value],
-      warnings: mergeWarnings(
-        oldDataResult.value.warnings,
-        newDataResult.value.warnings,
-      ),
-    });
-  }
-
-  public async get(
-    logger: Logger,
-    id: string,
-  ): Promise<DbResult<{ cas: Cas; value: TNewModel } | undefined>> {
-    const oldResult = await this.#oldDal.get(logger, id);
-    if (oldResult.isErr()) {
-      return err(oldResult.error);
-    }
-
-    const oldData = oldResult.value.value;
-    if (oldData) {
-      // update since it's the old model
-      const updatedValue = this.#upgrade(oldData.value);
-      return ok({
-        value: { cas: oldData.cas, value: updatedValue },
-        warnings: oldResult.value.warnings,
-      });
-    }
-
-    const newResult = await super.get(logger, id);
-    if (newResult.isErr()) return newResult;
-
-    return ok({
-      value: newResult.value.value,
-      warnings: mergeWarnings(
-        oldResult.value.warnings,
-        newResult.value.warnings,
-      ),
-    });
-  }
-
-  public async getMany(
-    logger: Logger,
-    ids: string[],
-  ): Promise<DbResult<{ value: TNewModel; cas: Cas }[]>> {
-    logger = logger.child({
-      component: 'dal-connection: service',
-      method: 'getMany',
-    });
-    logger.trace('getMany', { ids });
-
-    const oldDataResult = await this.#oldDal.getMany(logger, ids);
-    if (oldDataResult.isErr()) {
-      return err(oldDataResult.error);
-    }
-
-    const updatedData = oldDataResult.value.value.map(({ cas, value }) => ({
-      cas,
-      value: this.#upgrade(value),
-    }));
-
-    const newDataResult = await super.getMany(logger, ids);
-    if (newDataResult.isErr()) {
-      return newDataResult;
-    }
-
-    return ok({
-      value: [...updatedData, ...newDataResult.value.value],
-      warnings: mergeWarnings(
-        oldDataResult.value.warnings,
-        newDataResult.value.warnings,
-      ),
-    });
-  }
-
-  public async findOne(
-    logger: Logger,
-    {
-      filter,
-    }: Pick<
-      FindOptions<
-        TNewModel,
-        TNewValueIndexes[number] | TNewArrayIndexes[number]
-      >,
-      'filter'
-    >,
-    consistent?: boolean,
-  ): Promise<DbResult<TNewModel | undefined>> {
-    const limit = 1;
-    logger = logger.child({
-      component: 'dal-connection: service',
-      method: 'findOne',
-    });
-    logger.trace('find', { limit, filter });
-    const result = await this.find(logger, { limit, filter }, consistent);
-    if (result.isErr()) {
-      return err(result.error);
-    }
-    const [ret] = result.value.value;
-    return ok({ value: ret, warnings: result.value.warnings });
-  }
-
-  /**
-   * A naive migration that will migrate all data from the old dal to the new dal.
-   * It is **not** recommended to use this at scale.
-   * @param logger
-   */
-  private async naiveMigrate(logger: Logger): Promise<void> {
-    logger.info('Starting naive migration');
-    const oldDataResult = await this.#oldDal.find(logger, { limit: undefined });
-    if (oldDataResult.isErr()) {
-      logger.error('Failed to get old data for migration', oldDataResult.error);
-      throw oldDataResult.error;
-    }
-
-    const oldData = oldDataResult.value.value;
-    logger.info(`Found ${oldData.length} items to migrate`);
-
-    for (const item of oldData) {
-      await this.#couchbaseConnection.upsert(
-        this.collection,
-        this.#upgrade(item),
-      );
-    }
-    logger.info('Finished naive migration');
-  }
-
-  private async streamMigrate(logger: Logger): Promise<void> {
-    logger.info('Starting stream migration');
-    const { query, queryArgs } = this.#oldDal.makeQuery(logger, {
-      limit: undefined,
-      filter: {},
-    });
-    const stream = this.#couchbaseConnection.getQueryStream(
-      this.collection,
-      query,
-      queryArgs,
-      {
-        logger,
-      },
-    );
-
-    logger.info('Stream migration started');
-    stream.on('data', async (item: unknown) => {
-      logger.trace('Stream migration data', item);
-      await this.#couchbaseConnection.upsert(
-        this.collection,
-        this.#upgrade(item as TOldModel),
-      );
-    });
-    stream.on('error', (err: unknown) => {
-      logger.error('Stream migration error', err);
-    });
-    stream.on('end', () => {
-      logger.info('Stream migration ended');
-    });
   }
 }

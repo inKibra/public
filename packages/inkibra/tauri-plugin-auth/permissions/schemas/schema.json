@@ -307,10 +307,22 @@
           "markdownDescription": "Denies the authenticate command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-authenticate`",
+          "description": "Enables the sign_in_with_apple command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-sign-in-with-apple",
+          "markdownDescription": "Enables the sign_in_with_apple command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the sign_in_with_apple command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-sign-in-with-apple",
+          "markdownDescription": "Denies the sign_in_with_apple command without any pre-configured scope."
+        },
+        {
+          "description": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-authenticate`\n- `allow-sign-in-with-apple`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-authenticate`"
+          "markdownDescription": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-authenticate`\n- `allow-sign-in-with-apple`"
         }
       ]
     }

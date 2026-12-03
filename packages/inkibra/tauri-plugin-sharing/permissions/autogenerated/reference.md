@@ -4,8 +4,11 @@ Default permissions for the plugin
 
 #### This default permission set includes the following:
 
-- `allow-ping`
-- `allow-share`
+- `allow-share-items`
+- `allow-can-share-to`
+- `allow-share-to-instagram-stories`
+- `allow-share-to-tiktok`
+- `allow-handle-tiktok-redirect`
 
 ## Permission Table
 
@@ -19,25 +22,12 @@ Default permissions for the plugin
 <tr>
 <td>
 
-`sharing:allow-ping`
+`sharing:allow-can-share-to`
 
 </td>
 <td>
 
-Enables the ping command without any pre-configured scope.
-
-</td>
-</tr>
-
-<tr>
-<td>
-
-`sharing:deny-ping`
-
-</td>
-<td>
-
-Denies the ping command without any pre-configured scope.
+Enables the can_share_to command without any pre-configured scope.
 
 </td>
 </tr>
@@ -45,12 +35,12 @@ Denies the ping command without any pre-configured scope.
 <tr>
 <td>
 
-`sharing:allow-share`
+`sharing:deny-can-share-to`
 
 </td>
 <td>
 
-Enables the share command without any pre-configured scope.
+Denies the can_share_to command without any pre-configured scope.
 
 </td>
 </tr>
@@ -58,12 +48,103 @@ Enables the share command without any pre-configured scope.
 <tr>
 <td>
 
-`sharing:deny-share`
+`sharing:allow-handle-tiktok-redirect`
 
 </td>
 <td>
 
-Denies the share command without any pre-configured scope.
+Enables the handle_tiktok_redirect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:deny-handle-tiktok-redirect`
+
+</td>
+<td>
+
+Denies the handle_tiktok_redirect command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:allow-share-items`
+
+</td>
+<td>
+
+Enables the share_items command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:deny-share-items`
+
+</td>
+<td>
+
+Denies the share_items command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:allow-share-to-instagram-stories`
+
+</td>
+<td>
+
+Enables the share_to_instagram_stories command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:deny-share-to-instagram-stories`
+
+</td>
+<td>
+
+Denies the share_to_instagram_stories command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:allow-share-to-tiktok`
+
+</td>
+<td>
+
+Enables the share_to_tiktok command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`sharing:deny-share-to-tiktok`
+
+</td>
+<td>
+
+Denies the share_to_tiktok command without any pre-configured scope.
 
 </td>
 </tr>

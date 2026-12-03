@@ -24,7 +24,26 @@ type AssetCacheEntry = {
   hash: string;
   outputPath: string;
   publicUrl: string;
+  /** Public URL embeds the content hash — bytes at that URL never change. */
+  immutable: boolean;
 };
+
+/**
+ * Emit the JS module for a denzel-asset import: a `DenzelAssetDescriptor`
+ * (see ../denzel-asset.ts) instead of a bare URL string, so consumers get
+ * the build's knowledge (source path, MIME type, immutability) instead of
+ * re-deriving it from filenames.
+ */
+function descriptorModule(sourcePath: string, entry: AssetCacheEntry): string {
+  const descriptor = {
+    kind: 'denzel-asset',
+    url: entry.publicUrl,
+    sourcePath,
+    contentType: Bun.file(sourcePath).type,
+    immutable: entry.immutable,
+  };
+  return `export default ${JSON.stringify(descriptor)};`;
+}
 
 /**
  * Plugin that handles asset imports with smart routing:
@@ -149,8 +168,10 @@ export function assetsPathPlugin(options: AssetsPathPluginOptions): BunPlugin {
           if (assetCache.has(absolutePath)) {
             const cached = assetCache.get(absolutePath);
             if (cached) {
-              const contents = `export default ${JSON.stringify(cached.publicUrl)};`;
-              return { contents, loader: 'js' };
+              return {
+                contents: descriptorModule(absolutePath, cached),
+                loader: 'js',
+              };
             }
           }
 
@@ -172,17 +193,21 @@ export function assetsPathPlugin(options: AssetsPathPluginOptions): BunPlugin {
 
           let outputPath: string;
           let publicUrl: string;
+          let immutable: boolean;
 
           if (isCurrentPackageAsset) {
-            // Current package asset: copy to outdir/{relativePath} (no hash)
+            // Current package asset: copy to outdir/{relativePath} (no hash).
+            // The public path is mutable — a rebuilt asset replaces it.
             const relativePath = path.relative(
               normalizedAssetsPath,
               absolutePath,
             );
             outputPath = path.join(outdir, relativePath);
             publicUrl = `${publicPath}/${relativePath.replace(/\\/g, '/')}`;
+            immutable = false;
           } else {
-            // Cross-package asset: extract package name and copy with hash
+            // Cross-package asset: extract package name and copy with hash.
+            // The hash is part of the public URL, so the URL is immutable.
             const packageMatch = absolutePath.match(
               /packages\/[^/]+\/([^/]+)\//,
             );
@@ -191,6 +216,7 @@ export function assetsPathPlugin(options: AssetsPathPluginOptions): BunPlugin {
             const filename = `${base}.${hash}${ext}`;
             outputPath = path.join(outdir, packageName, filename);
             publicUrl = `${publicPath}/${packageName}/${filename}`;
+            immutable = true;
           }
 
           // Ensure output directory exists
@@ -206,12 +232,18 @@ export function assetsPathPlugin(options: AssetsPathPluginOptions): BunPlugin {
           }
 
           // Cache result
-          const cacheEntry: AssetCacheEntry = { hash, outputPath, publicUrl };
+          const cacheEntry: AssetCacheEntry = {
+            hash,
+            outputPath,
+            publicUrl,
+            immutable,
+          };
           assetCache.set(absolutePath, cacheEntry);
 
-          // Return module that exports the URL
-          const contents = `export default ${JSON.stringify(publicUrl)};`;
-          return { contents, loader: 'js' };
+          return {
+            contents: descriptorModule(absolutePath, cacheEntry),
+            loader: 'js',
+          };
         },
       );
     },

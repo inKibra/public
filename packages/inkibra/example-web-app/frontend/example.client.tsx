@@ -3,7 +3,7 @@
  * Client Entry Point
  *
  * Hydrates the React app on the client:
- * - prepare(ExampleApp) reads config, loaderData, initialStorage from meta tags
+ * - restore(ExampleApp) reads config, loaderData, initialStorage from meta tags
  * - createFetchTransport sets up API transport with storage adapters
  * - hydrate() renders the matched route tree and hydrates at the mount point
  */
@@ -21,7 +21,6 @@ import { defineClientBuild } from '@inkibra/build-pack/client-config';
 export const buildConfig = defineClientBuild({
   clientDir: 'example',
   plugins: {
-    vanillaExtract: false,
     assetsPath: true,
     loadSchemas: true,
   },
@@ -34,9 +33,9 @@ import {
   createLocalStorageAdapter,
   createSegmentSource,
   createSessionStorageAdapter,
-  hydrate,
-  prepare,
+  restore,
 } from '@inkibra/router/react';
+import { hydrate } from '@inkibra/router/react/client';
 import {
   getCurrentUserRoute,
   loginRoute,
@@ -78,7 +77,7 @@ import { ExampleApp } from './index';
 
 async function hydrateApp() {
   // 1. Read app config, loader data, and storage from meta tags
-  const preparedApp = prepare(ExampleApp);
+  const preparedApp = restore(ExampleApp);
 
   console.log('[ExampleApp] Hydrating with config:', preparedApp.config);
   console.log('[ExampleApp] Loader data:', preparedApp.loaderData);
@@ -95,6 +94,8 @@ async function hydrateApp() {
   // 2. Create fetch transport with storage adapters initialized from SSR
   const fetchTransport = createFetchTransport({
     logger: createLogger('FetchTransport'),
+    appName: preparedApp.app.appId,
+    contextCodecs: preparedApp.app.routes.__contextCodecs,
     includeCredentials: true,
     storageAdapters: {
       session: createSessionStorageAdapter(preparedApp.initialSessionStorage),

@@ -1,19 +1,21 @@
 {
   "name": "@inkibra/error-base",
-  "version": "4.0.6",
+  "version": "4.2.1",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "The error type manager",
+  "description": "Structured errors: the defineError() factory and error descriptors",
   "main": "./index.ts",
   "types": "./index.ts",
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf build"
   },
   "dependencies": {
-    "internal-storage": "^0.1.2"
+    "internal-storage": "catalog:"
   },
   "repository": {
     "type": "git",

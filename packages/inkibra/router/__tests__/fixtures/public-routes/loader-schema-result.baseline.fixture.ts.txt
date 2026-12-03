@@ -1,0 +1,42 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { StatusCode } from '../../../constants/status-code';
+import { type LoaderSchema, createAppRouteTree } from '../../../lib/app-routes';
+import { SerializableResult, type SerializableResult as SerializableResultType } from '../../../lib/result';
+
+type LoaderData = { readonly ok: true };
+type LoaderError = { readonly reason: 'failed' };
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const loaderSchema = {
+  response: () => okValidation<LoaderData>({ ok: true }),
+  error: () => okValidation<LoaderError>({ reason: 'failed' }),
+} satisfies LoaderSchema<LoaderData, LoaderError>;
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({})
+  .page({
+    component: PlainPage,
+    loader: {
+      schema: loaderSchema,
+      load: async () => {
+        return SerializableResult.toOk({ ok: true as const }, StatusCode.OK);
+      },
+    },
+  })
+  .outlets(() => ({}));
+
+const okResult: SerializableResultType<LoaderData, LoaderError> = SerializableResult.toOk(
+  { ok: true as const },
+  StatusCode.OK,
+);
+const errorResult: SerializableResultType<LoaderData, LoaderError> = SerializableResult.toErr(
+  { reason: 'failed' },
+  StatusCode.BAD_REQUEST,
+);
+void tree;
+void okResult;
+void errorResult;

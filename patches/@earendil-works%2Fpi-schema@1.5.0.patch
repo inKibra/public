@@ -1,0 +1,56 @@
+diff --git a/dist/checks.js b/dist/checks.js
+index 60c38854db7efa81902fd98bd2aadb5d8ed38bb1..d81438eb3ebc80c7e990f6d0c387b8fb7d0aa5b6 100644
+--- a/dist/checks.js
++++ b/dist/checks.js
+@@ -203,7 +203,8 @@ export function declaredObject(entries, requiredCount, closed, guard) {
+             while (i < n && entries[i] !== k)
+                 i += 3;
+             if (i === n) {
+-                if (closed)
++                // An undeclared key holding `undefined` is absent too (a JavaScript object, as JSON would drop it).
++                if (closed && o[k] !== undefined)
+                     return false;
+                 continue;
+             }
+@@ -246,6 +247,9 @@ export function openObject(entries, keys, extraRequired, patterns, additional, g
+         if (known === undefined)
+             return true;
+         for (const k of Object.keys(o)) {
++            // A key holding `undefined` is absent, for pattern and additional properties too.
++            if (o[k] === undefined)
++                continue;
+             let matched = known.has(k);
+             for (let i = 0; i < patterns.length; i++) {
+                 if (patterns[i][0].test(k)) {
+diff --git a/dist/explain.js b/dist/explain.js
+index 1f8adc47ea39ee86a1d7b38c0f3e917021f4fefe..f15e91a5a46e1f750aabafbfadede6065cfff561 100644
+--- a/dist/explain.js
++++ b/dist/explain.js
+@@ -180,6 +180,8 @@ export class Explainer {
+         }
+         const patterns = isSchemaObject(node.patternProperties) ? Object.entries(node.patternProperties) : [];
+         for (const k of Object.keys(v)) {
++            if (v[k] === undefined)
++                continue;
+             let matched = Object.hasOwn(properties, k);
+             for (const [p, s] of patterns) {
+                 if (sharedRegex(p).test(k)) {
+diff --git a/package.json b/package.json
+index 4e176a57c0f301650a66d1361c7ae366386c7d3f..7b8b42c5afdd7a175176324ad44b800ed9df220d 100644
+--- a/package.json
++++ b/package.json
+@@ -11,6 +11,14 @@
+ 			"types": "./dist/index.d.ts",
+ 			"import": "./dist/index.js"
+ 		},
++		"./compiler": {
++			"types": "./dist/compiler.d.ts",
++			"import": "./dist/compiler.js"
++		},
++		"./explain": {
++			"types": "./dist/explain.d.ts",
++			"import": "./dist/explain.js"
++		},
+ 		"./formats": {
+ 			"source": "./src/formats/index.ts",
+ 			"types": "./dist/formats/index.d.ts",

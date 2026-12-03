@@ -1,6 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import ts from 'typescript';
+import * as ts from 'tsrs/ast';
+import { printImportDeclaration, withSourceFile } from '../tsrs-syntax';
 
 type TypeMacroDefinition = {
   packageName: string;
@@ -33,21 +34,51 @@ const macroPackageCache = new Map<
   { definitions: Map<string, TypeMacroDefinition>; mtimeMs: number }
 >();
 const resolvedPackageJsonCache = new Map<string, string | null>();
-const moduleCompilerOptionsCache = new Map<string, ts.CompilerOptions>();
+
+/** A single [start, end) byte range in the original source replaced by `text`. */
+type TextSplice = { start: number; end: number; text: string };
+
+function applyTextSplices(
+  source: string,
+  splices: readonly TextSplice[],
+): string {
+  const sorted = [...splices].sort((a, b) => a.start - b.start);
+  let result = '';
+  let cursor = 0;
+  for (const splice of sorted) {
+    result += source.slice(cursor, splice.start);
+    result += splice.text;
+    cursor = splice.end;
+  }
+  result += source.slice(cursor);
+  return result;
+}
+
+function printTypiaImportStatement(): string {
+  return printImportDeclaration({
+    defaultName: 'typia',
+    from: 'typia/lib/module',
+  });
+}
 
 export function expandTypeMacrosInSource(
   filePath: string,
   source: string,
   options: TypeMacroExpandOptions = {},
 ): TypeMacroExpandResult {
-  const sourceFile = ts.createSourceFile(
-    filePath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
+  // Only a source that names a macro package import can expand; most files skip the parse.
+  if (!source.includes('import')) return { code: source, expanded: false };
+  return withSourceFile(filePath, source, (sourceFile) =>
+    expandInSourceFile(filePath, source, sourceFile, options),
   );
+}
 
+function expandInSourceFile(
+  filePath: string,
+  source: string,
+  sourceFile: ts.SourceFile,
+  options: TypeMacroExpandOptions,
+): TypeMacroExpandResult {
   const importBindings = collectImportBindings(sourceFile);
   if (importBindings.length === 0) {
     return { code: source, expanded: false };
@@ -60,7 +91,6 @@ export function expandTypeMacrosInSource(
   for (const binding of importBindings) {
     const macro = resolveTypeMacroForBinding(
       binding,
-      filePath,
       importerDir,
       cacheEnabled,
     );
@@ -74,58 +104,189 @@ export function expandTypeMacrosInSource(
     return { code: source, expanded: false };
   }
 
-  let didExpand = false;
+  // Local names this pass itself expanded (every remaining call site of the
+  // marker got replaced). Tracked separately from `macroByLocalName` so
+  // stripping below only ever touches a specifier THIS expansion orphaned --
+  // never a pre-existing, unrelated unused import the source already had.
+  const expandedLocalNames = new Set<string>();
   let requiresTypiaImport = false;
+  const callReplacements: TextSplice[] = [];
+  const expandedCallNodes = new Set<ts.Node>();
 
-  const transformer: ts.TransformerFactory<ts.SourceFile> = (context) => {
-    const visit: ts.Visitor = (node) => {
-      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
-        const macro = macroByLocalName.get(node.expression.text);
-        if (macro) {
-          if (!node.typeArguments || node.typeArguments.length === 0) {
-            return ts.visitEachChild(node, visit, context);
-          }
-
-          didExpand = true;
-          requiresTypiaImport ||= macro.usesTypia;
-          const expandedNode = createExpandedMacroCall(node, sourceFile, macro);
-          return ts.visitEachChild(expandedNode, visit, context);
-        }
+  // Read-only deep walk (`forEachChild` -- no factory involved) locating every marker call site anywhere in the tree, mirroring
+  // the old `ts.transform`/`ts.visitEachChild` walk's reach. Markers are
+  // argument-less by contract and never call each other (verified against all
+  // three `.type-macros.ts` packages), so a matched call's own subtree is
+  // never re-entered -- it is wholly replaced by generated text instead of a
+  // rebuilt node.
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const macro = macroByLocalName.get(node.expression.text);
+      if (
+        macro &&
+        node.typeArguments &&
+        node.typeArguments.length > 0 &&
+        node.arguments.length === 0
+      ) {
+        expandedLocalNames.add(node.expression.text);
+        expandedCallNodes.add(node);
+        requiresTypiaImport ||= macro.usesTypia;
+        callReplacements.push({
+          start: node.getStart(sourceFile),
+          end: node.getEnd(),
+          text: buildExpandedMacroText(node, sourceFile, macro),
+        });
+        return;
       }
-      return ts.visitEachChild(node, visit, context);
-    };
-
-    return (node) => ts.visitNode(node, visit) as ts.SourceFile;
+    }
+    node.forEachChild(visit);
   };
+  sourceFile.forEachChild(visit);
 
-  const transformed = ts.transform(sourceFile, [transformer]);
-  let transformedSource = transformed.transformed[0] ?? sourceFile;
-
-  if (
-    didExpand &&
-    requiresTypiaImport &&
-    !hasRuntimeTypiaImport(transformedSource)
-  ) {
-    const typiaImport = ts.factory.createImportDeclaration(
-      undefined,
-      ts.factory.createImportClause(
-        false,
-        ts.factory.createIdentifier('typia'),
-        undefined,
-      ),
-      ts.factory.createStringLiteral('typia'),
-    );
-
-    transformedSource = ts.factory.updateSourceFile(transformedSource, [
-      typiaImport,
-      ...transformedSource.statements,
-    ]);
+  if (callReplacements.length === 0) {
+    return { code: source, expanded: false };
   }
 
-  const code = ts.createPrinter().printFile(transformedSource);
-  transformed.dispose();
+  const importReplacements =
+    expandedLocalNames.size > 0
+      ? computeDeadMarkerImportSplices(
+          sourceFile,
+          expandedLocalNames,
+          expandedCallNodes,
+        )
+      : [];
 
-  return { code, expanded: didExpand };
+  let code = applyTextSplices(source, [
+    ...callReplacements,
+    ...importReplacements,
+  ]);
+
+  if (requiresTypiaImport && !hasRuntimeTypiaImport(sourceFile)) {
+    code = `${printTypiaImportStatement()}\n${code}`;
+  }
+
+  return { code, expanded: true };
+}
+
+/**
+ * Marker imports (`defineAiToolParams`, `defineRouteSchema`, etc.) are
+ * compile-time-only by contract: every marker function throws if ever
+ * reached at runtime (see e.g. `defineAiToolParams`'s body), so they carry
+ * no runtime side effect a consumer could depend on -- and `collectImportBindings`
+ * only ever tracks named VALUE bindings (type-only imports and clauses are
+ * skipped upstream), so a side-effect-only `import 'x'` never reaches here.
+ * When expansion above replaces the last remaining reference to an imported
+ * marker, removing that now-dead specifier is behavior-preserving: nothing
+ * else could have observed it either way.
+ *
+ * Only specifiers THIS PASS just orphaned are touched (`expandedLocalNames`,
+ * populated exclusively by the transformer above) -- a marker name already
+ * unused before expansion is a pre-existing, unrelated concern this function
+ * leaves alone, and a marker still referenced elsewhere keeps its specifier.
+ * Multi-specifier imports keep every live specifier and drop only the dead
+ * one(s); the whole statement is removed only when every specifier in it is
+ * dead and there is no default import left to keep.
+ */
+function consumeTrailingNewline(text: string, end: number): number {
+  if (text[end] === '\n') return end + 1;
+  if (text[end] === '\r' && text[end + 1] === '\n') return end + 2;
+  return end;
+}
+
+function printPrunedImportDeclaration(
+  statement: ts.ImportDeclaration,
+  clause: ts.ImportClause,
+  liveElements: readonly ts.ImportSpecifier[],
+): string {
+  const moduleSpecifierText = ts.isStringLiteral(statement.moduleSpecifier)
+    ? statement.moduleSpecifier.text
+    : statement.moduleSpecifier.getText();
+  return printImportDeclaration({
+    typeOnly: clause.phaseModifier === ts.SyntaxKind.TypeKeyword,
+    defaultName: clause.name?.text,
+    named: liveElements.map((element) => ({
+      typeOnly: element.isTypeOnly,
+      propertyName: element.propertyName?.text,
+      name: element.name.text,
+    })),
+    from: moduleSpecifierText,
+  });
+}
+
+/**
+ * Marker imports (`defineAiToolParams`, `defineRouteSchema`, etc.) are
+ * compile-time-only by contract: every marker function throws if ever
+ * reached at runtime (see e.g. `defineAiToolParams`'s body), so they carry
+ * no runtime side effect a consumer could depend on -- and `collectImportBindings`
+ * only ever tracks named VALUE bindings (type-only imports and clauses are
+ * skipped upstream), so a side-effect-only `import 'x'` never reaches here.
+ * When expansion above replaces the last remaining reference to an imported
+ * marker, removing that now-dead specifier is behavior-preserving: nothing
+ * else could have observed it either way.
+ *
+ * Only specifiers THIS PASS just orphaned are touched (`expandedLocalNames`,
+ * populated exclusively by the transformer above) -- a marker name already
+ * unused before expansion is a pre-existing, unrelated concern this function
+ * leaves alone, and a marker still referenced elsewhere keeps its specifier.
+ * Multi-specifier imports keep every live specifier and drop only the dead
+ * one(s); the whole statement is removed only when every specifier in it is
+ * dead and there is no default import left to keep. Returns text splices
+ * (never mutates a tree) so the caller can apply them alongside the call-site
+ * replacements in one pass over the original source.
+ */
+function computeDeadMarkerImportSplices(
+  sourceFile: ts.SourceFile,
+  expandedLocalNames: ReadonlySet<string>,
+  expandedCallNodes: ReadonlySet<ts.Node>,
+): TextSplice[] {
+  const stillUsed = new Set<string>();
+  collectUsedValueIdentifiers(sourceFile, stillUsed, expandedCallNodes);
+
+  const deadNames = new Set(
+    [...expandedLocalNames].filter((name) => !stillUsed.has(name)),
+  );
+  if (deadNames.size === 0) {
+    return [];
+  }
+
+  const splices: TextSplice[] = [];
+  for (const statement of sourceFile.statements) {
+    if (!ts.isImportDeclaration(statement) || !statement.importClause) {
+      continue;
+    }
+    const clause = statement.importClause;
+    const namedBindings = clause.namedBindings;
+    if (!namedBindings || !ts.isNamedImports(namedBindings)) {
+      continue;
+    }
+
+    const liveElements = namedBindings.elements.filter(
+      (element) => !deadNames.has(element.name.text),
+    );
+    if (liveElements.length === namedBindings.elements.length) {
+      continue;
+    }
+
+    if (liveElements.length === 0 && !clause.name) {
+      // Every specifier in this import was a dead marker and there is no
+      // default import to keep -- drop the whole statement, including its
+      // own trailing newline, so no blank line is left in its place.
+      splices.push({
+        start: statement.getStart(sourceFile),
+        end: consumeTrailingNewline(sourceFile.text, statement.getEnd()),
+        text: '',
+      });
+      continue;
+    }
+
+    splices.push({
+      start: statement.getStart(sourceFile),
+      end: statement.getEnd(),
+      text: printPrunedImportDeclaration(statement, clause, liveElements),
+    });
+  }
+
+  return splices;
 }
 
 function collectImportBindings(sourceFile: ts.SourceFile): ImportBinding[] {
@@ -141,7 +302,7 @@ function collectImportBindings(sourceFile: ts.SourceFile): ImportBinding[] {
 
     const moduleSpecifier = statement.moduleSpecifier.text;
     const clause = statement.importClause;
-    if (!clause || clause.isTypeOnly) {
+    if (!clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
       continue;
     }
 
@@ -168,13 +329,11 @@ function collectImportBindings(sourceFile: ts.SourceFile): ImportBinding[] {
 
 function resolveTypeMacroForBinding(
   binding: ImportBinding,
-  importerFilePath: string,
   importerDir: string,
   cacheEnabled: boolean,
 ): TypeMacroDefinition | null {
   const packageJsonPath = resolveImportedPackageJson(
     binding.moduleSpecifier,
-    importerFilePath,
     importerDir,
     cacheEnabled,
   );
@@ -188,7 +347,6 @@ function resolveTypeMacroForBinding(
 
 function resolveImportedPackageJson(
   moduleSpecifier: string,
-  importerFilePath: string,
   importerDir: string,
   cacheEnabled: boolean,
 ): string | null {
@@ -198,30 +356,20 @@ function resolveImportedPackageJson(
   }
 
   const packageName = extractPackageName(moduleSpecifier);
-  if (!packageName) {
-    if (cacheEnabled) {
-      resolvedPackageJsonCache.set(cacheKey, null);
-    }
-    return null;
-  }
 
   let resolved: string | null = null;
 
-  const compilerOptions = loadModuleCompilerOptions(importerDir, cacheEnabled);
-  const resolvedModule = ts.resolveModuleName(
-    moduleSpecifier,
-    importerFilePath,
-    compilerOptions,
-    ts.sys,
-  ).resolvedModule;
-
-  if (resolvedModule?.resolvedFileName) {
+  // Bun resolves the specifier as the build does: workspace packages,
+  // `exports`, and tsconfig `paths`.
+  try {
     resolved = findNearestPackageJson(
-      path.dirname(resolvedModule.resolvedFileName),
+      path.dirname(Bun.resolveSync(moduleSpecifier, importerDir)),
     );
+  } catch {
+    resolved = null;
   }
 
-  if (!resolved) {
+  if (!resolved && packageName) {
     resolved = findNearestPackageJsonByName(packageName, importerDir);
   }
 
@@ -253,52 +401,6 @@ function extractPackageName(moduleSpecifier: string): string | null {
 
   const packageName = parts[0];
   return packageName ?? null;
-}
-
-function loadModuleCompilerOptions(
-  importerDir: string,
-  cacheEnabled: boolean,
-): ts.CompilerOptions {
-  const tsconfigPath = ts.findConfigFile(
-    importerDir,
-    ts.sys.fileExists,
-    'tsconfig.json',
-  );
-
-  if (!tsconfigPath) {
-    return {
-      module: ts.ModuleKind.ESNext,
-      moduleResolution: ts.ModuleResolutionKind.Bundler,
-      target: ts.ScriptTarget.ES2020,
-    };
-  }
-
-  if (cacheEnabled) {
-    const cached = moduleCompilerOptionsCache.get(tsconfigPath);
-    if (cached) {
-      return cached;
-    }
-  }
-
-  const configFile = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
-  const parsed = ts.parseJsonConfigFileContent(
-    configFile.config,
-    ts.sys,
-    path.dirname(tsconfigPath),
-  );
-
-  const options: ts.CompilerOptions = {
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    target: ts.ScriptTarget.ES2020,
-    ...parsed.options,
-  };
-
-  if (cacheEnabled) {
-    moduleCompilerOptionsCache.set(tsconfigPath, options);
-  }
-
-  return options;
 }
 
 function findNearestPackageJsonByName(
@@ -368,8 +470,8 @@ function loadTypeMacrosForPackage(
   const packageJson = JSON.parse(packageJsonRaw) as {
     name?: string;
     inkibra?: {
-      ['build-pack']?: {
-        ['type-macros']?: string[];
+      'build-pack'?: {
+        'type-macros'?: string[];
       };
     };
   };
@@ -429,14 +531,16 @@ function parseTypeMacroFile(
   packageName: string,
 ): TypeMacroDefinition[] {
   const source = fs.readFileSync(macroPath, 'utf-8');
-  const sourceFile = ts.createSourceFile(
-    macroPath,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
+  return withSourceFile(macroPath, source, (sourceFile) =>
+    readTypeMacroDefinitions(sourceFile, macroPath, packageName),
   );
+}
 
+function readTypeMacroDefinitions(
+  sourceFile: ts.SourceFile,
+  macroPath: string,
+  packageName: string,
+): TypeMacroDefinition[] {
   const definitions: TypeMacroDefinition[] = [];
 
   for (const statement of sourceFile.statements) {
@@ -452,12 +556,10 @@ function parseTypeMacroFile(
 
     validateMacroFunction(statement, sourceFile, macroPath);
 
-    const modifiers = ts.canHaveModifiers(statement)
-      ? ts.getModifiers(statement)
-      : undefined;
     const isAsync =
-      modifiers?.some((mod) => mod.kind === ts.SyntaxKind.AsyncKeyword) ??
-      false;
+      statement.modifiers?.some(
+        (mod) => mod.kind === ts.SyntaxKind.AsyncKeyword,
+      ) ?? false;
 
     definitions.push({
       packageName,
@@ -466,7 +568,7 @@ function parseTypeMacroFile(
       parameterTexts: statement.parameters.map((param) =>
         param.getText(sourceFile),
       ),
-      bodyText: statement.body.getText(sourceFile),
+      bodyText: normalizeMacroBodyQuotes(statement.body.getText(sourceFile)),
       isAsync,
       usesTypia: /\btypia\./.test(statement.body.getText(sourceFile)),
       sourcePath: macroPath,
@@ -474,6 +576,60 @@ function parseTypeMacroFile(
   }
 
   return definitions;
+}
+
+const MACRO_BODY_WRAPPER_PREFIX = 'function __macro_body_wrapper() ';
+
+/**
+ * `.type-macros.ts` definition files follow this repo's single-quote
+ * convention. The legacy `ts.createPrinter()` engine re-emitted the macro
+ * body as a freshly synthesized node on every expansion, which canonicalizes
+ * string literals to double quotes as a side effect. Text-splicing the body
+ * verbatim (this file's replacement for that engine) would otherwise leak
+ * the source's single-quote style into expanded output and change the
+ * public contract. Normalizing once here, at macro-definition load time,
+ * keeps expansion output stable without going through a printer.
+ */
+function normalizeMacroBodyQuotes(bodyText: string): string {
+  const wrapped = `${MACRO_BODY_WRAPPER_PREFIX}${bodyText}`;
+  return withSourceFile('macro-body.ts', wrapped, (sourceFile) =>
+    normalizeWrappedBodyQuotes(bodyText, wrapped, sourceFile),
+  );
+}
+
+function normalizeWrappedBodyQuotes(
+  bodyText: string,
+  wrapped: string,
+  sourceFile: ts.SourceFile,
+): string {
+  const fn = sourceFile.statements[0];
+  if (!fn || !ts.isFunctionDeclaration(fn) || !fn.body) {
+    return bodyText;
+  }
+
+  const splices: TextSplice[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isStringLiteral(node) &&
+      wrapped[node.getStart(sourceFile)] === "'"
+    ) {
+      splices.push({
+        start: node.getStart(sourceFile),
+        end: node.getEnd(),
+        text: JSON.stringify(node.text),
+      });
+    }
+    node.forEachChild(visit);
+  };
+  fn.body.forEachChild(visit);
+
+  if (splices.length === 0) {
+    return bodyText;
+  }
+
+  return applyTextSplices(wrapped, splices).slice(
+    MACRO_BODY_WRAPPER_PREFIX.length,
+  );
 }
 
 function hasExportModifier(node: {
@@ -485,6 +641,21 @@ function hasExportModifier(node: {
     ) ?? false
   );
 }
+
+// Identifiers a macro function may reference without tripping
+// `validateMacroFunction`'s free-identifier guard even though they are
+// never locally declared: the language's own non-capturing globals. A
+// macro's expanded call site is spliced into the caller's own module scope,
+// so referencing one of these can never introduce the closure-capture
+// hazard the guard exists to catch — none of these names could have been
+// shadowed away from their global meaning by anything the macro controls.
+const ALLOWED_MACRO_GLOBALS: Record<string, true> = {
+  typia: true,
+  undefined: true,
+  NaN: true,
+  Infinity: true,
+  globalThis: true,
+};
 
 function validateMacroFunction(
   fn: ts.FunctionDeclaration,
@@ -526,8 +697,14 @@ function validateMacroFunction(
   const usedNames = new Set<string>();
   collectUsedValueIdentifiers(fn.body, usedNames);
 
+  // These identifiers resolve to the language's own non-capturing globals,
+  // never to a lexically-enclosing variable, so referencing them can never
+  // introduce the closure-capture hazard this guard exists to catch (a
+  // macro's expanded call site is spliced into a caller's own module scope,
+  // where none of these names could have been shadowed away from their
+  // global meaning by anything the macro itself controls).
   const freeNames = [...usedNames].filter(
-    (name) => name !== 'typia' && !declaredNames.has(name),
+    (name) => !ALLOWED_MACRO_GLOBALS[name] && !declaredNames.has(name),
   );
 
   if (freeNames.length > 0) {
@@ -548,7 +725,11 @@ function validateMacroFunction(
   void sourceFile;
 }
 
-function addBindingNames(name: ts.BindingName, into: Set<string>): void {
+function addBindingNames(
+  name: ts.BindingName | undefined,
+  into: Set<string>,
+): void {
+  if (name === undefined) return;
   if (ts.isIdentifier(name)) {
     into.add(name.text);
     return;
@@ -567,7 +748,7 @@ function collectDeclaredNames(node: ts.Node, into: Set<string>): void {
   const visit = (current: ts.Node): void => {
     if (
       ts.isVariableDeclaration(current) ||
-      ts.isParameter(current) ||
+      ts.isParameterDeclaration(current) ||
       ts.isBindingElement(current)
     ) {
       addBindingNames(current.name, into);
@@ -582,14 +763,22 @@ function collectDeclaredNames(node: ts.Node, into: Set<string>): void {
       addBindingNames(current.variableDeclaration.name, into);
     }
 
-    ts.forEachChild(current, visit);
+    current.forEachChild(visit);
   };
 
   visit(node);
 }
 
-function collectUsedValueIdentifiers(node: ts.Node, into: Set<string>): void {
+function collectUsedValueIdentifiers(
+  node: ts.Node,
+  into: Set<string>,
+  excludeNodes?: ReadonlySet<ts.Node>,
+): void {
   const visit = (current: ts.Node): void => {
+    if (excludeNodes?.has(current)) {
+      return;
+    }
+
     if (isTypeOnlyNode(current)) {
       return;
     }
@@ -612,7 +801,7 @@ function collectUsedValueIdentifiers(node: ts.Node, into: Set<string>): void {
       return;
     }
 
-    ts.forEachChild(current, visit);
+    current.forEachChild(visit);
   };
 
   visit(node);
@@ -633,7 +822,7 @@ function isDeclarationIdentifier(
 ): boolean {
   return (
     (ts.isVariableDeclaration(parent) && parent.name === identifier) ||
-    (ts.isParameter(parent) && parent.name === identifier) ||
+    (ts.isParameterDeclaration(parent) && parent.name === identifier) ||
     (ts.isBindingElement(parent) && parent.name === identifier) ||
     ((ts.isFunctionDeclaration(parent) ||
       ts.isFunctionExpression(parent) ||
@@ -662,9 +851,9 @@ function isPropertyNameIdentifier(
   }
   if (
     ts.isPropertyDeclaration(parent) ||
-    ts.isPropertySignature(parent) ||
+    ts.isPropertySignatureDeclaration(parent) ||
     ts.isMethodDeclaration(parent) ||
-    ts.isMethodSignature(parent) ||
+    ts.isMethodSignatureDeclaration(parent) ||
     ts.isEnumMember(parent)
   ) {
     return parent.name === identifier;
@@ -675,11 +864,11 @@ function isPropertyNameIdentifier(
   return false;
 }
 
-function createExpandedMacroCall(
+function buildExpandedMacroText(
   call: ts.CallExpression,
   sourceFile: ts.SourceFile,
   macro: TypeMacroDefinition,
-): ts.Expression {
+): string {
   if (!call.typeArguments || call.typeArguments.length === 0) {
     throw new Error(
       `[type-macros] Macro ${macro.exportName} requires explicit type arguments in ${sourceFile.fileName}.`,
@@ -712,14 +901,17 @@ function createExpandedMacroCall(
   const asyncPrefix = macro.isAsync ? 'async ' : '';
 
   const expandedExpressionText = `(${asyncPrefix}function(${paramsText}) {\n${typeAliases}${typeAliases.length > 0 ? '\n' : ''}${bodyInner}\n})(${argsText})`;
-  const expandedExpression = parseExpression(expandedExpressionText);
-  if (!expandedExpression) {
+  // Validation only: confirms the generated text is a syntactically valid
+  // expression before it is spliced into the source, exactly as before. The
+  // parsed node itself is discarded -- text-splicing composes the final
+  // output, so no printer ever re-emits this fragment.
+  if (!parseExpression(expandedExpressionText)) {
     throw new Error(
       `[type-macros] Failed to parse expanded macro ${macro.exportName} from ${macro.sourcePath}.`,
     );
   }
 
-  return markNodeSynthetic(expandedExpression);
+  return expandedExpressionText;
 }
 
 function stripBraces(blockText: string): string {
@@ -730,37 +922,20 @@ function stripBraces(blockText: string): string {
   return trimmed.slice(1, -1).trim();
 }
 
-function parseExpression(expressionText: string): ts.Expression | null {
-  const sourceFile = ts.createSourceFile(
+/** Whether `expressionText` parses as one expression. */
+function parseExpression(expressionText: string): boolean {
+  return withSourceFile(
     'macro-expansion.ts',
     `const __macro_expanded = ${expressionText};`,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.TS,
+    (sourceFile) => {
+      const firstStatement = sourceFile.statements[0];
+      if (!firstStatement || !ts.isVariableStatement(firstStatement)) {
+        return false;
+      }
+      const declaration = firstStatement.declarationList.declarations[0];
+      return declaration?.initializer !== undefined;
+    },
   );
-
-  const firstStatement = sourceFile.statements[0];
-  if (!firstStatement || !ts.isVariableStatement(firstStatement)) {
-    return null;
-  }
-
-  const declaration = firstStatement.declarationList.declarations[0];
-  if (!declaration || !declaration.initializer) {
-    return null;
-  }
-
-  return declaration.initializer;
-}
-
-function markNodeSynthetic<TNode extends ts.Node>(node: TNode): TNode {
-  const visit = (current: ts.Node): void => {
-    (current as { pos: number }).pos = -1;
-    (current as { end: number }).end = -1;
-    ts.forEachChild(current, visit);
-  };
-
-  visit(node);
-  return node;
 }
 
 function hasRuntimeTypiaImport(sourceFile: ts.SourceFile): boolean {
@@ -770,13 +945,14 @@ function hasRuntimeTypiaImport(sourceFile: ts.SourceFile): boolean {
     }
     if (
       !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== 'typia'
+      (statement.moduleSpecifier.text !== 'typia' &&
+        statement.moduleSpecifier.text !== 'typia/lib/module')
     ) {
       continue;
     }
 
     const clause = statement.importClause;
-    if (!clause || clause.isTypeOnly) {
+    if (!clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) {
       continue;
     }
 
@@ -789,5 +965,4 @@ function hasRuntimeTypiaImport(sourceFile: ts.SourceFile): boolean {
 export function clearTypeMacroCaches(): void {
   macroPackageCache.clear();
   resolvedPackageJsonCache.clear();
-  moduleCompilerOptionsCache.clear();
 }

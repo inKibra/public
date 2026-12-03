@@ -25,13 +25,6 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 pub struct HapticFeedback<R: Runtime>(PluginHandle<R>);
 
 impl<R: Runtime> HapticFeedback<R> {
-  pub fn vibrate(&self, payload: HapticVibrateRequest) -> crate::Result<HapticResponse> {
-    self
-      .0
-      .run_mobile_plugin("vibrate", payload)
-      .map_err(Into::into)
-  }
-
   pub fn impact_feedback(&self, payload: ImpactFeedbackRequest) -> crate::Result<HapticResponse> {
     self
       .0
@@ -43,6 +36,13 @@ impl<R: Runtime> HapticFeedback<R> {
     self
       .0
       .run_mobile_plugin("selectionFeedback", ())
+      .map_err(Into::into)
+  }
+
+  pub fn notification_feedback(&self, payload: NotificationFeedbackRequest) -> crate::Result<HapticResponse> {
+    self
+      .0
+      .run_mobile_plugin("notificationFeedback", payload)
       .map_err(Into::into)
   }
 }

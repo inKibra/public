@@ -3,17 +3,18 @@
  *
  * Tests core functionality:
  * 1. Result type utilities (Ok, Err, match, map, etc.)
- * 2. Route matching (matchAppRoute)
- * 3. Location sources (createSegmentSource, createVirtualSource)
- * 4. Query parameter parsing
+ * 2. Location sources (createSegmentSource, createVirtualSource)
+ * 3. Query parameter parsing
  */
 
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { GlobalRegistrator } from '@happy-dom/global-registrator';
 // Query parsing
 import { parseNamespacedQuery, serializeNamespacedQuery } from './app-routes';
 // Location sources
 import {
   buildCheckpointUrl,
+  createHashSource,
   createSegmentSource,
   createVirtualSource,
 } from './location-source';
@@ -31,9 +32,12 @@ import {
   unwrapErr,
   unwrapOr,
 } from './result';
-// Route matching
-import { matchAppRoute } from './route-matcher';
+import { brandRouterHref, mergeRouterSearchParams } from './router-href';
+import { resolveMountedRouterHref } from './router';
 
+afterEach(async () => {
+  await GlobalRegistrator.unregister().catch(() => undefined);
+});
 // ============================================================================
 // Result Type Tests
 // ============================================================================
@@ -218,6 +222,130 @@ describe('Location sources', () => {
       expect(query.q).toBe('test');
       expect(query.page).toBe('1');
     });
+
+    test('preserves the URL fragment in checkpoints', () => {
+      const source = createSegmentSource(
+        'https://example.com/search?q=test#results',
+      );
+      expect(source.getCheckpointState().path).toBe('/search?q=test#results');
+    });
+  });
+
+  describe('createHashSource', () => {
+    test('parses hash path correctly', () => {
+      const source = createHashSource('https://example.com/#/tt/training/abc');
+      expect(source.getPath()).toBe('/tt/training/abc');
+    });
+
+    test('parses hash query params via getQuery', () => {
+      const source = createHashSource(
+        'https://example.com/#/tt/feed/posts?tab=latest&page=2',
+      );
+      const query = source.getQuery();
+      expect(query.tab).toBe('latest');
+      expect(query.page).toBe('2');
+    });
+
+    test('defaults to root when hash is empty', () => {
+      const source = createHashSource('https://example.com/');
+      expect(source.getPath()).toBe('/');
+    });
+
+    test('parses hash route from raw hash URL with path and query', () => {
+      const source = createHashSource('#/tt/path?query=value&mode=run');
+      expect(source.getPath()).toBe('/tt/path');
+      expect(source.getQuery()).toEqual({ query: 'value', mode: 'run' });
+      expect(source.getCheckpointState()).toEqual({
+        path: '/tt/path?query=value&mode=run',
+      });
+    });
+
+    test('preserves in-hash fragments in checkpoint state', () => {
+      const source = createHashSource('#/dashboard?postId=abc#promo');
+      expect(source.getPath()).toBe('/dashboard');
+      expect(source.getQuery()).toEqual({ postId: 'abc' });
+      expect(source.getCheckpointState()).toEqual({
+        path: '/dashboard?postId=abc#promo',
+      });
+    });
+
+    test('ignores document path and query when a full URL has no hash', () => {
+      const source = createHashSource('https://example.com/native?from=shell');
+      expect(source.getPath()).toBe('/');
+      expect(source.getQuery()).toEqual({});
+      expect(source.getCheckpointState()).toEqual({ path: '/' });
+    });
+
+    test('ignores path-only document URLs without a hash route', () => {
+      const source = createHashSource('/native?from=shell');
+      expect(source.getPath()).toBe('/');
+      expect(source.getQuery()).toEqual({});
+      expect(source.getCheckpointState()).toEqual({ path: '/' });
+    });
+    test('navigates by updating only the hash route on the client', async () => {
+      GlobalRegistrator.register({ url: 'https://example.com/' });
+      window.history.replaceState(
+        null,
+        '',
+        'https://example.com/native-host?native=1#/tt/start?mode=go',
+      );
+      const source = createHashSource(window.location.href);
+
+      source.navigate('/tt/next?foo=bar');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(window.location.pathname).toBe('/native-host');
+      expect(window.location.search).toBe('?native=1');
+      expect(window.location.hash).toBe('#/tt/next?foo=bar');
+      expect(source.getPath()).toBe('/tt/next');
+      expect(source.getQuery()).toEqual({ foo: 'bar' });
+      expect(source.getCheckpointState()).toEqual({
+        path: '/tt/next?foo=bar',
+      });
+    });
+
+    test('subscribes to browser hashchange events on the client', () => {
+      GlobalRegistrator.register({ url: 'https://example.com/' });
+      window.history.replaceState(null, '', 'https://example.com/#/tt/start');
+      const source = createHashSource(window.location.href);
+      let callCount = 0;
+      const unsubscribe = source.subscribe(() => {
+        callCount += 1;
+      });
+
+      window.location.hash = '#/tt/changed?tab=one';
+      window.dispatchEvent(new Event('hashchange'));
+      expect(callCount).toBe(1);
+      expect(source.getPath()).toBe('/tt/changed');
+      expect(source.getQuery()).toEqual({ tab: 'one' });
+
+      unsubscribe();
+      window.dispatchEvent(new Event('hashchange'));
+      expect(callCount).toBe(1);
+    });
+
+    test('notifies subscribers when replacing the current hash route', () => {
+      GlobalRegistrator.register({ url: 'https://example.com/' });
+      window.history.replaceState(
+        null,
+        '',
+        'https://example.com/#/tt/training',
+      );
+      const source = createHashSource(window.location.href);
+      let callCount = 0;
+      const unsubscribe = source.subscribe(() => {
+        callCount += 1;
+      });
+
+      try {
+        source.navigate('/tt/training', { replace: true });
+
+        expect(window.location.hash).toBe('#/tt/training');
+        expect(callCount).toBe(1);
+      } finally {
+        unsubscribe();
+      }
+    });
   });
 
   describe('createVirtualSource', () => {
@@ -397,32 +525,54 @@ describe('Namespaced query parsing', () => {
 // Route Matching Tests (requires route tree setup)
 // ============================================================================
 
-describe('Route matching (matchAppRoute)', () => {
-  // Note: Full route matching tests would require setting up a complete
-  // route tree with createAppRouteTree. These are placeholder tests
-  // demonstrating the test structure.
-
-  test('matchAppRoute is a function', () => {
-    expect(typeof matchAppRoute).toBe('function');
+describe('router navigation search parameters', () => {
+  test('preserves current params and applies overrides and deletions', () => {
+    expect(
+      String(
+        mergeRouterSearchParams(
+          brandRouterHref('/next?route=value'),
+          { keep: 'yes', remove: 'old', route: 'old' },
+          { add: 'new', remove: null },
+        ),
+      ),
+    ).toBe('/next?keep=yes&route=value&add=new');
   });
 
-  // Integration tests with real route trees would go here
-  // Example structure:
-  //
-  // test('matches root path', () => {
-  //   const routes = createAppRouteTree({}).page({ component: RootPage });
-  //   const result = matchAppRoute(routes, new URL('https://example.com/'));
-  //   expect(result.root).not.toBeNull();
-  // });
-  //
-  // test('matches segment with params', () => {
-  //   const routes = createAppRouteTree({})
-  //     .outlets((o) => ({
-  //       main: o.outlet('main').segments((s) => ({
-  //         ':id': s.leaf(':id').page({ component: DetailPage }),
-  //       })),
-  //     }));
-  //   const result = matchAppRoute(routes, new URL('https://example.com/123'));
-  //   expect(result.outlets.main?.params.id).toBe('123');
-  // });
+  test('clearParams starts from only destination and explicit params', () => {
+    expect(
+      String(
+        mergeRouterSearchParams(
+          brandRouterHref('/next?route=value'),
+          { stale: 'yes' },
+          { add: 'new' },
+          true,
+        ),
+      ),
+    ).toBe('/next?route=value&add=new');
+  });
+});
+
+describe('mounted router href resolution', () => {
+  test.each([
+    {
+      name: 'prefixes a route that is relative to the mount',
+      mountPath: '/portal',
+      to: brandRouterHref('/settings'),
+      expected: '/portal/settings',
+    },
+    {
+      name: 'does not double-prefix a route already under the mount',
+      mountPath: '/portal',
+      to: brandRouterHref('/portal/settings'),
+      expected: '/portal/settings',
+    },
+    {
+      name: 'preserves a route when the mount is empty',
+      mountPath: '',
+      to: brandRouterHref('/settings'),
+      expected: '/settings',
+    },
+  ])('$name', ({ mountPath, to, expected }) => {
+    expect(String(resolveMountedRouterHref(mountPath, to))).toBe(expected);
+  });
 });

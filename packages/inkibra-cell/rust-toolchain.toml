@@ -1,0 +1,7 @@
+# The toolchain upstream celld builds and lints v0.6.3 with (RUST_VERSION in
+# its Dockerfile and release workflow). Newer clippy releases add lints the
+# vendored code does not pass; move this with the upstream baseline.
+[toolchain]
+channel = "1.98.1"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

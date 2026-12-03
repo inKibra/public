@@ -1,0 +1,48 @@
+# The executor spike: a Rust host that runs Bun cell executors in sandboxes
+# and checks the executor guarantees of design v0.5. See README.md and
+# the executor spike.
+[package]
+name = "inkibra-cell-executor"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "executor-spike"
+path = "src/main.rs"
+
+[dependencies]
+# Capture, restore verification and latency summaries from spike 1.
+inkibra-cell-sqlite = { path = "../sqlite" }
+celld-ltx = { path = "../crates/ltx", default-features = false }
+anyhow.workspace = true
+base64.workspace = true
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "server", "http1"] }
+hyper-util = { workspace = true, features = ["tokio"] }
+libc.workspace = true
+rand.workspace = true
+rusqlite = { workspace = true, features = ["bundled"] }
+# HTTPS for a real model provider (spike 7).
+rustls.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+# The host↔Bun wire protocol is defined once here; its JSON Schema (and
+# from it the TypeScript types) is generated (inKibra/core#1479).
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "io-util", "process", "time", "sync"] }
+# Spike 11: signed service calls between deployments, and the database
+# proxy's SCRAM-SHA-256 and MD5 authentication to Postgres.
+hex.workspace = true
+hmac.workspace = true
+md-5.workspace = true
+pbkdf2.workspace = true
+sha2.workspace = true

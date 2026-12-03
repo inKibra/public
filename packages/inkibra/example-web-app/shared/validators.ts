@@ -2,7 +2,8 @@
  * Validators re-exported from schemas.ts
  *
  * Import from here for convenience, but the actual typia validators
- * are defined in schemas.ts and processed by generate-schemas.
+ * are defined in schemas.ts and transformed at load time by the
+ * build-pack loadSchemasPlugin.
  */
 
 export {

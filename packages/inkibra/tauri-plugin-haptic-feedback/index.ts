@@ -1,30 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 
-export type CustomPattern = {
-  durations: number[];
-  intensities: number[];
-};
-
-export type HapticVibrateRequest =
-  | {
-      pattern: 'short' | 'medium' | 'long';
-    }
-  | {
-      pattern: 'custom';
-      customPattern: CustomPattern;
-    };
-
 export type HapticResponse = {
   success: boolean;
 };
-
-export async function vibrate(
-  pattern: HapticVibrateRequest,
-): Promise<HapticResponse> {
-  return await invoke<HapticResponse>('plugin:haptic-feedback|vibrate', {
-    payload: pattern,
-  });
-}
 
 export async function impactFeedback(
   style: 'light' | 'medium' | 'heavy',
@@ -42,5 +20,18 @@ export async function impactFeedback(
 export async function selectionFeedback(): Promise<HapticResponse> {
   return await invoke<HapticResponse>(
     'plugin:haptic-feedback|selection_feedback',
+  );
+}
+
+export async function notificationFeedback(
+  style: 'success' | 'warning' | 'error',
+): Promise<HapticResponse> {
+  return await invoke<HapticResponse>(
+    'plugin:haptic-feedback|notification_feedback',
+    {
+      payload: {
+        style,
+      },
+    },
   );
 }

@@ -1,6 +1,6 @@
 # Denzel Workers
 
-Cloudflare Workers for the denzel deployment system.
+Cloudflare CDN Worker implementation for the denzel deployment system.
 
 ## Workers
 
@@ -24,19 +24,6 @@ A Cloudflare Worker for serving R2-stored content with caching and image transfo
 /{bucketName}/{mediaType}/{privacyLevel}/{contentType}/{ownerId}/{year}/{month}/{day}/{id}.{extension}
 ```
 
-### Site Asset Worker
-
-A Cloudflare Worker for serving static site assets like favicons and other static files.
-
-**Location**: `workers/site-asset-worker/`
-
-**Features**:
-
-- Serves static assets from R2 storage
-- Domain-based routing for multi-site support
-- Favicon and manifest file serving
-- Well-known file serving
-- Asset caching and optimization
 
 ## Development
 
@@ -53,6 +40,10 @@ bun run dev
 
 ## Usage
 
-This package is used by `@inkibra/denzel-cli` for deploying Cloudflare Workers. The workers are not meant to be used directly but through the denzel CLI commands.
+This package provides the Denzel CDN worker used by `@inkibra/denzel-cli`.
+Deploy and manage it through:
 
-See the [denzel-cli documentation](../../denzel-cli/README.md) for deployment instructions.
+```bash
+inkibra-denzel cdn-workers <deploy|tail|dry-run|set-secrets>
+```
+

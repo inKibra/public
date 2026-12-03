@@ -1,0 +1,37 @@
+{
+  "name": "@inkibra/router-runtime",
+  "version": "0.7.1",
+  "license": "MIT",
+  "description": "Runtime-neutral server execution for @inkibra/router",
+  "main": "index.ts",
+  "types": "index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./webhook": "./type-webhook.ts",
+    "./host-graph": "./lib/host-graph/index.ts",
+    "./react": "./react/index.ts"
+  },
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@inkibra/api-base": "workspace:*",
+    "@inkibra/crypto-jwt-claim": "workspace:*",
+    "@inkibra/logger": "workspace:*",
+    "@inkibra/router": "workspace:*",
+    "@inkibra/site-driver-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "typia": "catalog:",
+    "@inkibra/build-pack": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  }
+}

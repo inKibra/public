@@ -7,7 +7,7 @@
 
 import type { BunPlugin } from 'bun';
 import { join } from 'path';
-import { storybookPlugin } from '../plugin';
+import { createStorybookBuildPlugin } from '../plugin';
 
 /**
  * Result from preload function, merged into build options.
@@ -28,7 +28,7 @@ export type BuildOptions = {
   outdir?: string;
   /** Whether to minify output */
   minify?: boolean;
-  /** Bun plugins for the bundler (e.g., vanilla-extract) */
+  /** Bun plugins for the bundler */
   plugins?: BunPlugin[];
   /** CSS file paths to inject as <link> tags in HTML head */
   css?: string[];
@@ -36,7 +36,7 @@ export type BuildOptions = {
   head?: string[];
   /**
    * Async setup function that runs before build.
-   * Use for pre-compilation steps (e.g., vanilla-extract pre-compile).
+   * Use for pre-compilation steps.
    * Results are merged with the other options.
    */
   preload?: () => Promise<PreloadResult>;
@@ -84,8 +84,10 @@ export async function buildStorybookRuntime(
     ...(preloadResult.head ?? []),
   ];
 
-  // Register the storybook plugin for virtual:storybook resolution
-  storybookPlugin({ packageRoot, logWarnings: true });
+  const storybookBuildPlugin = createStorybookBuildPlugin({
+    packageRoot,
+    logWarnings: true,
+  });
 
   const runtimeDir = join(import.meta.dir, '..', 'runtime');
 
@@ -98,7 +100,7 @@ export async function buildStorybookRuntime(
     minify,
     splitting: true,
     naming: '[name].[ext]',
-    plugins,
+    plugins: [storybookBuildPlugin, ...plugins],
     external: [], // Bundle everything
   });
 
@@ -119,7 +121,7 @@ export async function buildStorybookRuntime(
     minify,
     splitting: true,
     naming: '[name].[ext]',
-    plugins,
+    plugins: [storybookBuildPlugin, ...plugins],
     external: [],
   });
 

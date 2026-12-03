@@ -46,8 +46,7 @@ export interface HmrUpdate {
  * - Error reporting from client
  */
 export type HmrClientMessage =
-  | { type: 'ready' }
-  | { type: 'error'; message: string };
+  { type: 'ready' } | { type: 'error'; message: string };
 
 /**
  * Options for creating an HMR server instance.
@@ -90,6 +89,8 @@ export interface DevServerOptions {
 
   /** Hostname to bind to (default: 'localhost') */
   hostname?: string;
+  /** Maximum idle request duration in seconds (Bun default: 10) */
+  idleTimeout?: number;
 
   /** The fetch handler for the application */
   fetch: (req: Request, server: unknown) => Response | Promise<Response>;

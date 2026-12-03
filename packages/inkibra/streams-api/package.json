@@ -1,0 +1,39 @@
+{
+  "name": "@inkibra/streams-api",
+  "version": "3.2.1",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Isomorphic ordered stream contracts and cell client",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./type-*": "./type-*.ts",
+    "./streams.routes": "./streams.routes.ts",
+    "./streams.routes.schemas": "./streams.routes.schemas.ts",
+    "./lib": "./lib/create-streams-client.ts"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "clean": "rm -rf build",
+    "format": "bun ../../../scripts/format-changed.ts --write"
+  },
+  "dependencies": {
+    "@inkibra/cell": "workspace:*",
+    "@inkibra/error-base": "workspace:*",
+    "@inkibra/router": "workspace:*",
+    "neverthrow": "catalog:",
+    "typia": "catalog:"
+  },
+  "devDependencies": {
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/test-support": "workspace:*",
+    "@types/bun": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  }
+}

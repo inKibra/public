@@ -1,0 +1,25 @@
+{
+  "name": "@inkibra/filters",
+  "version": "0.3.0",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Canonical filter expression vocabulary: operator constants, per-value-type unions, in-memory matching, and URL DSL serialization",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "clean": "rm -rf build",
+    "test": "bun test"
+  },
+  "dependencies": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  }
+}

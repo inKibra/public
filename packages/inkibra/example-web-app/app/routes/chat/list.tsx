@@ -344,7 +344,6 @@ const ChannelsLayout = ({
           }),
         );
       } else {
-        // TODO: Show error toast
         console.error('Failed to create channel:', result.error);
       }
     } finally {

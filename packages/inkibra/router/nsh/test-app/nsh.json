@@ -1,0 +1,12 @@
+{
+  "name": "Router NSH binding test",
+  "id": "com.inkibra.router.nshtest",
+  "version": "0.0.0",
+  "build": 1,
+  "capabilities": {
+    "statusBar": true,
+    "network": {
+      "http": [{ "host": "router.test", "schemes": ["https"] }]
+    }
+  }
+}

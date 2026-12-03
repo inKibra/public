@@ -1,4 +1,4 @@
-import type { IValidation } from 'typia/lib';
+import type { IValidation } from 'typia/lib/module';
 import type { AppDefinition } from './create-app';
 import type { InitialStorageData } from './fetch-provider';
 import type { SerializableResult } from './result';
@@ -7,9 +7,8 @@ export type AppConfigSchema<TSchema> = {
   config: (input: unknown) => IValidation<TSchema>;
 };
 
-export type AppConfigSchemaType<T> = T extends AppConfigSchema<infer C>
-  ? C
-  : never;
+export type AppConfigSchemaType<T> =
+  T extends AppConfigSchema<infer C> ? C : never;
 
 export type BaseAppConfigSchema = Record<string, unknown>;
 
@@ -38,7 +37,7 @@ export function defineAppSchema<TSchema>(schema?: {
 }): AppConfigSchema<TSchema> {
   if (!schema) {
     throw new Error(
-      'defineAppSchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'defineAppSchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 
@@ -53,6 +52,24 @@ export function getMetaProperties(appId: string) {
     deviceStorage: `${appId}:deviceStorage`,
     mountPointId: `${appId}:mountPointId`,
   };
+}
+
+const MOUNT_META_PROPERTY = 'inkibra-app-mount';
+
+/** Reads the server-selected mount prefix from the SSR document. */
+export function readMountPathMeta(): string {
+  if (typeof document === 'undefined') {
+    throw new Error(
+      `Cannot read ${MOUNT_META_PROPERTY}: document is unavailable outside a browser`,
+    );
+  }
+  const content = document
+    .querySelector(`meta[name="${MOUNT_META_PROPERTY}"]`)
+    ?.getAttribute('content');
+  if (content === null || content === undefined) {
+    throw new Error(`Missing required meta tag: ${MOUNT_META_PROPERTY}`);
+  }
+  return content;
 }
 
 function readMetaTag(property: string): string | null {

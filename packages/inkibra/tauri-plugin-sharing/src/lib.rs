@@ -35,7 +35,13 @@ impl<R: Runtime, T: Manager<R>> crate::SharingExt<R> for T {
 /// Initializes the plugin.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
   Builder::new("sharing")
-    .invoke_handler(tauri::generate_handler![commands::ping, commands::share])
+    .invoke_handler(tauri::generate_handler![
+      commands::share_items,
+      commands::can_share_to,
+      commands::share_to_instagram_stories,
+      commands::share_to_tiktok,
+      commands::handle_tiktok_redirect
+    ])
     .setup(|app, api| {
       #[cfg(mobile)]
       let sharing = mobile::init(app, api)?;

@@ -1,0 +1,9 @@
+[default]
+description = "Default permissions for the AlarmKit plugin"
+permissions = [
+    "allow-get-authorization-status",
+    "allow-request-authorization",
+    "allow-schedule-alarm",
+    "allow-cancel-alarm",
+    "allow-list-alarms"
+]

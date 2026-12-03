@@ -1,4 +1,4 @@
-// biome-ignore lint/style/noRestrictedImports: typia is allowed in schemas
+// eslint-disable-next-line no-restricted-imports -- typia is allowed in schemas
 import typia from 'typia';
 import type {
   CdnWorkerConfig,

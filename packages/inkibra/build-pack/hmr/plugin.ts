@@ -145,7 +145,7 @@ export function createHmrRuntimePlugin(): BunPlugin {
         return {
           contents: `
             // HMR Runtime - connects to dev server and handles updates
-            import { connectHmr } from '@inkibra/router';
+            import { connectHmr } from '@inkibra/router/hmr-client';
 
             // Auto-connect in development
             if (typeof window !== 'undefined') {

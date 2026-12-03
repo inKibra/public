@@ -1,36 +1,42 @@
 {
   "name": "@inkibra/dal-connection",
-  "version": "5.0.1",
+  "version": "6.10.1",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "The dal",
+  "description": "Typed data access layer: models, indexes, queries and transactions over PostgreSQL (Drizzle; PGlite for development and tests) and SQLite cells",
   "types": "./index.ts",
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf ./build",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
     "test": "bun test",
+    "test:integration": "bun __tests__/integration/run-postgres-integration.ts",
     "test:watch": "bun test --watch"
   },
   "dependencies": {
+    "@cloudflare/workers-types": "catalog:",
     "@inkibra/error-base": "workspace:*",
+    "@inkibra/filters": "workspace:*",
     "@inkibra/logger": "workspace:*",
     "@inkibra/observable-cache": "workspace:*",
-    "@inkibra/test-support": "workspace:*",
-    "couchbase": "^4.2.1",
     "drizzle-orm": "catalog:",
-    "internal-storage": "^0.1.2",
-    "postgres": "^3.4.5"
+    "internal-storage": "catalog:",
+    "postgres": "^3.4.5",
+    "typia": "catalog:"
   },
   "devDependencies": {
     "@electric-sql/pglite": "catalog:",
-    "drizzle-kit": "catalog:"
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/test-support": "workspace:*",
+    "drizzle-kit": "catalog:",
+    "miniflare": "catalog:"
   },
   "peerDependencies": {
-    "neverthrow": "^6.0.0"
+    "neverthrow": "catalog:"
   },
   "repository": {
     "type": "git",

@@ -1,0 +1,36 @@
+{
+  "name": "@inkibra/tauri-plugin-alarm-kit",
+  "version": "0.2.3",
+  "author": "InKibra",
+  "description": "AlarmKit alarms and countdowns for Tauri iOS apps",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./alarm-kit-client": "./alarm-kit-client.ts",
+    "./alarm-spec": "./alarm-spec.ts",
+    "./reconcile": "./reconcile.ts"
+  },
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test": "bun test",
+    "clean": "rm -rf build"
+  },
+  "dependencies": {
+    "@inkibra/error-base": "workspace:*",
+    "@tauri-apps/api": "catalog:",
+    "neverthrow": "catalog:",
+    "typia": "catalog:"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "catalog:",
+    "@inkibra/build-pack": "workspace:*",
+    "@types/bun": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/inkibra/tauri-plugins.git"
+  }
+}

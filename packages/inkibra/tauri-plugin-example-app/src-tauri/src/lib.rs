@@ -17,6 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_auth::init())
         .plugin(tauri_plugin_notifications::init())
         .plugin(tauri_plugin_ota::init())
+        .plugin(tauri_plugin_camera::init())
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

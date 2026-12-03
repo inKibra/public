@@ -1,0 +1,33 @@
+{
+  "name": "@inkibra-cell/cli",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "bunx cell: the deployment tooling (releases, rollouts, live values, checkpoints).",
+  "exports": {
+    "./dev": "./dev.ts",
+    "./environments": "./environments.ts",
+    "./gcs": "./gcs.ts",
+    "./release": "./release.ts",
+    "./secrets": "./secrets.ts",
+    "./d1": "./d1.ts",
+    "./manifest": "./manifest.ts",
+    "./queues": "./queues.ts",
+    "./store": "./store.ts",
+    "./containers": "./containers.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  },
+  "dependencies": {
+    "@cfworker/json-schema": "4.1.1"
+  }
+}

@@ -7,8 +7,7 @@
  * - Status filtering
  */
 
-import type { RoutePageProps } from '@inkibra/router';
-import { AwaitResult } from '@inkibra/router';
+import { type RoutePageProps } from '@inkibra/router';
 import * as React from 'react';
 import type { Task, TaskStatus } from '../../../shared/types';
 import {
@@ -21,6 +20,7 @@ import {
   updateTaskMutation,
 } from '../../queries/task-queries';
 import type { appRoutes } from '../../routes';
+import { AwaitResult, useQuery } from '@inkibra/router/react';
 
 // ============================================================================
 // Types
@@ -30,20 +30,6 @@ import type { appRoutes } from '../../routes';
 type TasksPageProps = RoutePageProps<
   (typeof appRoutes.$pages.main.boards.main)[':boardId']
 >;
-
-// V2 props may not exist in V1 routes
-// biome-ignore lint/suspicious/noExplicitAny: V1/V2 compatibility
-type RunQueryFn = (query: any, args: any, opts?: any) => [Promise<any>, any];
-// biome-ignore lint/suspicious/noExplicitAny: V1/V2 compatibility
-type MutationFn = (
-  mutation: any,
-  opts?: any,
-) => { run: (args: any) => Promise<any>; isPending: boolean; result?: any };
-
-type V2Props = {
-  runQuery?: RunQueryFn;
-  mutation?: MutationFn;
-};
 
 // ============================================================================
 // Task Card Component
@@ -210,27 +196,21 @@ function TaskListSkeleton() {
 export default function BoardTasksPage({
   loaderData: _loaderData,
   params,
-  runQuery,
+  ctx,
   mutation,
-}: TasksPageProps & V2Props) {
+}: TasksPageProps) {
   const [statusFilter, setStatusFilter] = React.useState<TaskStatus | 'all'>(
     'all',
   );
 
-  // V2: Use runQuery with static query plans
-  // V1 fallback: show placeholder
-  if (!runQuery || !mutation) {
-    return (
-      <div style={{ padding: '16px', color: '#9ca3af' }}>
-        Tasks requires V2 routing
-      </div>
-    );
-  }
-
-  const [tasksPromise, optimisticTasks] = runQuery(tasksQuery, {
-    boardId: params.boardId,
-    status: statusFilter === 'all' ? undefined : statusFilter,
-  });
+  const [tasksPromise, optimisticTasks, queryState] = useQuery(
+    ctx,
+    tasksQuery,
+    {
+      boardId: params.boardId,
+      status: statusFilter === 'all' ? undefined : statusFilter,
+    },
+  );
 
   // Bind mutations
   const createTask = mutation(createTaskMutation, { defaultScope: 'global' });
@@ -310,7 +290,8 @@ export default function BoardTasksPage({
 
       <AwaitResult
         resolve={tasksPromise}
-        optimisticValue={optimisticTasks}
+        currentValue={optimisticTasks}
+        optimistic={queryState.optimistic}
         initialLoading={<TaskListSkeleton />}
         error={(err) => (
           <div style={{ padding: '16px', color: '#ef4444' }}>

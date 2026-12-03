@@ -62,14 +62,42 @@ targets:
     settings:
       base:
         ENABLE_BITCODE: false
-        ARCHS: [arm64, arm64-sim]
-        VALID_ARCHS: arm64  arm64-sim 
-        LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
-        LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
-        LIBRARY_SEARCH_PATHS[arch=arm64-sim]: $(inherited) $(PROJECT_DIR)/Externals/arm64-sim/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME) $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        # Both configurations build plain arm64; the SDK (iphoneos vs
+        # iphonesimulator) disambiguates device from simulator. The legacy
+        # synthetic `arm64-sim` arch cannot compile on this toolchain: Xcode
+        # derives the target triple from the arch name and clang rejects
+        # `arm64-apple-ios13.0-simulator-sim` as invalid (observed on
+        # Xcode 26.1 / Tauri CLI 2.11.4).
+        ARCHS: arm64
+        LIBRARY_SEARCH_PATHS[arch=x86_64]:
+          - $(inherited)
+          - $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION)
+          - $(SDKROOT)/usr/lib/swift
+          - $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)
+          - $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        LIBRARY_SEARCH_PATHS[arch=arm64]:
+          - $(inherited)
+          - $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION)
+          - $(SDKROOT)/usr/lib/swift
+          - $(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)
+          - $(TOOLCHAIN_DIR)/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        # Device and simulator builds SHARE Externals/arm64/$(CONFIGURATION):
+        # `tauri ios xcode-script` keys its output dir on the Xcode arch name,
+        # and both platforms build arch arm64. The Build Rust Code phase runs
+        # on every build (basedOnDependencyAnalysis: false), so the library is
+        # rewritten for the requested platform each time. If a link ever fails
+        # with `ld: library 'app' not found` while the file exists, suspect a
+        # stale wrong-platform libapp.a that the script failed to rewrite.
         ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
-        EXCLUDED_ARCHS[sdk=iphonesimulator*]: arm64
-        EXCLUDED_ARCHS[sdk=iphoneos*]: arm64-sim x86_64
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      # WARNING: do not "fix" a drift between this file and app.xcodeproj by
+      # running bare `xcodegen generate`. This directory is hand-maintained and
+      # has three other writers (Tauri's Info.ios.plist merge, plugin build.rs
+      # entitlement injection, and manual edits), none of which are represented
+      # here. Regenerating verifiably discards StoreKit.framework, the
+      # "inKibra Tauri Plugin Testbed" product name, the aps-environment
+      # entitlement, and every NS*UsageDescription / CFBundleURLTypes key.
       groups: [app]
     dependencies:
       - framework: libapp.a
@@ -79,6 +107,7 @@ targets:
       - sdk: MetalKit.framework
       - sdk: QuartzCore.framework
       - sdk: Security.framework
+      - sdk: StoreKit.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
     preBuildScripts:
@@ -88,4 +117,3 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
-          - $(SRCROOT)/Externals/arm64-sim/${CONFIGURATION}/libapp.a

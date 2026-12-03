@@ -1,15 +1,16 @@
 {
   "name": "@inkibra/storage-proxy",
-  "version": "4.0.9",
+  "version": "4.0.16",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "",
+  "description": "Proxy that keeps object properties in sync with localStorage or sessionStorage",
   "main": "./index.ts",
   "types": "./index.ts",
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf build"
   },
   "dependencies": {

@@ -7,7 +7,7 @@
  * Storage is organized by scope (from context definition):
  * - 'session': Cleared when browser session ends
  * - 'device': Persists across sessions
- * - 'authentication': Cleared on logout
+ * - 'response': Ephemeral outgoing-response data; never persisted
  */
 
 import type { StorageScope } from './transport';
@@ -47,8 +47,8 @@ export type StorageDriver = {
   remove(scope: StorageScope, name: string): Promise<void>;
 
   /**
-   * Clear all context values for a given scope
-   * Useful for logout (clears 'authentication' scope)
+   * Clear all persisted context values for a given scope.
+   * The response scope is ephemeral and has no stored values.
    * @param scope - The storage scope to clear
    */
   clearScope(scope: StorageScope): Promise<void>;
@@ -73,7 +73,7 @@ function getKeysForScope(storage: Storage, scope: StorageScope): string[] {
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i++) {
     const key = storage.key(i);
-    if (key && key.startsWith(prefix)) {
+    if (key?.startsWith(prefix)) {
       keys.push(key);
     }
   }
@@ -81,34 +81,40 @@ function getKeysForScope(storage: Storage, scope: StorageScope): string[] {
 }
 
 /**
- * Web storage driver using localStorage and sessionStorage
+ * Web storage driver using localStorage and sessionStorage.
  *
  * Scope mapping:
  * - 'session' → sessionStorage (cleared when browser closes)
  * - 'device' → localStorage (persists)
- * - 'authentication' → localStorage (cleared on logout via clearScope)
+ * - 'response' → no persistence
  */
+function getWebStorage(scope: StorageScope): Storage | undefined {
+  if (scope === 'session') return sessionStorage;
+  if (scope === 'device') return localStorage;
+  return undefined;
+}
 export const webStorageDriver: StorageDriver = {
   get: async (scope, name) => {
-    const storage = scope === 'session' ? sessionStorage : localStorage;
-    const key = createStorageKey(scope, name);
-    return storage.getItem(key);
+    const storage = getWebStorage(scope);
+    if (!storage) return null;
+    return storage.getItem(createStorageKey(scope, name));
   },
 
   set: async (scope, name, value) => {
-    const storage = scope === 'session' ? sessionStorage : localStorage;
-    const key = createStorageKey(scope, name);
-    storage.setItem(key, value);
+    const storage = getWebStorage(scope);
+    if (!storage) return;
+    storage.setItem(createStorageKey(scope, name), value);
   },
 
   remove: async (scope, name) => {
-    const storage = scope === 'session' ? sessionStorage : localStorage;
-    const key = createStorageKey(scope, name);
-    storage.removeItem(key);
+    const storage = getWebStorage(scope);
+    if (!storage) return;
+    storage.removeItem(createStorageKey(scope, name));
   },
 
   clearScope: async (scope) => {
-    const storage = scope === 'session' ? sessionStorage : localStorage;
+    const storage = getWebStorage(scope);
+    if (!storage) return;
     const keys = getKeysForScope(storage, scope);
     for (const key of keys) {
       storage.removeItem(key);
@@ -129,21 +135,22 @@ export function createInMemoryStorageDriver(): StorageDriver {
 
   return {
     get: async (scope, name) => {
-      const key = createStorageKey(scope, name);
-      return storage.get(key) ?? null;
+      if (scope === 'response') return null;
+      return storage.get(createStorageKey(scope, name)) ?? null;
     },
 
     set: async (scope, name, value) => {
-      const key = createStorageKey(scope, name);
-      storage.set(key, value);
+      if (scope === 'response') return;
+      storage.set(createStorageKey(scope, name), value);
     },
 
     remove: async (scope, name) => {
-      const key = createStorageKey(scope, name);
-      storage.delete(key);
+      if (scope === 'response') return;
+      storage.delete(createStorageKey(scope, name));
     },
 
     clearScope: async (scope) => {
+      if (scope === 'response') return;
       const prefix = `ctx:${scope}:`;
       for (const key of storage.keys()) {
         if (key.startsWith(prefix)) {

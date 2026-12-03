@@ -3,12 +3,7 @@ import pino from 'pino';
 
 export type LogLevel = 10 | 20 | 30 | 40 | 50 | 60;
 export type LogLevelLiterals =
-  | 'trace'
-  | 'debug'
-  | 'info'
-  | 'warn'
-  | 'error'
-  | 'fatal';
+  'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
 export class Logger {
   private constructor(
     private readonly name: string,
@@ -40,8 +35,17 @@ export class Logger {
     60: 'fatal',
   };
 
+  public static readonly levelFromName: Record<LogLevelLiterals, LogLevel> = {
+    trace: 10,
+    debug: 20,
+    info: 30,
+    warn: 40,
+    error: 50,
+    fatal: 60,
+  };
+
   private streams: Array<{
-    level: string;
+    level: LogLevelLiterals;
     type: string;
     stream: { write: (rec: Object) => void };
   }> = [];
@@ -54,10 +58,13 @@ export class Logger {
     this.streams.push(streamConfig);
   }
 
+  // A stream's level is a minimum, not an exact match. Registering at 'info'
+  // means info and everything more severe; anything else silently drops the
+  // records a subscriber most wants (the auth log forwarder attaches at 'info'
+  // and would otherwise never forward a single warn, error, or fatal).
   private logToStreams(level: LogLevel, rec: Object) {
-    const levelName = Logger.nameFromLevel[level];
     this.streams.forEach((streamConfig) => {
-      if (streamConfig.level === levelName) {
+      if (level >= Logger.levelFromName[streamConfig.level]) {
         streamConfig.stream.write(rec);
       }
     });
@@ -131,6 +138,14 @@ export class Logger {
 
   public child(bindings: Record<string, unknown> & { component: string }) {
     const newName = `${this.name}:${bindings.component}`;
+    // Streams are NOT inherited, and that is a defect rather than a decision:
+    // a component that takes `logger.child({ component })` silently drops every
+    // record from any stream attached to its parent. Callers work around it by
+    // re-attaching to each child by hand (see `createCapturedErrorLogger` in
+    // @inkibra/streams-api's client test), and inheriting here would double-deliver
+    // to those callers because the child would then carry two copies of the
+    // same sink. Fixing this means removing those workarounds in the same
+    // change; @inkibra/streams-api is currently a protected boundary.
     return new Logger(
       newName,
       this.logger.child({ ...bindings, name: newName }),

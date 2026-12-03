@@ -1,0 +1,11 @@
+{
+  "name": "cell-conf-containers",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": { "CONF_KEY": "<set at deploy>" },
+  "workers_dev": true,
+  "containers": [{ "class_name": "Box", "image": "../../../cloudflare/__tests__/fixtures/containers/echo/Dockerfile", "max_instances": 3, "instance_type": "basic" }],
+  "durable_objects": { "bindings": [{ "name": "BOX", "class_name": "Box" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Box"] }]
+}

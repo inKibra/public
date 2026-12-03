@@ -169,7 +169,6 @@ const ChannelPage = ({
         setNewMessage('');
         // Message will appear via useLive stream
       } else {
-        // TODO: Show error toast
         console.error('Failed to send message:', result.error);
       }
     } finally {

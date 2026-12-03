@@ -1,0 +1,2 @@
+#!/bin/sh
+exec "${ARTIFACTS_BUN:-bun}" "$(dirname "$0")/../hook.ts"

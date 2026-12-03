@@ -1,0 +1,23 @@
+[install]
+linker = "isolated"
+
+[install.scopes]
+
+# `bun fmt` (scripts/format-changed.ts: `bun run format` / `lint:format`).
+[fmt]
+printWidth = 80
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = true
+trailingComma = "all"
+bracketSpacing = true
+arrowParens = "always"
+endOfLine = "lf"
+ignorePatterns = [
+  "**/layout-seed.ts",
+  # TypeScript 7.1 `declare module … with { … }`, which Bun's parser does not read yet.
+  "packages/inkibra/build-pack/denzel-asset-modules.d.ts",
+  # Generated from the executor's Rust protocol; a test compares it byte for byte.
+  "packages/inkibra-cell/executor/protocol.gen.ts",
+]

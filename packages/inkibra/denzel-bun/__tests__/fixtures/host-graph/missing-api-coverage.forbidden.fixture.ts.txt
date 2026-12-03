@@ -1,0 +1,86 @@
+// NOTE: this fixture is MATERIALIZED into __tests__/materialized-*/ before it is
+// compiled — relative imports resolve from THAT directory, not from fixtures/.
+
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import {
+  createPublicAPIRoute,
+  createApiRouteHandler,
+  createAppRouteTree,
+  defineRouteSchema,
+  HttpMethod,
+  SerializableResult,
+  StatusCode,
+} from '@inkibra/router';
+import {
+  defineBackend,
+  defineFrontend,
+  defineHost,
+  defineHosts,
+  mount,
+} from '../../lib/host-graph/index';
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const emptyRecord: Record<string, never> = {};
+const routeResponse = SerializableResult.toOk({ ok: true as const }, StatusCode.OK);
+const routeSchema = defineRouteSchema<
+  Record<string, never>,
+  Record<string, never>,
+  undefined,
+  typeof routeResponse
+>({
+  pathParams: () => okValidation(emptyRecord),
+  pathQuery: () => okValidation(emptyRecord),
+  body: () => okValidation(undefined),
+  response: () => okValidation(routeResponse),
+});
+const getTenant = createPublicAPIRoute({
+  name: 'getTenant',
+  method: HttpMethod.GET,
+  path: '/api/tenant',
+  schema: routeSchema,
+});
+const Page: ComponentType<Record<string, never>> = () => null;
+const appRoutes = createAppRouteTree({})
+  .public()
+  .api({ getTenant })
+  .page({ component: Page })
+  .outlets(() => ({}));
+const app = { appId: 'tenant', mountPath: '/', routes: appRoutes };
+
+const frontend = defineFrontend({
+  name: 'tenant-frontend',
+  surface: { app },
+  contextCodecs: {},
+  render: (apis) => {
+    void apis.getTenant;
+    return async () => ({ html: 'ok', finalCodecContext: { session: {}, device: {}, response: {} } });
+  },
+});
+const backend = defineBackend({
+  name: 'tenant-backend',
+  apiRoutes: {}, // forbidden-addition: remove the covering backend route
+  handlers: () => ({
+    apiHandlers: {
+      getTenant: createApiRouteHandler({
+        route: getTenant,
+        handler: async () => routeResponse,
+      }),
+    },
+  }),
+});
+const host = defineHost({
+  mounts: {
+    '/app': mount.app(frontend),
+    '/apis': mount.apis(backend),
+  },
+});
+const graph = defineHosts({
+  hosts: { 'zerbly.site': host },
+  trustForwardedHost: { mode: 'never' },
+});
+
+void graph;

@@ -5,19 +5,16 @@
  * - Entity storage by type:id
  * - Status tracking (ok, not-found, deleted, error)
  * - DSL query support
- * - Optimistic overlays (global + scoped)
+ * - Optimistic overlays (global + scoped): a whole version of an entity,
+ *   or a change applied on top of whatever the server last said
  * - SSR serialize/hydrate (committed only)
  * - Subscription by DSL selection with scope support
  */
 
-import {
-  type FilterExpression,
-  matchesFilters,
-  type QueryParams,
-} from './query-dsl';
+import { matchesFilters, type QueryParams } from '@inkibra/filters';
 
-// Re-export query-dsl types and functions for consumers
-export * from './query-dsl';
+// Re-export the canonical filter/DSL surface for consumers.
+export * from '@inkibra/filters';
 
 // ============================================================================
 // Types
@@ -26,6 +23,60 @@ export * from './query-dsl';
 export type EntityId = string;
 export type EntityType = string;
 export type EntityKey = `${EntityType}:${EntityId}`;
+
+export type Immutable<T> = T extends
+  string | number | boolean | bigint | symbol | null | undefined
+  ? T
+  : T extends (...args: never[]) => unknown
+    ? T
+    : T extends object
+      ? { readonly [K in keyof T]: Immutable<T[K]> }
+      : T;
+export type OptimisticToken = symbol;
+export type CacheEntity = { type: EntityType; id: EntityId };
+/**
+ * What a write shows before the server answers. A whole version replaces
+ * what is under it. A change (`apply`) is made again on every read, on top
+ * of the committed entity and the overlays before it, so a server read that
+ * lands meanwhile shows with the change still on it, and removing an earlier
+ * write's change leaves a later one's standing.
+ */
+type Overlay = {
+  readonly token: OptimisticToken;
+  /**
+   * Its write was answered (`settle`): it stays until its entity is next
+   * written (the read that follows the write), never falling back to the
+   * value from before the write in between.
+   */
+  readonly settling?: true;
+} & (
+  | { readonly entry: CacheEntry }
+  | {
+      readonly type: EntityType;
+      readonly id: EntityId;
+      /** The entity with the change, or undefined to leave it as it is. */
+      readonly apply: (current: Immutable<unknown>) => unknown;
+    }
+);
+
+/** Readonly ownership boundary; development additionally enforces it at runtime. */
+export function immutable<T>(value: T): Immutable<T> {
+  if (process.env.NODE_ENV === 'production') return value as Immutable<T>;
+  const seen = new WeakSet<object>();
+  const freeze = (item: unknown): void => {
+    if (!item || typeof item !== 'object' || seen.has(item)) return;
+    seen.add(item);
+    for (const child of Object.values(item)) freeze(child);
+    Object.freeze(item);
+  };
+  freeze(value);
+  return value as Immutable<T>;
+}
+
+/** Create an independent mutable draft; cached references remain readonly. */
+export function copyForEditing<T>(value: Immutable<T>): T {
+  return structuredClone(value) as T;
+}
 
 /**
  * Canonical entity status:
@@ -44,11 +95,11 @@ export type CacheStatus = 'ok' | 'not-found' | 'deleted' | 'error';
  * - data null + status: 'not-found' = Entity does not exist
  */
 export type CacheEntry<T = unknown> = {
-  data: T | null;
-  status: CacheStatus;
-  updatedAt: number;
-  type: EntityType;
-  id: EntityId;
+  readonly data: Immutable<T> | null;
+  readonly status: CacheStatus;
+  readonly updatedAt: number;
+  readonly type: EntityType;
+  readonly id: EntityId;
 };
 
 export type CacheConfig = {
@@ -68,10 +119,9 @@ export type CacheSubscriber<T = unknown> = (
   key: EntityKey,
 ) => void;
 
-export type Selection = {
+export type Selection = QueryParams & {
   type: EntityType;
   id?: EntityId;
-  filter?: Record<string, FilterExpression>;
 };
 
 /** Options for read operations */
@@ -95,7 +145,24 @@ export class QueryCache {
   private _entities: Map<EntityKey, CacheEntry> = new Map();
 
   /** Optimistic overlays keyed by scope, then by entity key */
-  private _optimistic: Map<string, Map<EntityKey, CacheEntry>> = new Map();
+  private _optimistic: Map<string, Map<EntityKey, Overlay[]>> = new Map();
+  /** Bumped whenever an overlay is added, settled or removed. */
+  private _optimisticRevision = 0;
+  /**
+   * Merged entries as last made, by key and scopes: the same object while
+   * the committed entry and the overlays are the same, so a reader that
+   * compares by identity is not told of a change that is none.
+   */
+  private _merged = new Map<
+    string,
+    {
+      readonly committed: CacheEntry | undefined;
+      readonly layers: readonly Overlay[];
+      readonly entry: CacheEntry | undefined;
+    }
+  >();
+  private _listeners = new Set<(keys: ReadonlySet<EntityKey>) => void>();
+  private _batch: Set<EntityKey> | undefined;
 
   /** Subscribers keyed by entity key or type */
   private _subscribers: Map<
@@ -119,28 +186,54 @@ export class QueryCache {
   // --------------------------------------------------------------------------
 
   /**
-   * Get the merged entry for a key, layering committed -> global -> scoped overlays.
-   * Later scopes override earlier ones.
+   * Get the merged entry for a key, layering committed -> global -> scoped
+   * overlays, each scope's in the order they were made. A whole version
+   * replaces what is under it; a change is applied to it.
    */
   private _getMergedEntry<T>(
     key: EntityKey,
     scopes: string[] = ['global'],
   ): CacheEntry<T> | undefined {
-    // Start with committed
-    let entry = this._entities.get(key) as CacheEntry<T> | undefined;
-
-    // Layer overlays in order: global first (if in scopes), then other scopes
+    const committed = this._entities.get(key);
+    const layers: Overlay[] = [];
     for (const scope of scopes) {
-      const scopeMap = this._optimistic.get(scope);
-      if (scopeMap) {
-        const overlay = scopeMap.get(key);
-        if (overlay) {
-          entry = overlay as CacheEntry<T>;
-        }
-      }
+      const overlays = this._optimistic.get(scope)?.get(key);
+      if (overlays) layers.push(...overlays);
     }
-
-    return entry;
+    const memoKey = `${key}\u0000${scopes.join('\u0000')}`;
+    if (layers.length === 0) {
+      this._merged.delete(memoKey);
+      return committed as CacheEntry<T> | undefined;
+    }
+    const memo = this._merged.get(memoKey);
+    if (
+      memo &&
+      memo.committed === committed &&
+      memo.layers.length === layers.length &&
+      memo.layers.every((layer, index) => layer === layers[index])
+    )
+      return memo.entry as CacheEntry<T> | undefined;
+    let entry = committed;
+    for (const layer of layers) {
+      if ('entry' in layer) {
+        entry = layer.entry;
+        continue;
+      }
+      // A change needs something to change: an entity the cache does not
+      // hold (or holds as gone) stays as it is.
+      if (entry?.status !== 'ok' || entry.data === null) continue;
+      const data = layer.apply(entry.data);
+      if (data === undefined) continue;
+      entry = immutable({
+        data: data as Immutable<unknown>,
+        status: 'ok',
+        updatedAt: entry.updatedAt,
+        type: layer.type,
+        id: layer.id,
+      });
+    }
+    this._merged.set(memoKey, { committed, layers, entry });
+    return entry as CacheEntry<T> | undefined;
   }
 
   /**
@@ -213,13 +306,14 @@ export class QueryCache {
   set<T>(type: EntityType, id: EntityId, data: T): void {
     const key: EntityKey = `${type}:${id}`;
     const entry: CacheEntry<T> = {
-      data,
+      data: data as Immutable<T>,
       status: 'ok',
       updatedAt: Date.now(),
       type,
       id,
     };
-    this._entities.set(key, entry);
+    this._entities.set(key, immutable(entry));
+    this._retireSettled(key);
     this._notify(key);
   }
 
@@ -243,7 +337,8 @@ export class QueryCache {
       type,
       id,
     };
-    this._entities.set(key, entry);
+    this._entities.set(key, immutable(entry));
+    this._retireSettled(key);
     this._notify(key);
   }
 
@@ -254,63 +349,220 @@ export class QueryCache {
     const key: EntityKey = `${type}:${id}`;
     const deleted = this._entities.delete(key);
     if (deleted) {
+      this._retireSettled(key);
       this._notify(key);
     }
     return deleted;
+  }
+
+  /**
+   * The entity was written by the server's word: the overlays of answered
+   * writes (`settle`) on it are done. Those of writes still under way stay.
+   */
+  private _retireSettled(key: EntityKey): void {
+    for (const scopeMap of this._optimistic.values()) {
+      const overlays = scopeMap.get(key);
+      if (!overlays?.some((overlay) => overlay.settling)) continue;
+      const remaining = overlays.filter((overlay) => !overlay.settling);
+      if (remaining.length) scopeMap.set(key, remaining);
+      else scopeMap.delete(key);
+      this._optimisticRevision++;
+    }
   }
 
   // --------------------------------------------------------------------------
   // Optimistic Operations
   // --------------------------------------------------------------------------
 
-  /**
-   * Set an optimistic overlay for an entity in a specific scope.
-   */
+  /** Install a full entity version. Each mutation owns its token. */
   setOptimistic<T>(
     type: EntityType,
     id: EntityId,
     data: T,
     scope = 'global',
-  ): void {
+    token: OptimisticToken = Symbol('optimistic'),
+  ): OptimisticToken {
     const key: EntityKey = `${type}:${id}`;
-
-    // Ensure scope map exists
-    if (!this._optimistic.has(scope)) {
-      this._optimistic.set(scope, new Map());
+    let scopeMap = this._optimistic.get(scope);
+    if (!scopeMap) {
+      scopeMap = new Map();
+      this._optimistic.set(scope, scopeMap);
     }
-
+    const overlays = scopeMap.get(key) ?? [];
     const entry: CacheEntry<T> = {
-      data,
+      data: data as Immutable<T>,
       status: 'ok',
       updatedAt: Date.now(),
       type,
       id,
     };
-
-    this._optimistic.get(scope)!.set(key, entry);
+    scopeMap.set(key, [...overlays, { token, entry: immutable(entry) }]);
+    this._optimisticRevision++;
     this._notify(key);
+    return token;
   }
 
   /**
-   * Remove an optimistic overlay (rollback)
+   * Install a change to an entity the cache holds: made again on every read,
+   * on top of the committed entity and the overlays before it, until its
+   * token is retired (`commit`, `settle`, `removeOptimistic`). `apply`
+   * returns the entity with the change, or undefined to leave it as it is;
+   * it must not edit what it is given.
    */
-  removeOptimistic(type: EntityType, id: EntityId, scope = 'global'): void {
+  updateOptimistic<T>(
+    type: EntityType,
+    id: EntityId,
+    apply: (current: Immutable<T>) => Immutable<T> | undefined,
+    scope = 'global',
+    token: OptimisticToken = Symbol('optimistic'),
+  ): OptimisticToken {
     const key: EntityKey = `${type}:${id}`;
-    const scopeMap = this._optimistic.get(scope);
-    if (scopeMap) {
-      scopeMap.delete(key);
-      this._notify(key);
+    let scopeMap = this._optimistic.get(scope);
+    if (!scopeMap) {
+      scopeMap = new Map();
+      this._optimistic.set(scope, scopeMap);
+    }
+    scopeMap.set(key, [
+      ...(scopeMap.get(key) ?? []),
+      {
+        token,
+        type,
+        id,
+        // The cache holds entities untyped; the caller names the type it changes.
+        apply: (current) => apply(current as Immutable<T>),
+      },
+    ]);
+    this._optimisticRevision++;
+    this._notify(key);
+    return token;
+  }
+
+  /**
+   * How many times the overlays have changed (one added, settled, retired):
+   * what a reader compares to know a write is showing, or stopped showing,
+   * ahead of the server.
+   */
+  get optimisticRevision(): number {
+    return this._optimisticRevision;
+  }
+
+  /** Whether any entity of the type has an overlay in these scopes. */
+  hasOptimisticType(type: EntityType, options?: ReadOptions): boolean {
+    for (const scope of options?.scopes ?? ['global']) {
+      for (const key of this._optimistic.get(scope)?.keys() ?? [])
+        if (key.startsWith(`${type}:`)) return true;
+    }
+    return false;
+  }
+
+  /** Remove only this mutation's versions. */
+  removeOptimistic(token: OptimisticToken): void {
+    this.transaction(() => {
+      for (const scopeMap of this._optimistic.values()) {
+        for (const [key, overlays] of scopeMap) {
+          const remaining = overlays.filter(
+            (overlay) => overlay.token !== token,
+          );
+          if (remaining.length === overlays.length) continue;
+          if (remaining.length) scopeMap.set(key, remaining);
+          else scopeMap.delete(key);
+          this._optimisticRevision++;
+          this._notify(key);
+        }
+      }
+    });
+  }
+
+  /** Canonical writes and token retirement are one observable transition. */
+  commit<T extends CacheEntity>(
+    token: OptimisticToken,
+    entities: readonly T[],
+  ): void {
+    this.transaction(() => {
+      for (const entity of entities) this.set(entity.type, entity.id, entity);
+      this.removeOptimistic(token);
+    });
+  }
+
+  /**
+   * The write was answered. Its canonical entities go in, which retires its
+   * overlays on them; its overlays on entities the answer did not carry stay
+   * until each is next written (the read the write causes), so what the
+   * member did does not disappear between the answer and that read. A write
+   * that failed is `removeOptimistic` instead: its change goes back.
+   */
+  settle<T extends CacheEntity>(
+    token: OptimisticToken,
+    entities: readonly T[],
+  ): void {
+    this.transaction(() => {
+      for (const scopeMap of this._optimistic.values()) {
+        for (const [key, overlays] of scopeMap) {
+          if (!overlays.some((overlay) => overlay.token === token)) continue;
+          scopeMap.set(
+            key,
+            overlays.map((overlay) =>
+              overlay.token === token
+                ? { ...overlay, settling: true as const }
+                : overlay,
+            ),
+          );
+          this._optimisticRevision++;
+        }
+      }
+      for (const entity of entities) this.set(entity.type, entity.id, entity);
+    });
+  }
+
+  transaction(write: () => void): void {
+    if (this._batch) {
+      write();
+      return;
+    }
+    const keys = new Set<EntityKey>();
+    this._batch = keys;
+    try {
+      write();
+    } finally {
+      this._batch = undefined;
+      for (const key of keys) this._notifySubscribers(key);
+      if (keys.size) this._notifyListeners(keys);
     }
   }
 
-  /**
-   * Commit: Apply data to committed storage and clear optimistic overlay.
-   */
-  commit<T>(type: EntityType, id: EntityId, data: T, scope = 'global'): void {
-    // Set committed
-    this.set(type, id, data);
-    // Clear optimistic for this scope
-    this.removeOptimistic(type, id, scope);
+  subscribeChanges(
+    listener: (keys: ReadonlySet<EntityKey>) => void,
+  ): () => void {
+    this._listeners.add(listener);
+    return () => {
+      this._listeners.delete(listener);
+    };
+  }
+
+  getScopes(): string[] {
+    return [...this._optimistic.keys()];
+  }
+
+  /** Includes overlays removing a previously matching entity from the result. */
+  hasOptimistic(selection: Selection, options?: ReadOptions): boolean {
+    const scopes = options?.scopes ?? ['global'];
+    if (!scopes.some((scope) => this._optimistic.get(scope)?.size))
+      return false;
+    const keys =
+      selection.id !== undefined
+        ? new Set<EntityKey>([`${selection.type}:${selection.id}`])
+        : new Set<EntityKey>(
+            [
+              ...this.query(selection.type, selection, { scopes }),
+              ...this.query(selection.type, selection, { scopes: [] }),
+            ].map((entry): EntityKey => `${entry.type}:${entry.id}`),
+          );
+    for (const key of keys) {
+      for (const scope of scopes) {
+        if (this._optimistic.get(scope)?.get(key)?.length) return true;
+      }
+    }
+    return false;
   }
 
   /**
@@ -321,6 +573,7 @@ export class QueryCache {
     if (scopeMap) {
       const keys = Array.from(scopeMap.keys());
       scopeMap.clear();
+      this._optimisticRevision++;
       // Notify all affected keys
       for (const key of keys) {
         this._notify(key);
@@ -468,6 +721,29 @@ export class QueryCache {
   }
 
   private _notify(key: EntityKey): void {
+    if (this._batch) {
+      this._batch.add(key);
+      return;
+    }
+    this._notifySubscribers(key);
+    const keys = new Set([key]);
+    this._notifyListeners(keys);
+  }
+
+  private _notifyListeners(keys: ReadonlySet<EntityKey>): void {
+    for (const listener of this._listeners) {
+      try {
+        listener(keys);
+      } catch (error) {
+        // Observer failures must not interrupt delivery or replace write errors.
+        queueMicrotask(() => {
+          throw error;
+        });
+      }
+    }
+  }
+
+  private _notifySubscribers(key: EntityKey): void {
     // Parse type from key
     const colonIndex = key.indexOf(':');
     const type = key.substring(0, colonIndex) as EntityType;
@@ -478,7 +754,13 @@ export class QueryCache {
       for (const reg of keySubscribers) {
         const entry = this._getMergedEntry(key, reg.scopes);
         if (entry) {
-          reg.callback(entry, key);
+          try {
+            reg.callback(entry, key);
+          } catch (error) {
+            queueMicrotask(() => {
+              throw error;
+            });
+          }
         }
       }
     }
@@ -489,7 +771,13 @@ export class QueryCache {
       for (const reg of typeSubscribers) {
         const entry = this._getMergedEntry(key, reg.scopes);
         if (entry) {
-          reg.callback(entry, key);
+          try {
+            reg.callback(entry, key);
+          } catch (error) {
+            queueMicrotask(() => {
+              throw error;
+            });
+          }
         }
       }
     }
@@ -506,7 +794,7 @@ export class QueryCache {
     const key: EntityKey = `${type}:${id}`;
     const entry = this._entities.get(key);
     if (entry) {
-      entry.updatedAt = 0;
+      this._entities.set(key, immutable({ ...entry, updatedAt: 0 }));
       this._notify(key);
     }
   }
@@ -517,7 +805,7 @@ export class QueryCache {
   invalidateType(type: EntityType): void {
     for (const [key, entry] of Array.from(this._entities.entries())) {
       if (key.startsWith(`${type}:`)) {
-        entry.updatedAt = 0;
+        this._entities.set(key, immutable({ ...entry, updatedAt: 0 }));
         this._notify(key);
       }
     }
@@ -553,6 +841,8 @@ export class QueryCache {
     this._entities.clear();
     this._optimistic.clear();
     this._optimistic.set('global', new Map());
+    this._merged.clear();
+    this._optimisticRevision++;
 
     // Notify subscribers that entities were cleared
     for (const key of allKeys) {
@@ -580,7 +870,7 @@ export class QueryCache {
   hydrate(serialized: string): void {
     const state: QueryCacheState = JSON.parse(serialized);
     for (const [key, entry] of Object.entries(state.entities)) {
-      this._entities.set(key as EntityKey, entry);
+      this._entities.set(key as EntityKey, immutable(entry));
     }
   }
 
@@ -598,7 +888,7 @@ export class QueryCache {
    */
   hydrateFromState(state: QueryCacheState): void {
     for (const [key, entry] of Object.entries(state.entities)) {
-      this._entities.set(key as EntityKey, entry);
+      this._entities.set(key as EntityKey, immutable(entry));
     }
   }
 }

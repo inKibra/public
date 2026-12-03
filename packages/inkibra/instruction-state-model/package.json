@@ -1,0 +1,35 @@
+{
+  "name": "@inkibra/instruction-state-model",
+  "version": "2.0.1",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Utilities for creating instructions and views around data that can be safely treated like a finite state machine",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "clean": "rm -rf build",
+    "test": "bun test"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@inkibra/error-base": "workspace:*",
+    "neverthrow": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  },
+  "keywords": [],
+  "author": "",
+  "bugs": {
+    "url": "https://github.com/inkibra/public/issues"
+  },
+  "homepage": "https://github.com/inkibra/public#readme"
+}

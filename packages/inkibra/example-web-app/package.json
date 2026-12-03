@@ -1,18 +1,24 @@
 {
   "name": "@inkibra/example-web-app",
-  "version": "0.0.3",
+  "version": "0.1.28",
+  "license": "MIT",
   "description": "Example web app demonstrating @inkibra/router and @inkibra/denzel-bun",
   "main": "start.ts",
   "scripts": {
     "dev": "bun --hot dev.ts",
     "start": "NODE_ENV=production bun start.ts",
-    "check:tsc": "tsc --noEmit"
+    "test": "bun test",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write"
   },
   "dependencies": {
-    "@inkibra/router": "workspace:*",
-    "@inkibra/denzel-bun": "workspace:*",
     "@inkibra/build-pack": "workspace:*",
+    "@inkibra/denzel-bun": "workspace:*",
     "@inkibra/logger": "workspace:*",
+    "@inkibra/router": "workspace:*",
+    "@inkibra/site-driver-core": "workspace:*",
+    "@inkibra/site-driver-react": "workspace:*",
+    "@types/bun": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
     "typia": "catalog:"

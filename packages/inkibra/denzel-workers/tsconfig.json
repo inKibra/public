@@ -2,6 +2,6 @@
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
     "outDir": "./build",
-    "types": ["@cloudflare/workers-types"]
+    "types": ["bun", "@cloudflare/workers-types"]
   }
 }

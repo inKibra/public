@@ -9,7 +9,12 @@
  *   bun db:studio  - Launch Drizzle Studio at http://localhost:4983
  */
 
-import { defineCollection, type ModelBase } from '../collection-builder';
+import {
+  defineCollection,
+  discriminatorByType,
+  type ModelBase,
+} from '../collection-builder';
+import { Index, Key } from '../declarations';
 
 // ============================================================================
 // Example Model Types
@@ -100,37 +105,6 @@ interface OrderItem extends ModelBase {
 }
 
 // ============================================================================
-// Discriminators
-// ============================================================================
-
-function hasType(value: unknown): value is { type: string } {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'type' in value &&
-    typeof (value as Record<string, unknown>).type === 'string'
-  );
-}
-
-const isPost = (data: unknown): data is Post =>
-  hasType(data) && data.type === 'POST';
-
-const isComment = (data: unknown): data is Comment =>
-  hasType(data) && data.type === 'COMMENT';
-
-const isReaction = (data: unknown): data is Reaction =>
-  hasType(data) && data.type === 'REACTION';
-
-const isCustomer = (data: unknown): data is Customer =>
-  hasType(data) && data.type === 'CUSTOMER';
-
-const isOrder = (data: unknown): data is Order =>
-  hasType(data) && data.type === 'ORDER';
-
-const isOrderItem = (data: unknown): data is OrderItem =>
-  hasType(data) && data.type === 'ORDER_ITEM';
-
-// ============================================================================
 // Social Collection
 // ============================================================================
 
@@ -142,41 +116,48 @@ const isOrderItem = (data: unknown): data is OrderItem =>
  * - author_partition: Groups all content by author
  */
 export const social = defineCollection('social')
-  .addPartition('post_partition')
-  .addPartition('author_partition')
+  .addPartition('post_partition', { key: [Key.text()] })
+  .addPartition('author_partition', { key: [Key.text()] })
 
   .addModel('POST', {
     version: 1,
-    valueIndexes: ['authorId', 'status'] as const,
-    arrayIndexes: ['tags'] as const,
-    partitions: {
-      post_partition: 'postId',
-      author_partition: 'authorId',
+    indexes: {
+      byStatus: Index.value({ fields: ['status'] }),
+      byTags: Index.array({ fields: ['tags'] }),
+      authorTimeline: Index.value({ fields: ['authorId', 'created'] }),
     },
-    discriminator: isPost,
+    partitions: {
+      post_partition: ['postId'],
+      author_partition: ['authorId'],
+    },
+    discriminator: discriminatorByType<Post>('POST'),
   })
 
   .addModel('COMMENT', {
     version: 1,
-    valueIndexes: ['authorId'] as const,
-    partitions: {
-      post_partition: 'parentPostId',
-      author_partition: 'authorId',
+    indexes: {
+      authorTimeline: Index.value({ fields: ['authorId', 'created'] }),
     },
-    discriminator: isComment,
+    partitions: {
+      post_partition: ['parentPostId'],
+      author_partition: ['authorId'],
+    },
+    discriminator: discriminatorByType<Comment>('COMMENT'),
   })
 
   .addModel('REACTION', {
     version: 1,
-    valueIndexes: ['authorId', 'targetType', 'emoji'] as const,
-    partitions: {
-      post_partition: 'targetId',
-      author_partition: 'authorId',
+    indexes: {
+      byTargetType: Index.value({ fields: ['targetType'] }),
+      byEmoji: Index.value({ fields: ['emoji'] }),
+      authorTimeline: Index.value({ fields: ['authorId', 'created'] }),
     },
-    discriminator: isReaction,
+    partitions: {
+      post_partition: ['targetId'],
+      author_partition: ['authorId'],
+    },
+    discriminator: discriminatorByType<Reaction>('REACTION'),
   })
-
-  .addIndex({ fields: ['authorId', 'created'], name: 'author_timeline' })
 
   .build();
 
@@ -192,39 +173,44 @@ export const social = defineCollection('social')
  * - order_partition: Groups orders with their items
  */
 export const ecommerce = defineCollection('ecommerce')
-  .addPartition('customer_partition')
-  .addPartition('order_partition')
+  .addPartition('customer_partition', { key: [Key.text()] })
+  .addPartition('order_partition', { key: [Key.text()] })
 
   .addModel('CUSTOMER', {
     version: 1,
-    valueIndexes: ['email', 'tier'] as const,
-    partitions: {
-      customer_partition: 'customerId',
+    indexes: {
+      byEmail: Index.value({ fields: ['email'] }),
+      byTier: Index.value({ fields: ['tier'] }),
     },
-    discriminator: isCustomer,
+    partitions: {
+      customer_partition: ['customerId'],
+      order_partition: null,
+    },
+    discriminator: discriminatorByType<Customer>('CUSTOMER'),
   })
 
   .addModel('ORDER', {
     version: 1,
-    valueIndexes: ['customerId', 'status'] as const,
-    partitions: {
-      customer_partition: 'customerId',
-      order_partition: 'orderId',
+    indexes: {
+      customerOrders: Index.value({ fields: ['customerId', 'created'] }),
+      ordersByStatus: Index.value({ fields: ['status', 'created'] }),
     },
-    discriminator: isOrder,
+    partitions: {
+      customer_partition: ['customerId'],
+      order_partition: ['orderId'],
+    },
+    discriminator: discriminatorByType<Order>('ORDER'),
   })
 
   .addModel('ORDER_ITEM', {
     version: 1,
-    valueIndexes: ['productId'] as const,
+    indexes: { byProduct: Index.value({ fields: ['productId'] }) },
     partitions: {
-      order_partition: 'orderId',
+      customer_partition: null,
+      order_partition: ['orderId'],
     },
-    discriminator: isOrderItem,
+    discriminator: discriminatorByType<OrderItem>('ORDER_ITEM'),
   })
-
-  .addIndex({ fields: ['customerId', 'created'], name: 'customer_orders' })
-  .addIndex({ fields: ['status', 'created'], name: 'orders_by_status' })
 
   .build();
 
@@ -243,58 +229,52 @@ export const ecommerceTable = ecommerce.table;
 // --- Social Collection Usage ---
 
 await social.initialize(logger, driver);
+const socialView = social.bind(driver);
 
 // Get all posts by an author
-const authorPosts = await social.POST.find(logger, {
-  filter: { authorId: Filter.eq('user_123') },
+const authorPosts = await socialView.models.POST.find(logger, {
+  filter: { authorId: { operator: Operators.EQUAL, value: 'user_123' } },
   orderBy: { field: 'created', direction: 'DESC' },
 });
 
-// Get a post with all its comments and reactions
-const postData = await social.findByPartition(
+// Get a complete post/comments/reactions bundle
+const postData = await socialView.partition('post_partition').get(
   logger,
-  'post_partition',
-  'post_abc',
-  { types: ['POST', 'COMMENT', 'REACTION'] }
+  { key: ['post_abc'] },
 );
 
-// Get all content by an author (posts, comments, reactions)
-const authorContent = await social.findByPartition(
+// Get all content by an author
+const authorContent = await socialView.partition('author_partition').get(
   logger,
-  'author_partition',
-  'user_123'
+  { key: ['user_123'] },
 );
-
 
 // --- E-Commerce Collection Usage ---
 
 await ecommerce.initialize(logger, driver);
+const ecommerceView = ecommerce.bind(driver);
 
 // Get all orders for a customer
-const customerOrders = await ecommerce.ORDER.find(logger, {
-  filter: { customerId: Filter.eq('cust_456') },
+const customerOrders = await ecommerceView.models.ORDER.find(logger, {
+  filter: { customerId: { operator: Operators.EQUAL, value: 'cust_456' } },
   orderBy: { field: 'created', direction: 'DESC' },
 });
 
 // Get customer with all their orders
-const customerData = await ecommerce.findByPartition(
+const customerData = await ecommerceView.partition('customer_partition').get(
   logger,
-  'customer_partition',
-  'cust_456',
-  { types: ['CUSTOMER', 'ORDER'] }
+  { key: ['cust_456'] },
 );
 
 // Get order with all its items
-const orderData = await ecommerce.findByPartition(
+const orderData = await ecommerceView.partition('order_partition').get(
   logger,
-  'order_partition',
-  'order_789',
-  { types: ['ORDER', 'ORDER_ITEM'] }
+  { key: ['order_789'] },
 );
 
 // Find pending orders
-const pendingOrders = await ecommerce.ORDER.find(logger, {
-  filter: { status: Filter.eq('pending') },
+const pendingOrders = await ecommerceView.models.ORDER.find(logger, {
+  filter: { status: { operator: Operators.EQUAL, value: 'pending' } },
   limit: 50,
 });
 */

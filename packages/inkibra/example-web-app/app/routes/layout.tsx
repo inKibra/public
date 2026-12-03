@@ -7,6 +7,7 @@
 
 import type { RoutePageProps } from '@inkibra/router';
 import { Link, useCurrentPath, useMountPath } from '@inkibra/router/react';
+import { PagePresentation } from '@inkibra/site-driver-react';
 import { appRoutes } from '../routes';
 
 // ============================================================================
@@ -93,17 +94,17 @@ const Layout = ({ getOutlet }: LayoutProps) => {
   const MainOutlet = getOutlet('main');
   const TaskPanelOutlet = getOutlet('taskPanel');
 
-  // Implement the showToast capability for child routes
-  const handleShowToast = (params: {
-    message: string;
-    type: 'success' | 'error' | 'info';
-  }) => {
-    // For now, just log - in a real app this would show a toast UI
-    console.log(`[Toast ${params.type}]: ${params.message}`);
-  };
-
   return (
     <div style={styles.container}>
+      {/* Site-default presentation. Leaf pages override per field via the
+          collector's merge; PagePresentationHeadTags in the frontend head is
+          the sole emitter of the meta tags. */}
+      <PagePresentation
+        data={{
+          title: 'Workspace',
+          description: 'A collaborative workspace with boards and blog',
+        }}
+      />
       <aside style={styles.sidebar}>
         <div style={styles.logo}>📋 Workspace</div>
         <nav style={styles.nav}>
@@ -147,11 +148,7 @@ const Layout = ({ getOutlet }: LayoutProps) => {
       </aside>
       <main style={styles.main}>
         <div style={styles.content}>
-          <MainOutlet
-            capabilities={{
-              showToast: handleShowToast,
-            }}
-          />
+          <MainOutlet />
         </div>
         <div style={{ borderLeft: '1px solid #2a2a2a', minHeight: '100%' }}>
           <TaskPanelOutlet />

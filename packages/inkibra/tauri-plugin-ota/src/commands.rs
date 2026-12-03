@@ -1,6 +1,6 @@
-use tauri::{AppHandle, command, Runtime};
+use tauri::{command, AppHandle, Runtime};
 
-use crate::{models::*, Result, OTAExt};
+use crate::{models::*, OTAExt, Result};
 
 #[command]
 pub(crate) async fn prepare<R: Runtime>(

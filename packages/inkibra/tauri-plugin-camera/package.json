@@ -1,0 +1,27 @@
+{
+  "name": "@inkibra/tauri-plugin-camera",
+  "version": "0.5.1",
+  "author": "You",
+  "description": "Native camera capture and photo picking for Tauri iOS apps",
+  "license": "MIT",
+  "type": "module",
+  "main": "./build/index.js",
+  "types": "./index.ts",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test": "bun test",
+    "build": "bun build ./index.ts --outdir build --target browser --packages external",
+    "clean": "rm -rf build",
+    "prepublishOnly": "npm run clean && bun run build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/inkibra/tauri-plugins.git"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "catalog:"
+  }
+}

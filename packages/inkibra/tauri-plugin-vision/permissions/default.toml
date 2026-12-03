@@ -1,0 +1,5 @@
+[default]
+description = "Default permissions for the vision plugin"
+permissions = [
+  "allow-segment-subject",
+]

@@ -23,39 +23,58 @@ export const STATIC_SYMBOL = Symbol.for('inkibra.strategy.static');
 // ============================================================================
 
 /**
+ * A page presentation module: its default export is what the host renders.
+ * The web's React host renders a React component, the default; a Native
+ * Shell host renders an NSH component (`strategy.for<Screen>().sync(...)`). The
+ * router itself never renders a presentation: it carries the reference and
+ * loads the module when the host asks.
+ */
+export type StrategyPresentationModule<TPresentation = ComponentType<never>> = {
+  readonly default: TPresentation;
+};
+
+// The web's presentation module. Route props are erased at the strategy
+// boundary (`ComponentType<never>`): RoutePageProps in the page module
+// validates them, so route-tree imports do not infer page props circularly.
+export type StrategyComponentModule = StrategyPresentationModule;
+
+/**
  * A reference to a sync-loaded component.
  * Component is in a separate chunk, loaded eagerly in <head> during SSR.
  */
-export type SyncComponentRef<P = Record<string, unknown>> = {
+export type SyncComponentRef<TPresentation = ComponentType<never>> = {
   readonly $$typeof: typeof SYNC_SYMBOL;
-  readonly importFn: () => Promise<{ default: ComponentType<P> }>;
+  readonly importFn: () => Promise<StrategyPresentationModule<TPresentation>>;
+  readonly importPath?: string;
 };
 
 /**
  * A reference to a lazily-loaded component.
  * The actual component is loaded via dynamic import when needed.
  */
-export type LazyComponentRef<P = Record<string, unknown>> = {
+export type LazyComponentRef<TPresentation = ComponentType<never>> = {
   readonly $$typeof: typeof LAZY_SYMBOL;
-  readonly importFn: () => Promise<{ default: ComponentType<P> }>;
+  readonly importFn: () => Promise<StrategyPresentationModule<TPresentation>>;
+  readonly importPath?: string;
 };
 
 /**
  * A reference to a static (server-only) component.
  * The component is rendered on the server and preserved as HTML on the client.
  */
-export type StaticComponentRef<P = Record<string, unknown>> = {
+export type StaticComponentRef<TPresentation = ComponentType<never>> = {
   readonly $$typeof: typeof STATIC_SYMBOL;
-  readonly importFn: () => Promise<{ default: ComponentType<P> }>;
+  readonly importFn: () => Promise<StrategyPresentationModule<TPresentation>>;
+  readonly importPath?: string;
 };
 
 /**
  * Any strategy component reference (sync, lazy, or static).
  */
-export type StrategyComponentRef<P = Record<string, unknown>> =
-  | SyncComponentRef<P>
-  | LazyComponentRef<P>
-  | StaticComponentRef<P>;
+export type StrategyComponentRef<TPresentation = ComponentType<never>> =
+  | SyncComponentRef<TPresentation>
+  | LazyComponentRef<TPresentation>
+  | StaticComponentRef<TPresentation>;
 
 /**
  * A component that can be used in a route - either a regular component
@@ -66,10 +85,7 @@ export type StrategyComponentRef<P = Record<string, unknown>> =
  * are preferred for maximum code splitting.
  */
 export type RouteComponent<P = Record<string, unknown>> =
-  | ComponentType<P>
-  | SyncComponentRef<P>
-  | LazyComponentRef<P>
-  | StaticComponentRef<P>;
+  ComponentType<P> | StrategyComponentRef;
 
 // ============================================================================
 // Type Guards
@@ -78,9 +94,9 @@ export type RouteComponent<P = Record<string, unknown>> =
 /**
  * Check if a value is a sync strategy component reference.
  */
-export function isSyncStrategyComponent<P = Record<string, unknown>>(
+export function isSyncStrategyComponent(
   value: unknown,
-): value is SyncComponentRef<P> {
+): value is SyncComponentRef {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -92,9 +108,7 @@ export function isSyncStrategyComponent<P = Record<string, unknown>>(
 /**
  * Check if a value is a lazy component reference.
  */
-export function isLazyComponent<P = Record<string, unknown>>(
-  value: unknown,
-): value is LazyComponentRef<P> {
+export function isLazyComponent(value: unknown): value is LazyComponentRef {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -106,9 +120,7 @@ export function isLazyComponent<P = Record<string, unknown>>(
 /**
  * Check if a value is a static component reference.
  */
-export function isStaticComponent<P = Record<string, unknown>>(
-  value: unknown,
-): value is StaticComponentRef<P> {
+export function isStaticComponent(value: unknown): value is StaticComponentRef {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -120,9 +132,9 @@ export function isStaticComponent<P = Record<string, unknown>>(
 /**
  * Check if a value is any strategy component reference (sync, lazy, or static).
  */
-export function isStrategyComponent<P = Record<string, unknown>>(
+export function isStrategyComponent(
   value: unknown,
-): value is StrategyComponentRef<P> {
+): value is StrategyComponentRef {
   return (
     isSyncStrategyComponent(value) ||
     isLazyComponent(value) ||
@@ -168,12 +180,13 @@ export function isPlainComponent<P = Record<string, unknown>>(
  * ```
  */
 function sync(
-  // biome-ignore lint/suspicious/noExplicitAny: Accept any module with default export
-  importFn: () => Promise<any>,
+  importFn: () => Promise<StrategyComponentModule>,
+  importPath?: string,
 ): SyncComponentRef {
   return {
     $$typeof: SYNC_SYMBOL,
     importFn,
+    importPath,
   };
 }
 
@@ -196,12 +209,13 @@ function sync(
  * ```
  */
 function lazy(
-  // biome-ignore lint/suspicious/noExplicitAny: Accept any module with default export
-  importFn: () => Promise<any>,
+  importFn: () => Promise<StrategyComponentModule>,
+  importPath?: string,
 ): LazyComponentRef {
   return {
     $$typeof: LAZY_SYMBOL,
     importFn,
+    importPath,
   };
 }
 
@@ -225,12 +239,13 @@ function lazy(
  * ```
  */
 function staticComponent(
-  // biome-ignore lint/suspicious/noExplicitAny: Accept any module with default export
-  importFn: () => Promise<any>,
+  importFn: () => Promise<StrategyComponentModule>,
+  importPath?: string,
 ): StaticComponentRef {
   return {
     $$typeof: STATIC_SYMBOL,
     importFn,
+    importPath,
   };
 }
 
@@ -254,10 +269,48 @@ function staticComponent(
  * component: strategy.static(() => import('./my-component'))
  * ```
  */
+/**
+ * Strategies for another host's presentation type, named explicitly: a
+ * Native Shell host's route tree carries NSH screens,
+ * `strategy.for<Screen>().sync(() => import('./screens/Profile'))`. The
+ * references are the same strategy references; only the module's default
+ * export type differs. (`strategy.sync` itself stays non-generic so a web
+ * route tree's inline `import('./page')` infers nothing from the page.)
+ */
+function forPresentation<TPresentation>() {
+  return {
+    sync: (
+      importFn: () => Promise<StrategyPresentationModule<TPresentation>>,
+      importPath?: string,
+    ): SyncComponentRef<TPresentation> => ({
+      $$typeof: SYNC_SYMBOL,
+      importFn,
+      importPath,
+    }),
+    lazy: (
+      importFn: () => Promise<StrategyPresentationModule<TPresentation>>,
+      importPath?: string,
+    ): LazyComponentRef<TPresentation> => ({
+      $$typeof: LAZY_SYMBOL,
+      importFn,
+      importPath,
+    }),
+    static: (
+      importFn: () => Promise<StrategyPresentationModule<TPresentation>>,
+      importPath?: string,
+    ): StaticComponentRef<TPresentation> => ({
+      $$typeof: STATIC_SYMBOL,
+      importFn,
+      importPath,
+    }),
+  } as const;
+}
+
 export const strategy = {
   sync,
   lazy,
   static: staticComponent,
+  for: forPresentation,
 } as const;
 
 // ============================================================================
@@ -267,9 +320,8 @@ export const strategy = {
 /**
  * Extract the import path from a strategy component reference.
  *
- * This is used by SSR to map strategy components to their chunk URLs.
- * The chunk URLs are included automatically in the output of getClientAssetTags()
- * as modulepreload links.
+ * This is used by SSR to map matched sync strategy components to their chunk
+ * URLs so only the current route's required modules are preloaded.
  *
  * @example
  * ```typescript
@@ -280,16 +332,13 @@ export const strategy = {
  * @param ref - The strategy component reference
  * @returns The import path string, or null if it couldn't be extracted
  */
-export function getImportPath(ref: StrategyComponentRef): string | null {
-  // The importFn is a function like: () => import('./routes/layout')
-  // When stringified, it looks like: "() => import('./routes/layout')"
-  // or in minified form: "()=>import('./routes/layout')"
-  const fnStr = ref.importFn.toString();
+export function getImportPath(
+  ref: StrategyComponentRef<unknown>,
+): string | null {
+  if (ref.importPath !== undefined) return ref.importPath;
 
-  // Match various forms of dynamic import:
-  // - import('./routes/layout')
-  // - import("./routes/layout")
-  // - import(`./routes/layout`)
+  // Direct dynamic imports remain discoverable without an explicit path.
+  const fnStr = ref.importFn.toString();
   const match = fnStr.match(/import\s*\(\s*['"`]([^'"`]+)['"`]\s*\)/);
   return match?.[1] ?? null;
 }
@@ -300,11 +349,15 @@ export function getImportPath(ref: StrategyComponentRef): string | null {
 
 /**
  * Cache for preloaded components.
- * Maps import functions to their loaded component.
+ * Maps strategy component refs to their loaded component.
  */
 const preloadCache = new Map<
-  () => Promise<{ default: ComponentType<unknown> }>,
+  StrategyComponentRef<unknown>,
   ComponentType<unknown>
+>();
+const preloadPromiseCache = new Map<
+  StrategyComponentRef<unknown>,
+  Promise<ComponentType<unknown>>
 >();
 
 /**
@@ -312,7 +365,15 @@ const preloadCache = new Map<
  * Maps import paths (e.g., './routes/layout') to their strategy refs.
  * This allows HMR to find and invalidate components by path.
  */
-const pathToRefCache = new Map<string, StrategyComponentRef>();
+const pathToRefCache = new Map<string, StrategyComponentRef<unknown>>();
+
+function isRenderableComponent(
+  value: unknown,
+): value is ComponentType<unknown> {
+  return (
+    typeof value === 'function' || (typeof value === 'object' && value !== null)
+  );
+}
 
 /**
  * Preload a strategy component (lazy or static).
@@ -322,35 +383,43 @@ const pathToRefCache = new Map<string, StrategyComponentRef>();
  * @returns The loaded component
  */
 export async function preloadComponent<P = Record<string, unknown>>(
-  ref: StrategyComponentRef<P>,
+  ref: StrategyComponentRef<unknown>,
 ): Promise<ComponentType<P>> {
   // Build reverse lookup for HMR
   // Cast to base type since getImportPath doesn't care about P
-  const path = getImportPath(ref as StrategyComponentRef);
+  const path = getImportPath(ref);
   if (path) {
     // Store in path cache for HMR lookup
-    pathToRefCache.set(path, ref as StrategyComponentRef);
+    pathToRefCache.set(path, ref);
   }
 
-  // Check cache first
-  const cached = preloadCache.get(
-    ref.importFn as () => Promise<{ default: ComponentType<unknown> }>,
-  );
+  const cached = preloadCache.get(ref);
   if (cached) {
     return cached as ComponentType<P>;
   }
 
-  // Load the component
-  const module = await ref.importFn();
-  const component = module.default;
+  const pending = preloadPromiseCache.get(ref);
+  if (pending) {
+    return pending as Promise<ComponentType<P>>;
+  }
 
-  // Cache it
-  preloadCache.set(
-    ref.importFn as () => Promise<{ default: ComponentType<unknown> }>,
-    component as ComponentType<unknown>,
-  );
-
-  return component;
+  const load = ref
+    .importFn()
+    .then((module) => {
+      const component = module.default;
+      if (!isRenderableComponent(component)) {
+        throw new Error(
+          'Strategy import must resolve to a module with a default React component export.',
+        );
+      }
+      preloadCache.set(ref, component as ComponentType<unknown>);
+      return component as ComponentType<unknown>;
+    })
+    .finally(() => {
+      preloadPromiseCache.delete(ref);
+    });
+  preloadPromiseCache.set(ref, load);
+  return load as Promise<ComponentType<P>>;
 }
 
 /**
@@ -361,13 +430,10 @@ export async function preloadComponent<P = Record<string, unknown>>(
  * @returns The loaded component or undefined
  */
 export function getPreloadedComponent<P = Record<string, unknown>>(
-  ref: StrategyComponentRef<P>,
+  ref: StrategyComponentRef,
 ): ComponentType<P> | undefined {
-  const cached = preloadCache.get(
-    ref.importFn as () => Promise<{ default: ComponentType<unknown> }>,
-  );
-  // biome-ignore lint/suspicious/noExplicitAny: Generic type coercion for cached component
-  return cached as any;
+  const cached = preloadCache.get(ref);
+  return cached as ComponentType<P> | undefined;
 }
 
 /**
@@ -390,8 +456,7 @@ export function resolveComponent<P = Record<string, unknown>>(
           'Call preloadComponent() before resolving.',
       );
     }
-    // biome-ignore lint/suspicious/noExplicitAny: Generic type coercion
-    return cached as any;
+    return cached as ComponentType<P>;
   }
 
   // Sync component - return as-is
@@ -423,9 +488,8 @@ export function invalidateByPath(importPath: string): boolean {
   }
 
   // Remove from preload cache - forces re-import on next preload
-  preloadCache.delete(
-    ref.importFn as () => Promise<{ default: ComponentType<unknown> }>,
-  );
+  preloadCache.delete(ref);
+  preloadPromiseCache.delete(ref);
 
   return true;
 }
@@ -446,5 +510,6 @@ export function getRegisteredPaths(): string[] {
  */
 export function clearAllCaches(): void {
   preloadCache.clear();
+  preloadPromiseCache.clear();
   pathToRefCache.clear();
 }

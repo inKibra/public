@@ -1,0 +1,135 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { HttpMethod } from '../../../constants/http-method';
+import { StatusCode } from '../../../constants/status-code';
+import { createAPIRoute, createPublicAPIRoute, defineRouteSchema, isApiRoute } from '../../../lib/api-route';
+import { type ApiRoutesFromTree, type EventStreamsFromTree, createAppRouteTree } from '../../../lib/app-routes';
+import { type ContextCodecMap, type ContextCodecMapResultTypes, type ContextDecodeFailure, type ReadContextFn, createContextCodec } from '../../../lib/context-codec';
+import { defineContextSchema } from '../../../lib/context-schema';
+import { createEventStreamRoute, defineEventStreamSchema } from '../../../lib/event-stream-route';
+import { deriveApiOriginRoutePolicy } from '../../../lib/route-policy';
+import { SerializableResult } from '../../../lib/result';
+
+type ProfileContext = { theme: string };
+type AuthContext = { subject: string };
+type AuthDenied = { type: 'AuthDenied'; reason: string };
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const emptyRecord: Record<string, never> = {};
+const routeResponse = SerializableResult.toOk({ ok: true }, StatusCode.OK);
+const routeSchema = defineRouteSchema<Record<string, never>, Record<string, never>, undefined, typeof routeResponse>({
+  pathParams: () => okValidation(emptyRecord),
+  pathQuery: () => okValidation(emptyRecord),
+  body: () => okValidation(undefined),
+  response: () => okValidation(routeResponse),
+});
+const eventStreamSchema = defineEventStreamSchema({
+  pathParams: () => okValidation(emptyRecord),
+  pathQuery: () => okValidation(emptyRecord),
+  eventTypes: () => okValidation({ tick: { count: 1 } }),
+});
+const profileCodec = createContextCodec({
+  name: 'profile',
+  scope: 'session',
+  defaultValue: { theme: 'light' },
+  schema: defineContextSchema<ProfileContext>({ dataValidator: () => okValidation({ theme: 'light' }) }),
+});
+const authCodec = createContextCodec({
+  name: 'auth',
+  scope: 'session',
+  defaultValue: { subject: 'visitor' },
+  schema: defineContextSchema<AuthContext, never, AuthDenied>({ dataValidator: () => okValidation({ subject: 'visitor' }) }),
+});
+const contextCodecs = { profile: profileCodec, auth: authCodec } satisfies ContextCodecMap;
+const publicStatusRoute = createPublicAPIRoute({
+  name: 'PublicStatus',
+  method: HttpMethod.GET,
+  path: '/api/status',
+  schema: routeSchema,
+});
+const privateProfileRoute = createAPIRoute({
+  name: 'PrivateProfile',
+  method: HttpMethod.POST,
+  path: '/api/profile',
+  schema: routeSchema,
+  contextCodec: { profile: profileCodec },
+});
+const activityStreamRoute = createEventStreamRoute({
+  name: 'ActivityStream',
+  path: '/api/activity',
+  schema: eventStreamSchema,
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+const mixedTree = createAppRouteTree(contextCodecs)
+  .api({ status: publicStatusRoute, profile: privateProfileRoute, activity: activityStreamRoute })
+  .page({ component: PlainPage })
+  .outlets(() => ({}));
+
+type MixedApiRoutes = ApiRoutesFromTree<typeof mixedTree>;
+type MixedEventStreams = EventStreamsFromTree<typeof mixedTree>;
+declare const apiRoutes: MixedApiRoutes;
+declare const eventStreams: MixedEventStreams;
+const apiRouteKind: 'api' = apiRoutes.status.routeKind;
+const apiRouteMethod: HttpMethod = apiRoutes.profile.method;
+const eventStreamKind: 'event-stream' = eventStreams.activity.routeKind;
+void apiRouteKind;
+void apiRouteMethod;
+void eventStreamKind;
+
+type ContextResults = ContextCodecMapResultTypes<typeof contextCodecs>;
+declare const profileResult: ContextResults['profile'];
+declare const authResult: ContextResults['auth'];
+const profileValue: ProfileContext = profileResult.value;
+void profileValue;
+if (profileResult.type === 'Err') {
+  const profileFailure: ContextDecodeFailure = profileResult.error;
+  void profileFailure;
+}
+if (authResult.type === 'Err') {
+  const authFailure: ContextDecodeFailure | AuthDenied = authResult.error;
+  void authFailure;
+}
+const missingReader: ReadContextFn = () => undefined;
+void missingReader;
+
+const profileMissingOk: ContextResults['profile'] = {
+  type: 'Ok',
+  value: { theme: 'light' },
+  decodeWarnings: [{ type: 'ContextNotFound' }],
+  warnings: [],
+};
+void profileMissingOk;
+const profileParseFailure = {
+  type: 'ContextParseError',
+  message: 'stored profile context is not JSON',
+} satisfies ContextDecodeFailure;
+const profileParseErr: ContextResults['profile'] = {
+  type: 'Err',
+  value: { theme: 'light' },
+  decodeWarnings: [profileParseFailure],
+  warnings: [],
+  error: profileParseFailure,
+};
+void profileParseErr;
+const profileValidationFailure = {
+  type: 'ContextValidationError',
+  errors: [
+    { path: '$input.theme', expected: 'string', value: 42 },
+  ],
+} satisfies ContextDecodeFailure;
+const profileValidationErr: ContextResults['profile'] = {
+  type: 'Err',
+  value: { theme: 'light' },
+  decodeWarnings: [profileValidationFailure],
+  warnings: [],
+  error: profileValidationFailure,
+};
+void profileValidationErr;
+
+const routeLike = { routeKind: 'api' as const, name: 'Forged', path: '/api/forged', method: HttpMethod.GET };
+void routeLike;
+void isApiRoute;
+void deriveApiOriginRoutePolicy;

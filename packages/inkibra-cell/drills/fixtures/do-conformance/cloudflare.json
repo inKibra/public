@@ -1,0 +1,684 @@
+{
+  "rpc": {
+    "observed": {
+      "structured": {
+        "value": {
+          "in": [
+            1,
+            "1970-01-01T00:00:00.009Z"
+          ]
+        },
+        "date": "1970-01-01T00:00:00.000Z",
+        "map": [
+          [
+            "k",
+            [
+              1,
+              2
+            ]
+          ]
+        ],
+        "set": [
+          "s"
+        ],
+        "bytes": [
+          1,
+          2,
+          3
+        ],
+        "big": "1180591620717411303424",
+        "nested": {
+          "nul": null
+        }
+      },
+      "disposable": "function",
+      "typeError": {
+        "threw": "TypeError",
+        "name": "TypeError",
+        "message": "bad type"
+      },
+      "rangeError": {
+        "threw": "RangeError",
+        "name": "RangeError",
+        "message": "out of range"
+      },
+      "customError": {
+        "threw": "Error",
+        "name": "CustomError",
+        "message": "custom message"
+      },
+      "missing": {
+        "threw": "TypeError",
+        "name": "TypeError",
+        "message": "The RPC receiver does not implement the method \"nope\"."
+      },
+      "instanceProperty": {
+        "threw": "TypeError",
+        "name": "TypeError",
+        "message": "The RPC receiver does not implement the method \"secret\"."
+      },
+      "getter": "here",
+      "counter": [
+        11,
+        13,
+        13
+      ],
+      "adder": 105,
+      "streamed": "abc",
+      "consumed": "012",
+      "response": {
+        "status": 202,
+        "out": "yes",
+        "body": "PUT payload in"
+      },
+      "plainClass": {
+        "threw": "DOMException",
+        "name": "DataCloneError",
+        "message": "Could not serialize object of type \"Plain\". This type does not support serialization."
+      },
+      "functionArgument": {
+        "returned": "object"
+      },
+      "identity": {
+        "name": "rpc-RUN",
+        "length": 64,
+        "hex": true
+      },
+      "name": "rpc-RUN"
+    }
+  },
+  "outputs": {
+    "observed": {
+      "first": [
+        "first-RUN",
+        "second-RUN",
+        "first-RUN"
+      ],
+      "again": [
+        "first-RUN",
+        "second-RUN",
+        "first-RUN"
+      ],
+      "later": {
+        "a": "later-a-RUN",
+        "b": "later-b-RUN"
+      }
+    }
+  },
+  "reentry": {
+    "observed": {
+      "self": "reentry-RUN",
+      "through": "reentry-RUN"
+    }
+  },
+  "service": {
+    "observed": {
+      "hello": "hello rpc from the other Worker",
+      "fetched": "svc fetch POST /path",
+      "region": "svc-region",
+      "applied": 2,
+      "counted": [
+        "called 1"
+      ],
+      "boxed": [
+        7,
+        7
+      ],
+      "piped": 2,
+      "streamed": "xyz",
+      "consumed": "to the other",
+      "structured": {
+        "in": [
+          1,
+          "1970-01-01T00:00:00.002Z"
+        ],
+        "when": "1970-01-01T00:00:00.004Z",
+        "map": [
+          [
+            "k",
+            1
+          ]
+        ],
+        "disposable": "function"
+      },
+      "failed": {
+        "threw": "RangeError",
+        "name": "RangeError",
+        "message": "out of range in the other Worker"
+      },
+      "missing": {
+        "threw": "TypeError",
+        "name": "TypeError",
+        "message": "The RPC receiver does not implement the method \"nope\"."
+      },
+      "named": "the Named entrypoint",
+      "namedMissing": {
+        "threw": "TypeError",
+        "name": "TypeError",
+        "message": "The RPC receiver does not implement the method \"hello\"."
+      },
+      "stubDisposer": "undefined"
+    }
+  },
+  "globals": {
+    "observed": {
+      "fixedExact": "hello",
+      "fixedShort": {
+        "threw": "TypeError",
+        "message": "FixedLengthStream did not see all expected bytes before close()."
+      },
+      "fixedLong": {
+        "threw": "TypeError",
+        "message": "Attempt to write too many bytes through a FixedLengthStream."
+      },
+      "fixedType": "function",
+      "identityType": "function",
+      "cache": {
+        "type": "object",
+        "default": "object",
+        "matched": "cached",
+        "deleted": true
+      },
+      "timingSafeEqual": true,
+      "asyncLocalStorage": [
+        "inner",
+        "outer",
+        null
+      ]
+    }
+  },
+  "callbacks": {
+    "observed": {
+      "applied": 42,
+      "asyncApplied": "async 1",
+      "used": {
+        "total": 3,
+        "label": {
+          "threw": "TypeError",
+          "name": "TypeError",
+          "message": "The RPC receiver does not implement the method \"label\"."
+        }
+      },
+      "paramDisposed": true,
+      "thrown": {
+        "threw": "RangeError",
+        "name": "RangeError",
+        "message": "from the callback"
+      },
+      "keptAfterReturn": {
+        "threw": "Error",
+        "name": "Error",
+        "message": "RPC stub used after being disposed."
+      },
+      "dupDisposedWhileKept": false,
+      "dupCall": {
+        "value": 10
+      },
+      "dupDisposedAfterDrop": true,
+      "handshake": 6,
+      "forwarded": 101,
+      "afterForward": {
+        "returned": "number"
+      },
+      "loopback": {
+        "applied": 12,
+        "target": 4
+      }
+    }
+  },
+  "pipelining": {
+    "observed": {
+      "piped": 7,
+      "pipedProperty": 7,
+      "pipedPlain": 7,
+      "stubDisposer": "undefined",
+      "resultDup": "function",
+      "dupAfterOriginalDisposed": 3,
+      "afterDispose": {
+        "threw": "Error",
+        "name": "Error",
+        "message": "RPC stub used after being disposed."
+      }
+    }
+  },
+  "streams": {
+    "observed": {
+      "written": "written",
+      "chunks": [
+        "a",
+        "b"
+      ],
+      "closed": true,
+      "sunk": "xy|closed"
+    }
+  },
+  "lifecycle": {
+    "observed": {
+      "synced": {
+        "synced": "undefined",
+        "value": 1
+      },
+      "remembered": 7,
+      "aborted": {
+        "threw": "Error",
+        "name": "Error",
+        "message": "restart on purpose"
+      },
+      "brokenStub": {
+        "threw": "Error",
+        "name": "Error",
+        "message": "restart on purpose"
+      },
+      "recalled": 0,
+      "alarmRetry": {
+        "attempts": [
+          {
+            "retryCount": 0,
+            "isRetry": false
+          }
+        ],
+        "succeeded": {
+          "retryCount": 1,
+          "isRetry": true
+        },
+        "pending": "null"
+      }
+    }
+  },
+  "exports": {
+    "observed": {
+      "hello": "hello rpc from conf",
+      "fetched": "echo POST /path conf",
+      "plain": "hello plain from nobody",
+      "bytes": 5,
+      "namespace": "function"
+    }
+  },
+  "ids": {
+    "observed": {
+      "length": 64,
+      "name": true,
+      "equals": true,
+      "parsedName": null,
+      "parsedEquals": true,
+      "viaString": {
+        "name": "ids-RUN",
+        "length": 64,
+        "hex": true
+      },
+      "uniqueName": null,
+      "uniqueDiffers": true,
+      "unique": {
+        "name": null,
+        "length": 64,
+        "hex": true
+      },
+      "uniqueAgain": null,
+      "badString": {
+        "threw": "TypeError",
+        "message": "Invalid Durable Object ID. Durable Object IDs must be 64 hex digits."
+      },
+      "otherNamespace": {
+        "threw": "TypeError",
+        "message": "Invalid Durable Object ID. The ID does not match this Durable Object class."
+      },
+      "other": {
+        "name": "ids-RUN",
+        "id": 64
+      }
+    }
+  },
+  "sql": {
+    "observed": {
+      "insert": {
+        "rowsWritten": 2
+      },
+      "columns": [
+        "id",
+        "name",
+        "size",
+        "data"
+      ],
+      "rows": [
+        {
+          "id": 1,
+          "name": "a",
+          "size": 1.5,
+          "data": [
+            1,
+            2
+          ]
+        },
+        {
+          "id": 2,
+          "name": "b",
+          "size": 2,
+          "data": null
+        }
+      ],
+      "raw": [
+        [
+          1,
+          "a"
+        ],
+        [
+          2,
+          "b"
+        ]
+      ],
+      "one": {
+        "n": 2
+      },
+      "rowsRead": 2,
+      "sizeKind": "number",
+      "noRow": {
+        "threw": "Error",
+        "message": "Expected exactly one result from SQL query, but got no results."
+      },
+      "twoRows": {
+        "threw": "Error",
+        "message": "Expected exactly one result from SQL query, but got multiple results."
+      },
+      "badSql": {
+        "threw": "Error",
+        "message": "near \"SELEC\": syntax error at offset 0: SQLITE_ERROR"
+      },
+      "iterate": [
+        "a",
+        "b"
+      ],
+      "next": {
+        "done": false,
+        "value": {
+          "name": "a"
+        }
+      },
+      "transactionStatement": {
+        "threw": "Error",
+        "message": "To execute a transaction, please use the state.storage.transaction() or state.storage.transactionSync() APIs instead of the SQL BEGIN TRANSACTION or SAVEPOINT statements. The JavaScript API is safer because it will automatically roll back on exceptions, and because it interacts correctly with Durable Objects' automatic atomic write coalescing."
+      },
+      "savepoint": {
+        "threw": "Error",
+        "message": "To execute a transaction, please use the state.storage.transaction() or state.storage.transactionSync() APIs instead of the SQL BEGIN TRANSACTION or SAVEPOINT statements. The JavaScript API is safer because it will automatically roll back on exceptions, and because it interacts correctly with Durable Objects' automatic atomic write coalescing."
+      },
+      "constraint": {
+        "threw": "Error",
+        "message": "UNIQUE constraint failed: uniq.a: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)"
+      },
+      "noTable": {
+        "threw": "Error",
+        "message": "no such table: missing_table: SQLITE_ERROR"
+      },
+      "multiple": {
+        "rows": [
+          {
+            "v": "x"
+          },
+          {
+            "v": "y"
+          }
+        ],
+        "written": 0
+      },
+      "bindingCount": {
+        "threw": "Error",
+        "message": "Wrong number of parameter bindings for SQL query."
+      },
+      "boolBinding": {
+        "returned": "object"
+      }
+    }
+  },
+  "transactions": {
+    "observed": {
+      "committed": "done",
+      "rolledBack": {
+        "threw": "Error",
+        "message": "roll back"
+      },
+      "nested": [
+        1,
+        3
+      ],
+      "asyncRolledBack": {
+        "threw": "Error",
+        "name": "Error",
+        "message": "async roll back"
+      },
+      "asyncRollback": "returned",
+      "rows": [
+        1,
+        3
+      ],
+      "kvAfter": [
+        "undefined",
+        "undefined"
+      ]
+    }
+  },
+  "kv": {
+    "observed": {
+      "a": {
+        "when": "1970-01-01T00:00:00.005Z",
+        "list": [
+          1,
+          "two"
+        ]
+      },
+      "missing": "undefined",
+      "many": [
+        [
+          "a",
+          {
+            "when": "1970-01-01T00:00:00.005Z",
+            "list": [
+              1,
+              "two"
+            ]
+          }
+        ],
+        [
+          "b",
+          2
+        ]
+      ],
+      "list": [
+        "a",
+        "b",
+        "c",
+        "d/1",
+        "d/2"
+      ],
+      "prefix": [
+        [
+          "d/1",
+          4
+        ],
+        [
+          "d/2",
+          5
+        ]
+      ],
+      "range": [
+        "b",
+        "c",
+        "d/1"
+      ],
+      "startAfter": [
+        "c",
+        "d/1"
+      ],
+      "reverse": [
+        "d/2",
+        "d/1"
+      ],
+      "deleted": true,
+      "deletedAgain": false,
+      "deletedMany": 2,
+      "syncGet": "present",
+      "syncList": [
+        "d/2"
+      ],
+      "undefinedValue": {
+        "threw": "TypeError",
+        "name": "TypeError",
+        "message": "put() called with undefined value."
+      },
+      "afterDeleteAll": []
+    }
+  },
+  "alarms": {
+    "observed": {
+      "set": {
+        "before": "null",
+        "matches": true
+      },
+      "early": {
+        "fired": false,
+        "now": "number"
+      },
+      "late": {
+        "fired": true,
+        "info": {
+          "retryCount": 0,
+          "isRetry": false
+        },
+        "now": "null"
+      },
+      "deleted": {
+        "after": "null"
+      }
+    }
+  },
+  "blocking": {
+    "observed": {
+      "constructed": 1,
+      "first": [
+        "start first",
+        "blocked done",
+        "end first"
+      ],
+      "second": [
+        "start first",
+        "blocked done",
+        "end first",
+        "start second",
+        "end second"
+      ]
+    }
+  },
+  "websockets": {
+    "protocol": "cell.v1",
+    "heard": [
+      "echo hello",
+      "pong",
+      "{\"attachment\":{\"joined\":\"1970-01-01T00:00:00.003Z\",\"tags\":[\"blue\",\"green\"]},\"tags\":[\"blue\",\"green\"],\"count\":2,\"kind\":\"string\"}",
+      "{\"threw\":\"Error\",\"message\":\"A WebSocket 'attachment' cannot be larger than 16384 bytes.'attachment' was N bytes.\"}",
+      "echo 4 bytes"
+    ],
+    "during": {
+      "observed": {
+        "sockets": [
+          {
+            "tags": [
+              "blue",
+              "green"
+            ],
+            "attachment": {
+              "joined": "1970-01-01T00:00:00.003Z",
+              "tags": [
+                "blue",
+                "green"
+              ]
+            },
+            "auto": "Date"
+          },
+          {
+            "tags": [
+              "red"
+            ],
+            "attachment": {
+              "joined": "1970-01-01T00:00:00.003Z",
+              "tags": [
+                "red"
+              ]
+            },
+            "auto": "null"
+          }
+        ],
+        "tagged": [
+          {
+            "tags": [
+              "blue",
+              "green"
+            ],
+            "attachment": {
+              "joined": "1970-01-01T00:00:00.003Z",
+              "tags": [
+                "blue",
+                "green"
+              ]
+            },
+            "auto": "Date"
+          }
+        ],
+        "lastClose": null
+      }
+    },
+    "afterClose": {
+      "observed": {
+        "sockets": [
+          {
+            "tags": [
+              "blue",
+              "green"
+            ],
+            "attachment": {
+              "joined": "1970-01-01T00:00:00.003Z",
+              "tags": [
+                "blue",
+                "green"
+              ]
+            },
+            "auto": "Date"
+          }
+        ],
+        "tagged": [
+          {
+            "tags": [
+              "blue",
+              "green"
+            ],
+            "attachment": {
+              "joined": "1970-01-01T00:00:00.003Z",
+              "tags": [
+                "blue",
+                "green"
+              ]
+            },
+            "auto": "Date"
+          }
+        ],
+        "lastClose": {
+          "code": 1000,
+          "reason": "bye",
+          "wasClean": true
+        }
+      }
+    },
+    "serverClosed": {
+      "code": 4000,
+      "reason": "asked to"
+    }
+  },
+  "signal": {
+    "object": {
+      "observed": {
+        "aborted": "aborted"
+      }
+    },
+    "worker": {
+      "worker": "aborted"
+    }
+  }
+}

@@ -9,7 +9,9 @@
  * - GET /__sb/css/* → CSS files from configured paths
  *
  * JIT Mode (default):
- * Bundles are compiled on-demand when requested.
+ * Bundles are compiled on-demand, each in a short-lived child process, and
+ * reused until one of the files they were built from changes.
+ * Up to 32 bundles (and 256 MiB) are kept; the least recently used is evicted.
  * Use --no-jit for pre-built bundles.
  *
  * Configuration:
@@ -17,16 +19,25 @@
  */
 
 import type { BunPlugin } from 'bun';
-import { isAbsolute, join } from 'path';
+import { isAbsolute, join, resolve, sep } from 'path';
 import { loadConfig } from '../discovery';
 import { getManifest } from '../plugin';
-import { renderChromeHtml, renderIframeHtml } from '../runtime/html';
+import {
+  renderChromeHtml,
+  renderIframeHtml,
+  STORYBOOK_MOUNT_META,
+} from '../runtime/html';
 import {
   type BuildResult,
   buildStorybookRuntime,
   type PreloadResult,
 } from './build';
-import { jitCompileBundle } from './jit-builder';
+import {
+  createJitBundleCache,
+  type JitBuildResult,
+  jitCompileBundleInChild,
+} from './jit-builder';
+import { renderStorySource } from './source';
 
 export type ServeOptions = {
   /** Package root directory (defaults to cwd) */
@@ -45,6 +56,18 @@ export type ServeOptions = {
   jit?: boolean;
   /** Enable verbose logging */
   verbose?: boolean;
+  /** Workspace workers bind an ephemeral port and share one compilation lease. */
+  worker?: {
+    workspaceOrigin: string;
+    /**
+     * The path the workspace catalog serves this worker under. The catalog
+     * strips it before forwarding, so only the URLs this worker emits carry it.
+     */
+    mount: string;
+    ready: (port: number) => void;
+    acquireBuild: () => Promise<void>;
+    releaseBuild: () => void;
+  };
 };
 
 function installCtrlCKeypressShutdownFallback(input: {
@@ -133,6 +156,77 @@ function installCtrlCKeypressShutdownFallback(input: {
   return cleanup;
 }
 
+export function validatePort(port: number, source: string): number {
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(
+      `[storybook] Invalid ${source} port: expected an integer from 1 to 65535, received ${String(port)}`,
+    );
+  }
+
+  return port;
+}
+
+export function parsePortValue(
+  portValue: string | undefined,
+  source: string,
+): number {
+  if (typeof portValue !== 'string' || !/^[0-9]+$/.test(portValue)) {
+    throw new Error(
+      `[storybook] Invalid ${source} port: expected an integer from 1 to 65535, received ${JSON.stringify(portValue)}`,
+    );
+  }
+
+  return validatePort(Number(portValue), source);
+}
+
+export function resolvePort(optionsPort: number | undefined): number {
+  if (optionsPort !== undefined) {
+    return validatePort(optionsPort, 'configured');
+  }
+
+  if (process.env.PORT !== undefined) {
+    return parsePortValue(process.env.PORT, 'PORT');
+  }
+
+  return 6006;
+}
+
+export function resolveStaticAssetPath(
+  staticRoot: string,
+  pathname: string,
+): string | null {
+  let decodedPathname: string;
+  try {
+    decodedPathname = decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+
+  const root = resolve(staticRoot);
+  const candidate = resolve(root, `.${decodedPathname}`);
+  return candidate.startsWith(`${root}${sep}`) ? candidate : null;
+}
+
+/**
+ * Serve a JIT bundle; the browser revalidates it and gets a 304 until it is rebuilt.
+ */
+export function jitBundleResponse(
+  req: Request,
+  result: JitBuildResult,
+): Response {
+  const etag = `"${result.timestamp}"`;
+  const headers = {
+    'Cache-Control': 'no-cache',
+    ETag: etag,
+    'X-JIT-Timestamp': result.timestamp.toString(),
+  };
+  if (req.headers.get('If-None-Match') === etag)
+    return new Response(null, { status: 304, headers });
+  return new Response(result.code, {
+    headers: { ...headers, 'Content-Type': 'application/javascript' },
+  });
+}
+
 /**
  * Create and start the storybook server.
  */
@@ -140,18 +234,39 @@ export async function serveStorybook(
   options: ServeOptions = {},
 ): Promise<void> {
   const packageRoot = options.packageRoot ?? process.cwd();
-  const port = options.port ?? 6006;
-  const host = options.host ?? 'localhost';
+  const port = options.worker ? 0 : resolvePort(options.port);
+  const host = options.host ?? process.env.HOST ?? 'localhost';
   const jitMode = options.jit ?? true; // JIT is the default
   const shouldBuild = jitMode ? false : (options.build ?? true);
   const verbose = options.verbose ?? false;
 
-  const log = verbose ? console.log.bind(console) : () => {};
   const distDir = join(packageRoot, 'dist');
 
   // Load storybook config
   const config = await loadConfig(packageRoot);
   const buildConfig = config?.build;
+  if (buildConfig?.prepare) {
+    console.log(`[storybook] Preparing ${packageRoot}: ${buildConfig.prepare}`);
+    const preparation = Bun.spawn(
+      [process.execPath, 'run', '--shell', 'bun', buildConfig.prepare],
+      {
+        cwd: packageRoot,
+        stdout: 'inherit',
+        stderr: 'inherit',
+      },
+    );
+    const exitCode = await preparation.exited;
+    if (exitCode !== 0)
+      throw new Error(
+        `Storybook preparation failed (${exitCode}): ${buildConfig.prepare}`,
+      );
+  }
+  const staticDirectories = buildConfig?.staticDir;
+  const staticRoots = (
+    typeof staticDirectories === 'string'
+      ? [staticDirectories]
+      : (staticDirectories ?? [])
+  ).map((directory) => resolve(packageRoot, directory));
 
   // Run preload if configured (for both JIT and prebuild modes)
   let preloadResult: PreloadResult = {};
@@ -196,7 +311,13 @@ export async function serveStorybook(
   const { manifest } = await getManifest(packageRoot);
 
   // Convert CSS paths to serveable URLs
-  const cssUrls = cssPaths.map((_, i) => `/__sb/css/${i}.css`);
+  const mount = options.worker?.mount ?? '';
+  const cssUrls = cssPaths.map((_, i) => `${mount}/__sb/css/${i}.css`);
+  // The browser runtime reads the mount to address this worker's own routes.
+  const mountedHead = [
+    ...headContent,
+    `<meta name="${STORYBOOK_MOUNT_META}" content="${mount}">`,
+  ];
 
   // Create a map from URL to file path for serving CSS
   const cssFileMap = new Map<string, string>();
@@ -209,24 +330,39 @@ export async function serveStorybook(
 
   // Pre-render HTML templates
   const chromeHtml = renderChromeHtml({
-    scriptSrc: buildResult?.chromeBundle ?? '/dist/chrome.js',
+    scriptSrc: buildResult?.chromeBundle ?? `${mount}/dist/chrome.js`,
     title: 'Storybook',
     css: cssUrls,
-    head: headContent,
+    head: mountedHead,
   });
 
   const iframeHtml = renderIframeHtml({
-    scriptSrc: buildResult?.iframeBundle ?? '/dist/iframe.js',
+    scriptSrc: buildResult?.iframeBundle ?? `${mount}/dist/iframe.js`,
     title: 'Story',
     css: cssUrls,
-    head: headContent,
+    head: mountedHead,
   });
+  const bundles = createJitBundleCache();
+  const compile = (entrypoint: 'chrome' | 'iframe', storyId?: string) =>
+    bundles.get(`${entrypoint}:${storyId ?? ''}`, async () => {
+      await options.worker?.acquireBuild();
+      try {
+        return await jitCompileBundleInChild(entrypoint, {
+          packageRoot,
+          verbose,
+          storyId,
+        });
+      } finally {
+        options.worker?.releaseBuild();
+      }
+    });
 
   const manifestJson = JSON.stringify(manifest, null, 2);
 
   const server = Bun.serve({
     port,
     hostname: host,
+    idleTimeout: 255,
 
     async fetch(req) {
       const url = new URL(req.url);
@@ -241,7 +377,17 @@ export async function serveStorybook(
 
       // Iframe app
       if (pathname === '/__sb/iframe.html') {
-        return new Response(iframeHtml, {
+        const storyId = url.searchParams.get('story');
+        const previewHtml =
+          storyId && jitMode
+            ? renderIframeHtml({
+                scriptSrc: `${mount}/dist/iframe.js?${new URLSearchParams({ story: storyId })}`,
+                title: 'Story',
+                css: cssUrls,
+                head: mountedHead,
+              })
+            : iframeHtml;
+        return new Response(previewHtml, {
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
         });
       }
@@ -251,6 +397,27 @@ export async function serveStorybook(
         return new Response(manifestJson, {
           headers: { 'Content-Type': 'application/json' },
         });
+      }
+
+      if (pathname === '/__sb/source') {
+        const story = manifest.find(
+          (record) => record.id === url.searchParams.get('story'),
+        );
+        if (!story) return new Response('Unknown story.', { status: 404 });
+        try {
+          return await renderStorySource(
+            packageRoot,
+            story,
+            url,
+            options.worker?.workspaceOrigin,
+          );
+        } catch (error) {
+          console.error('[storybook] Source inspection failed:', error);
+          return new Response(
+            'Source inspection failed. Check the Storybook server logs.',
+            { status: 500 },
+          );
+        }
       }
 
       // CSS files from configured paths
@@ -270,18 +437,7 @@ export async function serveStorybook(
       // JIT compiled bundles
       if (jitMode && pathname === '/dist/chrome.js') {
         try {
-          const result = await jitCompileBundle('chrome', {
-            packageRoot,
-            plugins,
-            verbose,
-          });
-
-          return new Response(result.js, {
-            headers: {
-              'Content-Type': 'application/javascript',
-              'X-JIT-Timestamp': result.timestamp.toString(),
-            },
-          });
+          return jitBundleResponse(req, await compile('chrome'));
         } catch (error) {
           console.error('[JIT] Chrome build failed:', error);
           return new Response(`console.error("JIT build failed: ${error}")`, {
@@ -293,18 +449,10 @@ export async function serveStorybook(
 
       if (jitMode && pathname === '/dist/iframe.js') {
         try {
-          const result = await jitCompileBundle('iframe', {
-            packageRoot,
-            plugins,
-            verbose,
-          });
-
-          return new Response(result.js, {
-            headers: {
-              'Content-Type': 'application/javascript',
-              'X-JIT-Timestamp': result.timestamp.toString(),
-            },
-          });
+          const storyId = url.searchParams.get('story') ?? undefined;
+          if (storyId && !manifest.some((record) => record.id === storyId))
+            return new Response('Unknown story.', { status: 404 });
+          return jitBundleResponse(req, await compile('iframe', storyId));
         } catch (error) {
           console.error('[JIT] Iframe build failed:', error);
           return new Response(`console.error("JIT build failed: ${error}")`, {
@@ -328,7 +476,23 @@ export async function serveStorybook(
           });
         }
 
-        return new Response('Not found', { status: 404 });
+        if (staticRoots.length === 0) {
+          return new Response('Not found', { status: 404 });
+        }
+      }
+
+      for (const staticRoot of staticRoots) {
+        const filePath = resolveStaticAssetPath(staticRoot, pathname);
+        if (filePath) {
+          const file = Bun.file(filePath);
+          if (await file.exists()) {
+            return new Response(file, {
+              headers: {
+                'Content-Type': getContentType(filePath.split('.').pop()),
+              },
+            });
+          }
+        }
       }
 
       // 404 for anything else
@@ -344,11 +508,36 @@ export async function serveStorybook(
 
   process.once('exit', cleanupCtrlC);
 
+  const readyAt = new Date().toISOString();
+  const readyEventId = `process.ready.${process.pid}.${Date.now()}`;
+  console.log(
+    `@event ${JSON.stringify({
+      event: 'process.ready',
+      eventId: readyEventId,
+      timestamp: readyAt,
+      level: 'info',
+      message: 'Storybook server listening',
+      host,
+      port: server.port,
+      url: `http://${host}:${server.port}`,
+      pid: process.pid,
+      processName: process.env.GITSPACE_PROCESS_NAME ?? 'storybook',
+      correlationId: readyEventId,
+    })}`,
+  );
+  if (options.worker) {
+    const boundPort = server.port;
+    if (boundPort === undefined)
+      throw new Error('Storybook TCP listener has no bound port.');
+    options.worker.ready(boundPort);
+  }
   if (jitMode) {
-    console.log(`[storybook] JIT server running at http://${host}:${port}`);
+    console.log(
+      `[storybook] JIT server running at http://${host}:${server.port}`,
+    );
     console.log('[storybook] Bundles will be compiled on-demand');
   } else {
-    console.log(`[storybook] Server running at http://${host}:${port}`);
+    console.log(`[storybook] Server running at http://${host}:${server.port}`);
   }
   console.log(`[storybook] Stories: ${manifest.length}`);
   if (cssPaths.length > 0) {
@@ -397,8 +586,7 @@ if (import.meta.main) {
     if (arg === undefined) continue;
 
     if (arg === '--port' || arg === '-p') {
-      const portArg = args[++i];
-      if (portArg) options.port = parseInt(portArg, 10);
+      options.port = parsePortValue(args[++i], '--port');
     } else if (arg === '--host') {
       const hostArg = args[++i];
       if (hostArg) options.host = hostArg;

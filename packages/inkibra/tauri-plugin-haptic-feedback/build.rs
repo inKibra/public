@@ -1,4 +1,4 @@
-const COMMANDS: &[&str] = &["vibrate", "impact_feedback", "selection_feedback"];
+const COMMANDS: &[&str] = &["impact_feedback", "selection_feedback", "notification_feedback"];
 
 fn main() {
   tauri_plugin::Builder::new(COMMANDS)

@@ -1,0 +1,57 @@
+{
+  "name": "@inkibra/workflow-api",
+  "version": "6.2.1",
+  "type": "module",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Isomorphic workflow definitions, contracts, and authoring APIs",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./type-workflow": "./type-workflow.ts",
+    "./type-workflow-service": "./type-workflow-service.ts",
+    "./type-*": "./type-*.ts",
+    "./lib": "./lib/create-workflow-client.ts",
+    "./workflow.routes": "./workflow.routes.ts",
+    "./operation-workflow.routes": "./operation-workflow.routes.ts",
+    "./registry": "./registry.ts",
+    "./workflow-execution": "./workflow-execution.ts",
+    "./workflow-definition": "./workflow-definition.ts",
+    "./events": "./events.ts",
+    "./error-codes": "./error-codes.ts"
+  },
+  "inkibra": {
+    "build-pack": {
+      "type-macros": [
+        "./type-macros/index.type-macros.ts"
+      ]
+    }
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "clean": "rm -rf build",
+    "test": "bun test",
+    "format": "bun ../../../scripts/format-changed.ts --write"
+  },
+  "dependencies": {
+    "@inkibra/api-base": "workspace:*",
+    "@inkibra/cell": "workspace:*",
+    "@inkibra/error-base": "workspace:*",
+    "@inkibra/query-cache": "workspace:*",
+    "@inkibra/router": "workspace:*",
+    "neverthrow": "catalog:",
+    "typia": "catalog:"
+  },
+  "devDependencies": {
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/logger": "workspace:*",
+    "@types/bun": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  }
+}

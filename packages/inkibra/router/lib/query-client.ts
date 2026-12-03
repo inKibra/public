@@ -1,19 +1,25 @@
-import type { FilterExpression } from '@inkibra/query-cache';
-import { createQueryCache, type QueryCache } from '@inkibra/query-cache';
-import type { AnyApiRoute, RouteHandlerArgs, RouteResponse } from './api-route';
+import { type FilterExpression, Operators } from '@inkibra/filters';
 import {
-  type ApiRouteHandler,
-  unwrapApiHandlerResult,
-} from './api-route-handler';
+  createQueryCache,
+  immutable,
+  type CacheEntity,
+  type Immutable,
+  type OptimisticToken,
+  type QueryCache,
+} from '@inkibra/query-cache';
+import type {
+  AnyApiRoute,
+  ClientApiExecutionResult,
+  RouteHandlerArgs,
+} from './api-route';
+import { isClientTransportFailure } from './api-route-handler';
+import type {
+  ApplicationApiRouteHandler,
+  ApplicationRouteContextInput,
+} from './app-route';
 import type { Selection } from './create-query';
-import {
-  Err,
-  isSerializableResultErr,
-  isSerializableResultOk,
-  Ok,
-  type Result,
-} from './result';
-import type { TransportLevelError } from './transport';
+import type { OptimisticUpdate } from './create-mutation';
+import { isSerializableResultOk } from './result';
 
 // ============================================================================
 // Types
@@ -50,18 +56,37 @@ export type QueryOptions = {
 type QueryEntry<TData = unknown, TError = unknown> = {
   state: QueryState<TData, TError>;
   observers: Set<QueryObserver<TData, TError>>;
-  promise: Promise<Result<TData, TError>> | null;
+  promise: Promise<TData> | null;
   selection?: Selection;
+  latestResponse?: TData;
+  invalidationVersion: number;
+  /** Restored from an earlier run (`hydrate`): answered once, then read again. */
+  restored?: boolean;
+  /** Read again behind a restored answer and changed: the next ask gets it as is. */
+  answerOnce?: boolean;
 };
 
-type Overlay<T = unknown> = {
-  data: T;
-  scope: string | 'global';
-  appliedAt: number;
-  last: T | undefined;
-  selection: Selection;
-  selectionHash: string;
+/**
+ * What a client keeps across runs of an app (`dehydrate`, `hydrate`): each
+ * read's latest successful response, by its query key. JSON throughout.
+ */
+export type QueryClientSnapshot = {
+  readonly entries: readonly {
+    readonly key: string;
+    readonly response: unknown;
+    readonly updatedAt: number;
+  }[];
 };
+
+function idleQueryState<TData, TError>(): QueryState<TData, TError> {
+  return {
+    data: undefined,
+    last: undefined,
+    error: undefined,
+    phase: 'idle',
+    updatedAt: 0,
+  };
+}
 
 // ============================================================================
 // Helpers
@@ -73,7 +98,7 @@ function hashSelection(selection?: Selection): string {
   const sortedFilter = hasFilter
     ? Object.fromEntries(
         Object.entries(
-          selection.filter as Record<string, FilterExpression>,
+          selection.filter as FilterExpression<Record<string, unknown>>,
         ).sort(([a], [b]) => a.localeCompare(b)),
       )
     : undefined;
@@ -101,90 +126,28 @@ function buildQueryKey(
   });
 }
 
-function isCacheableEntity(
-  value: unknown,
-): value is { id: string; type: string } {
-  return Boolean(
-    value &&
-      typeof value === 'object' &&
-      (value as { id?: unknown }).id &&
-      (value as { type?: unknown }).type,
+function isCacheableEntity(value: unknown): value is CacheEntity {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'type' in value &&
+    typeof value.type === 'string'
   );
 }
 
 export { buildQueryKey, hashSelection };
 
-function overlayKey(selection: Selection, scope: string | 'global'): string {
-  return `${selection.type}::${scope}`;
-}
-
-function matchesFilter(
-  filter: Record<string, FilterExpression> | undefined,
-  data: Record<string, unknown>,
-): boolean {
-  if (!filter) return true;
-  for (const [field, expr] of Object.entries(filter)) {
-    const value = data[field];
-    if (expr && typeof expr === 'object' && 'op' in expr) {
-      if (expr.op === 'eq' && value !== expr.value) return false;
-      if (expr.op !== 'eq') return false;
-    } else if (value !== expr) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function matchesSelection(selection: Selection, overlay: Overlay): boolean {
-  if (overlay.selection.type !== selection.type) return false;
-
-  if ('id' in selection && selection.id !== undefined) {
-    const targetId = selection.id;
-    const overlayId =
-      (overlay.data as { id?: unknown })?.id ??
-      ('id' in overlay.selection ? overlay.selection.id : undefined);
-    if (overlayId !== targetId) return false;
-  }
-
-  const selFilter =
-    'filter' in selection && selection.filter
-      ? (selection.filter as Record<string, FilterExpression>)
-      : undefined;
-
-  if (selFilter) {
-    if (Array.isArray(overlay.data)) {
-      return overlay.data.some(
-        (item) =>
-          item &&
-          typeof item === 'object' &&
-          matchesFilter(selFilter, item as Record<string, unknown>),
-      );
-    }
-    if (
-      overlay.data &&
-      typeof overlay.data === 'object' &&
-      matchesFilter(selFilter, overlay.data as Record<string, unknown>)
-    ) {
-      return true;
-    }
-    return false;
-  }
-
-  return true;
+/** The entities a response's value carries: itself, or those it lists. */
+function entitiesOf(value: unknown): CacheEntity[] {
+  if (isCacheableEntity(value)) return [value];
+  return Array.isArray(value) ? value.filter(isCacheableEntity) : [];
 }
 
 function pushToCache(cache: QueryCache, value: unknown) {
-  if (isCacheableEntity(value)) {
-    cache.set(value.type, value.id, value);
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (isCacheableEntity(item)) {
-        cache.set(item.type, item.id, item);
-      }
-    }
-  }
+  for (const entity of entitiesOf(value))
+    cache.set(entity.type, entity.id, entity);
 }
 
 // ============================================================================
@@ -199,15 +162,35 @@ export type SelectionObserver<TData = unknown> = {
 export class QueryClient {
   #cache: QueryCache;
   #queries = new Map<QueryKey, QueryEntry>();
-  // Keyed by `${selection.type}::${scope}` so overlays can be shared across compatible selections
-  #overlays = new Map<string, Overlay[]>();
+  #revision = 0;
+  // Advanced by clearAll. Work started under an older generation cannot write.
+  #generation = 0;
   // Subscription keyed by `${type}::${scopesHash}` for selection+scope reactive updates
   #selectionObservers = new Map<string, Set<SelectionObserver>>();
-  // Snapshot cache for useSyncExternalStore stability (keyed by subscription key)
-  #snapshotCache = new Map<string, { data: unknown; hash: string }>();
+  // Per-selection-type monotonic version, bumped on observer notification
+  #selectionVersions = new Map<string, number>();
 
   constructor(cache?: QueryCache) {
     this.#cache = cache ?? createQueryCache();
+    this.#cache.subscribeChanges((keys) => {
+      this.#revision++;
+      const types = new Set(
+        [...keys].map((key) => key.slice(0, key.indexOf(':'))),
+      );
+      for (const type of types) this.#notifySelectionObservers({ type }, false);
+    });
+  }
+
+  get cache(): QueryCache {
+    return this.#cache;
+  }
+
+  get revision(): number {
+    return this.#revision;
+  }
+
+  get generation(): number {
+    return this.#generation;
   }
 
   /**
@@ -237,26 +220,11 @@ export class QueryClient {
   }
 
   /**
-   * Get current snapshot of data for a selection+scopes (for useSyncExternalStore).
-   * Returns stable references when data hasn't changed to prevent infinite render loops.
+   * Invalidation version only. Cache writes update the snapshot revision but
+   * never restart an otherwise settled network request.
    */
-  getSelectionSnapshot<TData>(
-    selection: Selection,
-    scopes: QueryOptions['optimisticScopes'],
-  ): TData | undefined {
-    const subKey = this.#selectionSubscriptionKey(selection, scopes);
-    const newData = this.#resolveData<TData>(selection, scopes);
-    const newHash = JSON.stringify(newData);
-
-    const cached = this.#snapshotCache.get(subKey);
-    if (cached && cached.hash === newHash) {
-      // Data hasn't changed, return stable reference
-      return cached.data as TData | undefined;
-    }
-
-    // Data changed, cache and return new reference
-    this.#snapshotCache.set(subKey, { data: newData, hash: newHash });
-    return newData;
+  getSelectionVersion(selection: Selection): number {
+    return this.#selectionVersions.get(selection.type) ?? 0;
   }
 
   #selectionSubscriptionKey(
@@ -269,18 +237,19 @@ export class QueryClient {
         : scopes === false
           ? 'none'
           : Array.isArray(scopes)
-            ? scopes.sort().join(',')
+            ? scopes.join(',')
             : 'all';
     return `${selection.type}::${scopesPart}::${hashSelection(selection)}`;
   }
 
-  #notifySelectionObservers(selection: Selection) {
-    // Notify all subscriptions that involve this selection's type
+  #notifySelectionObservers(selection: Selection, invalidate = true) {
+    if (invalidate)
+      this.#selectionVersions.set(
+        selection.type,
+        (this.#selectionVersions.get(selection.type) ?? 0) + 1,
+      );
     for (const [key, observers] of this.#selectionObservers.entries()) {
       if (!key.startsWith(`${selection.type}::`)) continue;
-
-      // Invalidate snapshot cache for this subscription key so next getSnapshot recomputes
-      this.#snapshotCache.delete(key);
 
       // Notify observers - they will call getSnapshot to get fresh data
       for (const observer of observers) {
@@ -291,10 +260,9 @@ export class QueryClient {
 
   getQueryState<TData, TError>(
     key: QueryKey,
-  ): QueryState<TData, TError> | undefined {
+  ): Immutable<QueryState<TData, TError>> | undefined {
     return this.#queries.get(key)?.state as
-      | QueryState<TData, TError>
-      | undefined;
+      Immutable<QueryState<TData, TError>> | undefined;
   }
 
   subscribe<TData, TError>(
@@ -304,15 +272,10 @@ export class QueryClient {
     let entry = this.#queries.get(key);
     if (!entry) {
       entry = {
-        state: {
-          data: undefined,
-          last: undefined,
-          error: undefined,
-          phase: 'idle',
-          updatedAt: 0,
-        },
+        state: idleQueryState(),
         observers: new Set(),
         promise: null,
+        invalidationVersion: 0,
       };
       this.#queries.set(key, entry);
     }
@@ -326,112 +289,348 @@ export class QueryClient {
       );
   }
 
-  applyOptimistic<TData>(
-    key: QueryKey,
-    selection: Selection | undefined,
-    data: TData,
-    scope: string | 'global',
-  ) {
-    if (!selection) return;
-    const entry = this.#ensureEntry<TData, TransportLevelError>(key, selection);
-    const last = entry.state.data;
-    const selHash = hashSelection(selection);
-    const oKey = overlayKey(selection, scope);
-    const overlays = this.#overlays.get(oKey) ?? [];
-    this.#overlays.set(oKey, [
-      ...overlays,
-      {
-        data,
-        scope,
-        appliedAt: Date.now(),
-        last,
-        selection,
-        selectionHash: selHash,
-      },
-    ]);
-    entry.state = {
-      ...entry.state,
-      phase: 'optimistic',
-      last,
-      data: this.#resolveData(
-        selection,
-        scope === 'global' ? 'global' : [scope],
-      ),
-    };
-    this.#notify(key);
-    // Notify selection-based subscribers so runQuery re-renders
-    this.#notifySelectionObservers(selection);
+  applyOptimistic<T extends CacheEntity>(
+    entity: T,
+    scope: string,
+    token: OptimisticToken,
+  ): void {
+    this.#cache.setOptimistic(entity.type, entity.id, entity, scope, token);
   }
 
-  clearOptimistic(selection: Selection | undefined, scope?: string | 'global') {
-    if (!selection) return;
-    const selHash = hashSelection(selection);
-    const scopesToClear =
-      scope === undefined
-        ? Array.from(this.#overlays.keys())
-        : Array.from(this.#overlays.keys()).filter((k) =>
-            k.endsWith(`::${scope}`),
-          );
+  /** A change on top of the cached entity (`QueryCache.updateOptimistic`). */
+  updateOptimistic(
+    update: OptimisticUpdate,
+    scope: string,
+    token: OptimisticToken,
+  ): void {
+    this.#cache.updateOptimistic(
+      update.type,
+      update.id,
+      update.apply,
+      scope,
+      token,
+    );
+  }
 
-    for (const key of scopesToClear) {
-      const remaining =
-        this.#overlays.get(key)?.filter((o) => o.selectionHash !== selHash) ??
-        [];
-      if (remaining.length === 0) this.#overlays.delete(key);
-      else this.#overlays.set(key, remaining);
+  removeOptimistic(token: OptimisticToken): void {
+    this.#cache.removeOptimistic(token);
+  }
+
+  /**
+   * Publish an answered mutation's canonical responses, and keep its changes
+   * (`updateOptimistic`) on the entities those did not carry until each is
+   * read again (`QueryCache.settle`). A run that started before `clearAll`
+   * publishes nothing and its changes go.
+   */
+  settle(
+    token: OptimisticToken,
+    responses: readonly unknown[],
+    generation: number,
+  ): void {
+    if (generation !== this.#generation) {
+      this.#cache.removeOptimistic(token);
+      return;
     }
-    // Notify selection-based subscribers so runQuery re-renders
-    this.#notifySelectionObservers(selection);
+    this.#cache.settle(
+      token,
+      responses.flatMap((response) =>
+        isSerializableResultOk(response) ? entitiesOf(response.value) : [],
+      ),
+    );
+  }
+
+  /**
+   * Publish a mutation's canonical responses and retire its token. A run that
+   * started before `clearAll` publishes nothing: its responses belong to the
+   * cleared identity.
+   */
+  commit(
+    token: OptimisticToken,
+    responses: readonly unknown[],
+    generation: number,
+  ): void {
+    if (generation !== this.#generation) {
+      this.#cache.removeOptimistic(token);
+      return;
+    }
+    this.#cache.transaction(() => {
+      for (const response of responses) {
+        if (isSerializableResultOk(response))
+          pushToCache(this.#cache, response.value);
+      }
+      this.#cache.removeOptimistic(token);
+    });
+  }
+
+  /**
+   * Forget everything: stored responses, committed entities and optimistic
+   * versions. Requests and mutation runs started earlier cannot write
+   * afterwards; their own callers still receive their results. Mounted
+   * queries are invalidated and refetch with their current context. Call on
+   * logout or account switch.
+   *
+   * Data already held in React state (for example a settled `AwaitResult`
+   * value) is outside the client; remount those trees on identity change.
+   */
+  clearAll(): void {
+    this.#generation++;
+    const types = new Set<string>();
+    for (const key of this.#selectionObservers.keys())
+      types.add(key.slice(0, key.indexOf('::')));
+    const previous = Array.from(this.#queries.entries());
+    this.#queries.clear();
+    this.#cache.clearAll();
+    this.#revision++;
+    for (const [key, entry] of previous) {
+      if (entry.selection) types.add(entry.selection.type);
+      if (entry.observers.size === 0) continue;
+      // Keep direct key subscribers attached to the replacement entry.
+      this.#queries.set(key, {
+        state: idleQueryState(),
+        observers: entry.observers,
+        promise: null,
+        selection: entry.selection,
+        invalidationVersion: 0,
+      });
+      this.#notify(key);
+    }
+    for (const type of types) this.#notifySelectionObservers({ type });
+  }
+
+  /**
+   * Project entity-shaped successes through the cache. `entity-list` rebuilds
+   * membership from the selection; otherwise the response owns membership and
+   * order while each listed entity reads its current cache version.
+   */
+  getRouteSnapshot(
+    key: QueryKey,
+    selection: Selection,
+    scopes: QueryOptions['optimisticScopes'],
+    projection?: 'entity-list' | 'response',
+  ): { data: unknown; available: boolean; optimistic: boolean } {
+    const response = this.#queries.get(key)?.latestResponse;
+    if (response === undefined)
+      return { data: undefined, available: false, optimistic: false };
+    if (!isSerializableResultOk(response)) {
+      return { data: response, available: true, optimistic: false };
+    }
+    const options = { scopes: this.#readScopes(scopes) };
+    if (isCacheableEntity(response.value)) {
+      const entitySelection = {
+        type: response.value.type,
+        id: response.value.id,
+      };
+      const entry = this.#cache.get(
+        entitySelection.type,
+        entitySelection.id,
+        options,
+      );
+      if (entry?.status !== 'ok' || entry.data === null) {
+        return { data: undefined, available: false, optimistic: false };
+      }
+      return {
+        data: { ...response, value: entry.data },
+        available: true,
+        optimistic: this.#cache.hasOptimistic(entitySelection, options),
+      };
+    }
+    if (
+      Array.isArray(response.value) &&
+      response.value.every(isCacheableEntity)
+    ) {
+      if (projection === 'entity-list') {
+        return {
+          data: {
+            ...response,
+            value: this.#cache
+              .query(
+                selection.type,
+                'id' in selection
+                  ? {
+                      filter: {
+                        id: { operator: Operators.EQUAL, value: selection.id },
+                      },
+                    }
+                  : selection,
+                options,
+              )
+              .map((entry) => entry.data),
+          },
+          available: true,
+          optimistic: this.#cache.hasOptimistic(selection, options),
+        };
+      }
+      let optimistic = false;
+      const value: unknown[] = [];
+      for (const item of response.value) {
+        const entry = this.#cache.get(item.type, item.id, options);
+        optimistic ||= this.#cache.hasOptimistic(item, options);
+        // Missing entries are eviction, not removal. Explicit removals may
+        // shorten a server page; only a refetch can fill its missing slots.
+        if (
+          entry?.status === 'deleted' ||
+          entry?.status === 'not-found' ||
+          (entry?.status === 'ok' && entry.data === null)
+        )
+          continue;
+        value.push(entry?.status === 'ok' ? entry.data : item);
+      }
+      return { data: { ...response, value }, available: true, optimistic };
+    }
+    return { data: response, available: true, optimistic: false };
   }
 
   invalidateBySelection(selection: Selection) {
     for (const [key, entry] of Array.from(this.#queries.entries())) {
       if (entry.selection && entry.selection.type === selection.type) {
+        entry.invalidationVersion++;
         entry.state = { ...entry.state, updatedAt: 0 };
         this.#notify(key);
       }
     }
 
-    // Also drop overlays that match the selection hash for this type
-    const selHash = hashSelection(selection);
-    for (const [key, list] of Array.from(this.#overlays.entries())) {
-      if (!key.startsWith(`${selection.type}::`)) continue;
-      const remaining = list.filter((o) => o.selectionHash !== selHash);
-      if (remaining.length === 0) this.#overlays.delete(key);
-      else this.#overlays.set(key, remaining);
-    }
     // Notify selection-based subscribers so runQuery re-renders
     this.#notifySelectionObservers(selection);
   }
 
-  async fetchQuery<R extends AnyApiRoute, TContext = unknown>(
-    handler: ApiRouteHandler<R, TContext, unknown>,
+  /**
+   * The latest successful responses, newest first (at most `limit`), to keep
+   * for the next run of the app (`hydrate`). Responses only: optimistic
+   * versions, failures and reads in flight are not kept. With `maxBytes`,
+   * what fits in that many bytes as JSON, newest first: a read too big for
+   * what is left is skipped, and an older smaller one may still fit (a
+   * phone's storage has a quota; a skipped read is read again at launch).
+   */
+  dehydrate(
+    options: { readonly limit?: number; readonly maxBytes?: number } = {},
+  ): QueryClientSnapshot {
+    const limit = options.limit ?? 200;
+    const entries: QueryClientSnapshot['entries'][number][] = [];
+    for (const [key, entry] of this.#queries) {
+      if (
+        entry.state.phase !== 'success' ||
+        !isSerializableResultOk(entry.latestResponse)
+      )
+        continue;
+      entries.push({
+        key,
+        response: entry.latestResponse,
+        updatedAt: entry.state.updatedAt,
+      });
+    }
+    entries.sort((a, b) => b.updatedAt - a.updatedAt);
+    const newest = entries.slice(0, limit);
+    const budget = options.maxBytes;
+    if (budget === undefined) return { entries: newest };
+    let left = budget;
+    const kept = newest.filter((entry) => {
+      // UTF-8 bytes of its JSON, with the comma between entries.
+      const size = new TextEncoder().encode(JSON.stringify(entry)).length + 1;
+      if (size > left) return false;
+      left -= size;
+      return true;
+    });
+    return { entries: kept };
+  }
+
+  /**
+   * Restores what an earlier run kept (`dehydrate`), before any read. Each
+   * restored read answers at once the first time it is asked for and is read
+   * again behind it: the app shows what it showed last time, then what is
+   * current. Keys already read in this run are left alone.
+   */
+  hydrate(snapshot: QueryClientSnapshot): void {
+    this.#cache.transaction(() => {
+      for (const kept of snapshot.entries) {
+        if (
+          this.#queries.has(kept.key) ||
+          !isSerializableResultOk(kept.response)
+        )
+          continue;
+        const response = immutable(kept.response);
+        this.#queries.set(kept.key, {
+          state: {
+            data: response,
+            last: undefined,
+            error: undefined,
+            phase: 'success',
+            updatedAt: kept.updatedAt,
+          },
+          observers: new Set(),
+          promise: null,
+          latestResponse: response,
+          invalidationVersion: 0,
+          restored: true,
+        });
+        pushToCache(this.#cache, kept.response.value);
+      }
+    });
+    this.#revision++;
+  }
+
+  async fetchQuery<R extends AnyApiRoute>(
+    handler: ApplicationApiRouteHandler<R>,
     args: RouteHandlerArgs<R>,
     options?: QueryOptions & {
       selection?: Selection;
       queryName?: string;
-      context?: TContext;
+      context?: ApplicationRouteContextInput<R>;
     },
-  ): Promise<Result<RouteResponse<R>, TransportLevelError>> {
+  ): Promise<Immutable<ClientApiExecutionResult<R>>> {
     const key = buildQueryKey(
       options?.queryName ?? handler.route.path,
       options?.selection,
       args,
       options?.optimisticScopes,
     );
-    const entry = this.#ensureEntry<RouteResponse<R>, TransportLevelError>(
-      key,
-      options?.selection,
-    );
-
+    const entry = this.#ensureEntry<
+      Immutable<ClientApiExecutionResult<R>>,
+      unknown
+    >(key, options?.selection);
+    if (entry.answerOnce && entry.state.data !== undefined) {
+      entry.answerOnce = false;
+      return entry.state.data;
+    }
+    // Restored from an earlier run: answered now, read again behind it. A
+    // different answer tells the selection's observers, whose next ask gets
+    // it without another request. One still fresh for this read (kept less
+    // than its stale time ago) is used as any fresh read is: not read again.
+    const restored = entry.state.data;
+    if (
+      entry.restored &&
+      restored !== undefined &&
+      Date.now() - entry.state.updatedAt < (options?.staleTime ?? 0)
+    ) {
+      entry.restored = false;
+      return restored;
+    }
+    if (entry.restored && restored !== undefined) {
+      entry.restored = false;
+      entry.state = { ...entry.state, updatedAt: 0 };
+      const selection = options?.selection;
+      void this.fetchQuery(handler, args, options).then(
+        (current) => {
+          if (
+            selection === undefined ||
+            JSON.stringify(current) === JSON.stringify(restored)
+          )
+            return;
+          entry.answerOnce = true;
+          this.#notifySelectionObservers(selection);
+        },
+        () => undefined,
+      );
+      return restored;
+    }
     const isStale =
+      entry.state.updatedAt === 0 ||
       Date.now() - entry.state.updatedAt > (options?.staleTime ?? 0);
     if (
       !isStale &&
       entry.state.data !== undefined &&
-      entry.state.phase !== 'error'
+      entry.state.phase === 'success'
     ) {
-      return Ok(entry.state.data);
+      return entry.state.data;
     }
 
     if (entry.promise) return entry.promise;
@@ -442,45 +641,76 @@ export class QueryClient {
     this.#notify(key);
 
     const promise = (async () => {
+      const generation = this.#generation;
       try {
-        const handlerResult = await handler.execute(
-          args,
-          (options?.context ?? {}) as TContext,
-        );
+        while (true) {
+          const requestVersion = entry.invalidationVersion;
+          try {
+            const routeResponse = immutable(
+              await handler.execute(
+                args,
+                options?.context ?? ({} as ApplicationRouteContextInput<R>),
+              ),
+            );
+            // Cleared while in flight: the response belongs to the forgotten
+            // identity. Return it to this caller only; publish nothing.
+            if (generation !== this.#generation) return routeResponse;
+            // Invalidation during a request requires a new read. Do not publish a
+            // pre-invalidation response over a mutation's canonical cache value.
+            if (requestVersion !== entry.invalidationVersion) continue;
+            entry.latestResponse = routeResponse;
 
-        const routeResponse =
-          unwrapApiHandlerResult<RouteResponse<R>>(handlerResult);
-
-        if (isSerializableResultOk(routeResponse)) {
-          pushToCache(this.#cache, routeResponse.value);
-        } else if (!isSerializableResultErr(routeResponse)) {
-          pushToCache(this.#cache, routeResponse);
+            if (isSerializableResultOk(routeResponse)) {
+              entry.state = {
+                ...entry.state,
+                data: routeResponse,
+                last: entry.state.last ?? entry.state.data,
+                error: undefined,
+                phase: 'success',
+                updatedAt: Date.now(),
+              };
+              this.#cache.transaction(() =>
+                pushToCache(this.#cache, routeResponse.value),
+              );
+            } else if (isClientTransportFailure(routeResponse)) {
+              entry.state = {
+                ...entry.state,
+                error: routeResponse,
+                phase: entry.state.data ? 'revalidationError' : 'error',
+                updatedAt: Date.now(),
+              };
+            } else {
+              // An error the route answered (not signed in, refused, a
+              // server failure) is this read's answer, but never fresh: the
+              // next ask reads again rather than keep a refusal for the
+              // stale time.
+              entry.state = {
+                ...entry.state,
+                data: routeResponse,
+                last: entry.state.last ?? entry.state.data,
+                error: undefined,
+                phase: 'success',
+                updatedAt: 0,
+              };
+            }
+            this.#notify(key);
+            this.#revision++;
+            if (options?.selection)
+              this.#notifySelectionObservers(options.selection, false);
+            return routeResponse;
+          } catch (err) {
+            if (generation !== this.#generation) throw err;
+            if (requestVersion !== entry.invalidationVersion) continue;
+            entry.state = {
+              ...entry.state,
+              error: err,
+              phase: entry.state.data ? 'revalidationError' : 'error',
+              updatedAt: Date.now(),
+            };
+            this.#notify(key);
+            throw err;
+          }
         }
-
-        entry.state = {
-          ...entry.state,
-          data: routeResponse,
-          last: entry.state.last ?? entry.state.data,
-          error: undefined,
-          phase: 'success',
-          updatedAt: Date.now(),
-        };
-        this.#notify(key);
-        return Ok(routeResponse);
-      } catch (err) {
-        const error: TransportLevelError = {
-          type: 'NetworkError',
-          message: err instanceof Error ? err.message : 'Unknown error',
-          cause: err,
-        };
-        entry.state = {
-          ...entry.state,
-          error,
-          phase: entry.state.data ? 'revalidationError' : 'error',
-          updatedAt: Date.now(),
-        };
-        this.#notify(key);
-        return Err(error);
       } finally {
         entry.promise = null;
       }
@@ -505,15 +735,10 @@ export class QueryClient {
     let entry = this.#queries.get(key) as QueryEntry<TData, TError> | undefined;
     if (!entry) {
       entry = {
-        state: {
-          data: undefined,
-          last: undefined,
-          error: undefined,
-          phase: 'idle',
-          updatedAt: 0,
-        },
+        state: idleQueryState(),
         observers: new Set(),
         promise: null,
+        invalidationVersion: 0,
         selection,
       };
       // Cast to unknown needed for Map type compatibility
@@ -532,145 +757,26 @@ export class QueryClient {
     }
   }
 
+  #readScopes(scopes: QueryOptions['optimisticScopes']): string[] {
+    if (scopes === false) return [];
+    if (scopes === 'global') return ['global'];
+    if (scopes)
+      return ['global', ...scopes.filter((scope) => scope !== 'global')];
+    return this.#cache.getScopes();
+  }
+
   #resolveData<T>(
     selection: Selection | undefined,
     scopes: QueryOptions['optimisticScopes'],
-  ): T | undefined {
+  ): Immutable<T> | undefined {
     if (!selection) return undefined;
-
-    const isList = !('id' in selection) || selection.id === undefined;
-    const hasId = 'id' in selection && selection.id !== undefined;
-
-    const baseEntry = hasId
-      ? this.#cache.get(selection.type, selection.id as string)
-      : undefined;
-
-    const listEntries = isList
-      ? this.#cache.query<Record<string, unknown>>(selection.type, {
-          filter:
-            'filter' in selection
-              ? (selection.filter as Record<string, FilterExpression>)
-              : undefined,
-          sort: 'sort' in selection ? selection.sort : undefined,
-          sortKey: 'sortKey' in selection ? selection.sortKey : undefined,
-          after: 'after' in selection ? selection.after : undefined,
-          before: 'before' in selection ? selection.before : undefined,
-          limit: 'limit' in selection ? selection.limit : undefined,
-        })
-      : undefined;
-
-    // Collect overlays for relevant scopes and filter them against the current selection
-    const allowedScopes =
-      scopes === 'global'
-        ? ['global']
-        : scopes === false
-          ? []
-          : Array.isArray(scopes)
-            ? ['global', ...scopes]
-            : undefined;
-
-    const overlayCandidates: Overlay[] = [];
-    for (const [key, entries] of this.#overlays.entries()) {
-      const [type, scope] = key.split('::');
-      if (type !== selection.type) continue;
-      if (!scope) continue;
-      if (allowedScopes && !allowedScopes.includes(scope)) continue;
-      overlayCandidates.push(...entries);
+    const options = { scopes: this.#readScopes(scopes) };
+    if ('id' in selection) {
+      const entry = this.#cache.get<T>(selection.type, selection.id, options);
+      return entry?.status === 'ok' ? (entry.data ?? undefined) : undefined;
     }
-    const visibleOverlays = overlayCandidates.filter((o) =>
-      matchesSelection(selection, o),
-    );
-
-    if (Array.isArray(listEntries)) {
-      const entities = listEntries
-        .map((entry) => (entry as { data?: unknown }).data)
-        .filter(
-          (value): value is Record<string, unknown> =>
-            Boolean(value) && typeof value === 'object',
-        );
-
-      // Merge overlays into entities by id when present, otherwise append
-      const merged = [...entities];
-      const byId = new Map(
-        entities
-          .map((e) => [e.id as string | undefined, e] as const)
-          .filter(([id]) => !!id),
-      );
-
-      const sortedOverlays = [...visibleOverlays].sort(
-        (a, b) => a.appliedAt - b.appliedAt,
-      );
-
-      for (const overlay of sortedOverlays) {
-        const ovData = overlay.data;
-        if (!ovData || typeof ovData !== 'object') continue;
-        const ovId = (ovData as { id?: unknown }).id as string | undefined;
-        if (ovId && byId.has(ovId)) {
-          const current = byId.get(ovId) as Record<string, unknown>;
-          Object.assign(current, ovData);
-        } else if (ovId) {
-          merged.push(ovData as Record<string, unknown>);
-          byId.set(ovId, ovData as Record<string, unknown>);
-        } else {
-          merged.push(ovData as Record<string, unknown>);
-        }
-      }
-
-      const selFilter =
-        'filter' in selection
-          ? (selection.filter as Record<string, FilterExpression>)
-          : undefined;
-      const filtered = selFilter
-        ? merged.filter((e) => matchesFilter(selFilter, e))
-        : merged;
-
-      // Optionally sort if selection provided sort keys
-      if ('sort' in selection || 'sortKey' in selection) {
-        const sortKey =
-          'sortKey' in selection ? (selection.sortKey as string) : undefined;
-        const sortDir =
-          'sort' in selection && selection.sort === 'asc' ? 'asc' : 'desc';
-        if (sortKey) {
-          filtered.sort((a, b) => {
-            const av = a[sortKey] as number | string | undefined;
-            const bv = b[sortKey] as number | string | undefined;
-            if (av === bv) return 0;
-            if (av === undefined) return 1;
-            if (bv === undefined) return -1;
-            return sortDir === 'asc'
-              ? (av as number) > (bv as number)
-                ? 1
-                : -1
-              : (av as number) > (bv as number)
-                ? -1
-                : 1;
-          });
-        }
-      }
-
-      return filtered as T;
-    }
-
-    const baseData = baseEntry?.data as Record<string, unknown> | undefined;
-
-    if (!baseData) {
-      if (visibleOverlays.length > 0) {
-        const latest = visibleOverlays
-          .sort((a, b) => a.appliedAt - b.appliedAt)
-          .at(-1);
-        return latest?.data as T;
-      }
-      return undefined;
-    }
-
-    if (visibleOverlays.length === 0) return baseData as T;
-    return visibleOverlays
-      .sort((a, b) => a.appliedAt - b.appliedAt)
-      .reduce(
-        (acc, overlay) => {
-          return Object.assign(acc, overlay.data);
-        },
-        { ...baseData },
-      ) as T;
+    return this.#cache
+      .query(selection.type, selection, options)
+      .map((entry) => entry.data) as Immutable<T>;
   }
 }

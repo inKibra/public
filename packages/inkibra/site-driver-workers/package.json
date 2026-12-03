@@ -1,0 +1,46 @@
+{
+  "name": "@inkibra/site-driver-workers",
+  "version": "0.3.20",
+  "license": "MIT",
+  "description": "Site Driver worker runtime",
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "build": "bun run build:tsc",
+    "build:tsc": "bun check:tsc",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test",
+    "clean": "rm -rf build"
+  },
+  "dependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@inkibra/api-base": "workspace:*",
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/og": "workspace:*",
+    "@inkibra/site-driver-core": "workspace:*"
+  },
+  "devDependencies": {
+    "miniflare": "catalog:"
+  },
+  "files": [
+    "worker.ts",
+    "lib/**/*",
+    "index.ts",
+    "tsconfig.json"
+  ],
+  "nx": {
+    "targets": {
+      "test": {
+        "inputs": [
+          "default",
+          "^production",
+          "toolchain",
+          "platform",
+          "repositoryContext",
+          "testEnvironment"
+        ]
+      }
+    }
+  }
+}

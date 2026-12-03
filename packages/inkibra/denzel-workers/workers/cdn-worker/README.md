@@ -41,20 +41,23 @@ Create a JSON configuration file with your CDN domain and buckets:
 
 ```bash
 # Standalone deploy (no record tracking)
-pulumi env open inkibra/04-inkibra-delivery/corp \
-  | bun inkibra-denzel cdn-workers deploy \
+bash scripts/env-run.sh 04-inkibra-delivery/corp -- \
+  bun inkibra-denzel cdn-workers deploy \
+    --config-file cdn-config.json \
     --worker-name inkibra-cdn-worker
 
 # Deploy with record tracking
-pulumi env open inkibra/04-inkibra-delivery/corp \
-  | bun inkibra-denzel cdn-workers deploy \
+bash scripts/env-run.sh 04-inkibra-delivery/corp -- \
+  bun inkibra-denzel cdn-workers deploy \
+    --config-file cdn-config.json \
     --worker-name inkibra-cdn-worker \
     --record-package packages/inkibra/recordless.web
 
 # Using environment variable
 export CDN_WORKER_NAME=inkibra-cdn-worker
-pulumi env open inkibra/04-inkibra-delivery/corp \
-  | bun inkibra-denzel cdn-workers deploy \
+bash scripts/env-run.sh 04-inkibra-delivery/corp -- \
+  bun inkibra-denzel cdn-workers deploy \
+    --config-file cdn-config.json \
     --record-package packages/inkibra/recordless.web
 
 # With config file instead of stdin
@@ -80,10 +83,10 @@ bun inkibra-denzel cdn-workers tail --worker-name inkibra-cdn-worker
 
 ### 5. Set or rotate secrets
 
-Secrets are managed separately from deploys. Provide the CDN config (either via `CDN_CONFIG` env JSON or stdin) and run:
+Secrets are managed separately from deploys. Provide signing secrets as `signingIssuer` and `signingSecret` in the `CDN_CONFIG` environment JSON, and pass the worker routing configuration with `--config-file` or piped JSON.
 
 ```bash
-pulumi env run inkibra/01-infra/corp -- \
+bash scripts/env-run.sh 01-infra/corp -- \
   bun inkibra-denzel cdn-workers set-secrets \
     --config-file packages/inkibra/recordless.web/workers/cdn-config.json \
     --worker-name inkibra-cdn-worker
@@ -92,7 +95,7 @@ pulumi env run inkibra/01-infra/corp -- \
 Use `--dry-run` to inspect what would be applied without changing the worker:
 
 ```bash
-pulumi env run inkibra/01-infra/corp -- \
+bash scripts/env-run.sh 01-infra/corp -- \
   bun inkibra-denzel cdn-workers set-secrets \
     --config-file packages/inkibra/recordless.web/workers/cdn-config.json \
     --worker-name inkibra-cdn-worker \

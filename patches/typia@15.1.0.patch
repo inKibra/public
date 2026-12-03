@@ -1,0 +1,475 @@
+diff --git a/native/core/programmers/IsProgrammer.go b/native/core/programmers/IsProgrammer.go
+index edd8fcc..4a715ae 100644
+--- a/native/core/programmers/IsProgrammer.go
++++ b/native/core/programmers/IsProgrammer.go
+@@ -314,6 +314,25 @@ func (isProgrammerNamespace) Write(props IsProgrammer_IProps) *shimast.Node {
+     Type:    props.Type,
+     Name:    props.Name,
+   })
++  if functor.Visited() {
++    f := nativecontext.EmitFactoryOf(isProgrammer_factory, props.Context.Emit)
++    arrow := result.Arrow.AsArrowFunction()
++    // Callback arguments must not replace the predicate's recursion context.
++    result.Arrow = f.NewArrowFunction(
++      nil,
++      nil,
++      f.NewNodeList(arrow.Parameters.Nodes[:len(arrow.Parameters.Nodes)-1]),
++      arrow.Type,
++      nil,
++      f.NewToken(shimast.KindEqualsGreaterThanToken),
++      f.NewBlock(f.NewNodeList(append([]*shimast.Node{
++        nativefactories.StatementFactory.Constant(nativefactories.StatementFactory_ConstantProps{
++          Name: "_vctx",
++          Value: f.NewObjectLiteralExpression(f.NewNodeList(nil), false),
++        }, props.Context.Emit),
++      }, isArrowBodyStatements(f, arrow.Body)...)), true),
++    )
++  }
+   return nativeinternal.FeatureProgrammer.WriteDecomposed(nativeinternal.FeatureProgrammer_WriteDecomposedProps{
+     Modulo:  props.Modulo,
+     Functor: functor,
+@@ -496,3 +515,13 @@ func isProgrammer_itoa(value int) string {
+   }
+   return string(digits)
+ }
++
++// isArrowBodyStatements returns an arrow function body as statements: a block
++// body contributes its own statements, an expression body becomes a return.
++// Returning a block as an expression is not printable.
++func isArrowBodyStatements(f *shimast.NodeFactory, body *shimast.Node) []*shimast.Node {
++  if body.Kind == shimast.KindBlock {
++    return body.AsBlock().Statements.Nodes
++  }
++  return []*shimast.Node{f.NewReturnStatement(body)}
++}
+diff --git a/native/core/programmers/compare/CompareEqualProgrammer.go b/native/core/programmers/compare/CompareEqualProgrammer.go
+index 651f325..0851d8e 100644
+--- a/native/core/programmers/compare/CompareEqualProgrammer.go
++++ b/native/core/programmers/compare/CompareEqualProgrammer.go
+@@ -63,6 +63,10 @@ type compareEqualProgrammerGenerator struct {
+   // unions that need the is-match ladder, keyed by the object's collection index.
+   Matchers     []string
+   MatcherIndex map[int]bool
++  // Recursive-array membership checkers use a distinct namespace so their
++  // indices cannot collide with object-union member matchers.
++  ArrayMatchers     []string
++  ArrayMatcherIndex map[int]bool
+ }
+ 
+ var compareEqualProgrammer_factory = shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+@@ -100,10 +104,11 @@ func (compareEqualProgrammerNamespace) Write(props CompareEqualProgrammer_IProps
+   }
+ 
+   generator := &compareEqualProgrammerGenerator{
+-    Config:       props.Config,
+-    Functional:   nativehelpers.OptionPredicator.Functional(props.Context.Options),
+-    Recursive:    nativeinternal.FeatureProgrammer.CollectionRecursive(collection),
+-    MatcherIndex: map[int]bool{},
++    Config:            props.Config,
++    Functional:        nativehelpers.OptionPredicator.Functional(props.Context.Options),
++    Recursive:         nativeinternal.FeatureProgrammer.CollectionRecursive(collection),
++    MatcherIndex:      map[int]bool{},
++    ArrayMatcherIndex: map[int]bool{},
+   }
+   body := generator.schema(result.Data, "x", "y")
+   statements := []string{}
+@@ -120,12 +125,10 @@ func (compareEqualProgrammerNamespace) Write(props CompareEqualProgrammer_IProps
+       statements = append(statements, generator.tupleFunction(tuple))
+     }
+   }
+-  // The member matchers are collected last because every generation step above
+-  // may request one. They are `const` arrow functions in the same scope as the
+-  // `_eo`/`_ea`/`_et` helpers and are only ever called after this IIFE returns,
+-  // so declaring them at the end is free of temporal-dead-zone hazards — the
+-  // same placement `is` uses for the `_io` checkers it appends after `_cu`.
++  // Matchers are collected last because generation may request them. They are
++  // called only after this IIFE returns, so end placement has no TDZ hazard.
+   statements = append(statements, generator.Matchers...)
++  statements = append(statements, generator.ArrayMatchers...)
+   if generator.Recursive {
+     statements = append(statements, "return (x, y) => { const _vctx = {}; return "+body+"; };")
+   } else {
+@@ -540,8 +543,11 @@ func (g *compareEqualProgrammerGenerator) match(metadata *schemametadata.Metadat
+     branches = append(branches, g.matchTuple(tuple.Type, v))
+   }
+   for _, array := range metadata.Arrays {
+-    elem := g.local("elem")
+-    branches = append(branches, g.and(g.isArray(v), fmt.Sprintf("%s.every((%s) => %s)", g.wrap(v), elem, g.match(array.Type.Value, elem))))
++    if array.Type.Recursive {
++      branches = append(branches, g.matchArrayCall(array.Type, v))
++      continue
++    }
++    branches = append(branches, g.matchArray(array.Type, v))
+   }
+   if len(metadata.Objects) != 0 {
+     calls := []string{}
+@@ -565,6 +571,26 @@ func (g *compareEqualProgrammerGenerator) match(metadata *schemametadata.Metadat
+   return g.or(branches...)
+ }
+ 
++// matchArrayCall registers a recursive array matcher before rendering its
++// body, preventing recursive metadata from recursing during code generation.
++func (g *compareEqualProgrammerGenerator) matchArrayCall(array *schemametadata.MetadataArrayType, v string) string {
++  index := 0
++  if array.Index != nil {
++    index = *array.Index
++  }
++  name := fmt.Sprintf("_ua%d", index)
++  if g.ArrayMatcherIndex[index] == false {
++    g.ArrayMatcherIndex[index] = true
++    g.ArrayMatchers = append(g.ArrayMatchers, fmt.Sprintf("const %s = (v) => %s;", name, g.matchArray(array, "v")))
++  }
++  return fmt.Sprintf("%s(%s)", name, g.wrap(v))
++}
++
++func (g *compareEqualProgrammerGenerator) matchArray(array *schemametadata.MetadataArrayType, v string) string {
++  elem := g.local("elem")
++  return g.and(g.isArray(v), fmt.Sprintf("%s.every((%s) => %s)", g.wrap(v), elem, g.match(array.Value, elem)))
++}
++
+ // matchTuple renders the is-check of a tuple: the array gate, the length range
+ // an omitted optional trailing element makes legal (the same range `tupleInline`
+ // compares over), and each element's own check.
+diff --git a/native/core/programmers/iterate/json_schema_alias.go b/native/core/programmers/iterate/json_schema_alias.go
+index f361bf9..100bc1b 100644
+--- a/native/core/programmers/iterate/json_schema_alias.go
++++ b/native/core/programmers/iterate/json_schema_alias.go
+@@ -22,8 +22,6 @@ func json_schema_alias(props struct {
+     props.components.Schemas = map[string]JsonSchema{}
+   }
+   if _, ok := props.components.Schemas[props.alias.Type.Name]; ok == false {
+-    props.components.emplaceSchemaKey(props.alias.Type.Name)
+-    props.components.Schemas[props.alias.Type.Name] = JsonSchema{}
+ 
+     attribute := JsonSchema{}
+     if json_schema_has_tag(props.alias.Type.JsDocTags, "deprecated") {
+@@ -47,6 +45,28 @@ func json_schema_alias(props struct {
+     }); description != nil {
+       attribute["description"] = *description
+     }
++    value := props.alias.Type.Value
++    if value.Size() == 1 && len(value.Arrays) == 1 && !value.Nullable && value.IsRequired() {
++      array := value.Arrays[0]
++      if array.Type.Recursive && array.Type.Name == props.alias.Type.Name {
++        // The array owns this component; reserving it as an alias first
++        // would replace its array/items definition with a self-reference.
++        schemas := json_schema_array(struct {
++          components *OpenApi_IComponents
++          array      *nativemetadata.MetadataArray
++        }{
++          components: props.components,
++          array:      array,
++        })
++        schema := props.components.Schemas[props.alias.Type.Name]
++        json_schema_assign(schema, attribute)
++        json_schema_jsDocTags(schema, props.alias.Type.JsDocTags)
++        return schemas
++      }
++    }
++
++    props.components.emplaceSchemaKey(props.alias.Type.Name)
++    props.components.Schemas[props.alias.Type.Name] = JsonSchema{}
+     schema := json_schema_station(json_schema_station_props{
+       blockNever: props.blockNever,
+       components: props.components,
+diff --git a/native/core/programmers/plain/PlainCloneProgrammer.go b/native/core/programmers/plain/PlainCloneProgrammer.go
+index 7c5e3ca..c600a17 100644
+--- a/native/core/programmers/plain/PlainCloneProgrammer.go
++++ b/native/core/programmers/plain/PlainCloneProgrammer.go
+@@ -100,6 +100,25 @@ func (plainCloneProgrammerNamespace) Write(props nativecontext.IProgrammerProps)
+     Name:      props.Name,
+     Validated: false,
+   })
++  if functor.Visited() {
++    f := nativecontext.EmitFactoryOf(plainCloneProgrammer_factory, props.Context.Emit)
++    arrow := result.Arrow.AsArrowFunction()
++    // Callback arguments must not replace the clone's recursion context.
++    result.Arrow = f.NewArrowFunction(
++      nil,
++      nil,
++      f.NewNodeList(arrow.Parameters.Nodes[:len(arrow.Parameters.Nodes)-1]),
++      arrow.Type,
++      nil,
++      f.NewToken(shimast.KindEqualsGreaterThanToken),
++      f.NewBlock(f.NewNodeList(append([]*shimast.Node{
++        nativefactories.StatementFactory.Constant(nativefactories.StatementFactory_ConstantProps{
++          Name: "_vctx",
++          Value: f.NewObjectLiteralExpression(f.NewNodeList(nil), false),
++        }, props.Context.Emit),
++      }, plainCloneArrowBodyStatements(f, arrow.Body)...)), true),
++    )
++  }
+   return nativeinternal.FeatureProgrammer.WriteDecomposed(nativeinternal.FeatureProgrammer_WriteDecomposedProps{
+     Modulo:  props.Modulo,
+     Functor: functor,
+@@ -1269,3 +1288,13 @@ func plainCloneProgrammer_join_names[T any](values []T, name func(T) string) str
+   }
+   return strings.Join(names, " | ")
+ }
++
++// plainCloneArrowBodyStatements returns an arrow function body as statements: a block
++// body contributes its own statements, an expression body becomes a return.
++// Returning a block as an expression is not printable.
++func plainCloneArrowBodyStatements(f *shimast.NodeFactory, body *shimast.Node) []*shimast.Node {
++  if body.Kind == shimast.KindBlock {
++    return body.AsBlock().Statements.Nodes
++  }
++  return []*shimast.Node{f.NewReturnStatement(body)}
++}
+diff --git a/native/core/schemas/metadata/MetadataDependency.go b/native/core/schemas/metadata/MetadataDependency.go
+index d5f5bfe..8384046 100644
+--- a/native/core/schemas/metadata/MetadataDependency.go
++++ b/native/core/schemas/metadata/MetadataDependency.go
+@@ -60,14 +60,24 @@ type MetadataDependency_IListener struct {
+   // the reported list cannot: it has to leave the file out of that narrowing,
+   // since the list it would vouch for is missing an input nobody can enumerate.
+   Unbounded func()
++
++  // effects caches what visiting each symbol reports (see
++  // metadataDependency_effectsOf). MetadataDependency_listen creates it, so it
++  // lives exactly as long as the registration and is dropped with it by
++  // MetadataDependency_release; a host never sets it.
++  effects map[*nativeast.Symbol][]metadataDependency_effect
+ }
+ 
+ // MetadataDependency_listen registers the listener that receives every
+ // consulted declaration file name resolved through `checker`. The caller owns
+ // attribution (which transformed file the touches belong to) and filtering.
+ //
++// Registering also starts an empty per-symbol effect cache for `checker`, so a
++// symbol's own declarations are analyzed once per registration however many
++// touches reach it; registering again starts over.
++//
+ // @evidence contracts/common.md#principled-implementation The registry is keyed by checker, a listener without a File function is not registered, and Callee falls back to File, so every touch can be reported without the host handling the unset case.
+-// @evidence contracts/common.md#clear-and-simple-design One guard, one default and one map store.
++// @evidence contracts/common.md#clear-and-simple-design One guard, one default, one new cache and one map store.
+ // @evidence contracts/common.md#prohibited-implementation-shortcuts The registry keeps unrelated programs isolated and no listener means every touch is a no-op.
+ // @evidence contracts/common.md#meaningful-documentation The doc states who owns attribution.
+ func MetadataDependency_listen(checker *nativechecker.Checker, listener MetadataDependency_IListener) {
+@@ -77,6 +87,7 @@ func MetadataDependency_listen(checker *nativechecker.Checker, listener Metadata
+   if listener.Callee == nil {
+     listener.Callee = listener.File
+   }
++  listener.effects = map[*nativeast.Symbol][]metadataDependency_effect{}
+   metadataDependency_listeners.Store(checker, listener)
+ }
+ 
+@@ -92,7 +103,8 @@ func MetadataDependency_unbounded(checker *nativechecker.Checker) {
+   metadataDependency_listener(checker).unbounded()
+ }
+ 
+-// MetadataDependency_release removes the listener registered for `checker`.
++// MetadataDependency_release removes the listener registered for `checker`,
++// and with it the effect cache MetadataDependency_listen started.
+ //
+ // @evidence contracts/common.md#principled-implementation Deleting the entry for a checker ends the registry reference to it, so the transform host releases its listener when it is done and a stale listener does not report for a later program.
+ // @evidence contracts/common.md#clear-and-simple-design One guard and one map delete.
+@@ -182,7 +194,10 @@ func MetadataDependency_touchTypeNode(checker *nativechecker.Checker, node *nati
+   if listener.active() == false || node == nil {
+     return
+   }
+-  metadataDependency_walkNode(checker, listener, node, map[*nativeast.Symbol]bool{})
++  visited := map[*nativeast.Symbol]bool{}
++  metadataDependency_walkNode(checker, listener, node, func(symbol *nativeast.Symbol) {
++    metadataDependency_touchVisited(checker, listener, symbol, visited)
++  })
+ }
+ 
+ // MetadataDependency_touchCallee reports the files that decide WHICH
+@@ -410,6 +425,15 @@ func (listener MetadataDependency_IListener) unbounded() {
+ // declaration whose type is not written on it raises the unbounded admission
+ // instead. `visited` guards alias cycles and bounds repeated work within one
+ // touch.
++//
++// Every touch starts a fresh `visited` set, so a symbol shared by many consulted
++// types is reached again by each of them. What the symbol's own declarations
++// report is analyzed once (metadataDependency_effectsOf) and replayed here, in
++// the order the analysis produced it, through the listener of the CURRENT
++// touch. Only the step into a further symbol consults `visited`, and it happens
++// at the same point of the sequence as before, so the listener receives exactly
++// the calls a full re-analysis would make, attributed to whichever file the
++// host is transforming now.
+ func metadataDependency_touchVisited(
+   checker *nativechecker.Checker,
+   listener MetadataDependency_IListener,
+@@ -420,21 +444,78 @@ func metadataDependency_touchVisited(
+     return
+   }
+   visited[symbol] = true
++  for _, effect := range metadataDependency_effectsOf(checker, listener, symbol) {
++    switch {
++    case effect.symbol != nil:
++      metadataDependency_touchVisited(checker, listener, effect.symbol, visited)
++    case effect.unbounded:
++      listener.unbounded()
++    default:
++      listener.File(effect.file)
++    }
++  }
++}
++
++// metadataDependency_effect is one thing visiting a symbol does: report a
++// consulted file, raise the unbounded admission, or continue into another
++// symbol.
++type metadataDependency_effect struct {
++  file      string
++  unbounded bool
++  symbol    *nativeast.Symbol
++}
++
++// metadataDependency_effectsOf returns, in order, what visiting `symbol` does:
++// the files and admissions its declarations report, and the symbols their
++// written types and computed names lead on to.
++//
++// None of it depends on which touch, file or `visited` set reached the symbol,
++// only on the symbol's declarations, their written type nodes, and what the
++// checker resolves the names in them to, all fixed for one checker. So it is
++// analyzed once per listener registration and kept in `listener.effects`. The
++// analysis reports to a recording listener, which keeps the cache free of any
++// host's state; a visit reports only through File and Unbounded.
++func metadataDependency_effectsOf(
++  checker *nativechecker.Checker,
++  listener MetadataDependency_IListener,
++  symbol *nativeast.Symbol,
++) []metadataDependency_effect {
++  if effects, ok := listener.effects[symbol]; ok {
++    return effects
++  }
++  effects := []metadataDependency_effect{}
++  record := MetadataDependency_IListener{
++    File: func(fileName string) {
++      effects = append(effects, metadataDependency_effect{file: fileName})
++    },
++    Unbounded: func() {
++      effects = append(effects, metadataDependency_effect{unbounded: true})
++    },
++  }
++  visit := func(next *nativeast.Symbol) {
++    if next != nil {
++      effects = append(effects, metadataDependency_effect{symbol: next})
++    }
++  }
+   for _, declaration := range symbol.Declarations {
+     if declaration == nil {
+       continue
+     }
+     if src := nativeast.GetSourceFileOfNode(declaration); src != nil {
+-      listener.File(src.FileName())
++      record.File(src.FileName())
+     }
+     if metadataDependency_bounded(declaration) == false {
+-      listener.unbounded()
++      record.unbounded()
+     }
+-    metadataDependency_touchName(checker, listener, declaration, visited)
++    metadataDependency_touchName(checker, record, declaration, visit)
+     for _, surface := range metadataDependency_typeSurface(declaration) {
+-      metadataDependency_walkNode(checker, listener, surface, visited)
++      metadataDependency_walkNode(checker, record, surface, visit)
+     }
+   }
++  if listener.effects != nil {
++    listener.effects[symbol] = effects
++  }
++  return effects
+ }
+ 
+ // metadataDependency_touchName reports the files that decide a member's KEY
+@@ -455,13 +536,13 @@ func metadataDependency_touchName(
+   checker *nativechecker.Checker,
+   listener MetadataDependency_IListener,
+   declaration *nativeast.Node,
+-  visited map[*nativeast.Symbol]bool,
++  visit func(symbol *nativeast.Symbol),
+ ) {
+   name := declaration.Name()
+   if name == nil || name.Kind != nativeast.KindComputedPropertyName {
+     return
+   }
+-  metadataDependency_walkName(checker, listener, name.Expression(), visited)
++  metadataDependency_walkName(checker, listener, name.Expression(), visit)
+ }
+ 
+ // metadataDependency_walkName reports the declarations a computed key's
+@@ -492,7 +573,7 @@ func metadataDependency_walkName(
+   checker *nativechecker.Checker,
+   listener MetadataDependency_IListener,
+   expression *nativeast.Node,
+-  visited map[*nativeast.Symbol]bool,
++  visit func(symbol *nativeast.Symbol),
+ ) {
+   if expression == nil {
+     listener.unbounded()
+@@ -511,8 +592,8 @@ func metadataDependency_walkName(
+     // dynamic key instead -- and this walk only ever runs on a declaration the
+     // property enumeration already handed over.
+     if symbol := metadataDependency_resolve(checker, listener, expression); symbol != nil {
+-      metadataDependency_touchVisited(checker, listener, symbol, visited)
+-      metadataDependency_touchQualifier(checker, listener, expression, visited)
++      visit(symbol)
++      metadataDependency_touchQualifier(checker, listener, expression, visit)
+       return
+     }
+   }
+@@ -801,7 +882,7 @@ func metadataDependency_walkNode(
+   checker *nativechecker.Checker,
+   listener MetadataDependency_IListener,
+   node *nativeast.Node,
+-  visited map[*nativeast.Symbol]bool,
++  visit func(symbol *nativeast.Symbol),
+ ) {
+   if node == nil {
+     return
+@@ -826,11 +907,11 @@ func metadataDependency_walkNode(
+     }
+   }
+   if name != nil {
+-    metadataDependency_touchVisited(checker, listener, metadataDependency_resolve(checker, listener, name), visited)
+-    metadataDependency_touchQualifier(checker, listener, name, visited)
++    visit(metadataDependency_resolve(checker, listener, name))
++    metadataDependency_touchQualifier(checker, listener, name, visit)
+   }
+   node.ForEachChild(func(child *nativeast.Node) bool {
+-    metadataDependency_walkNode(checker, listener, child, visited)
++    metadataDependency_walkNode(checker, listener, child, visit)
+     return false
+   })
+ }
+@@ -853,10 +934,10 @@ func metadataDependency_touchQualifier(
+   checker *nativechecker.Checker,
+   listener MetadataDependency_IListener,
+   name *nativeast.Node,
+-  visited map[*nativeast.Symbol]bool,
++  visit func(symbol *nativeast.Symbol),
+ ) {
+   for qualifier := metadataDependency_left(name); qualifier != nil; qualifier = metadataDependency_left(qualifier) {
+-    metadataDependency_touchVisited(checker, listener, metadataDependency_resolve(checker, listener, qualifier), visited)
++    visit(metadataDependency_resolve(checker, listener, qualifier))
+   }
+ }
+ 
+diff --git a/native/transform/internal/GenericTransformer.go b/native/transform/internal/GenericTransformer.go
+index f5aa20e..55ee214 100644
+--- a/native/transform/internal/GenericTransformer.go
++++ b/native/transform/internal/GenericTransformer.go
+@@ -160,13 +160,19 @@ func (genericTransformerNamespace) Factory(props GenericTransformer_IProps) *shi
+   if props.Expression.Arguments != nil && len(props.Expression.Arguments.Nodes) != 0 {
+     init = props.Expression.Arguments.Nodes[0]
+   }
+-  return props.Write(nativecontext.IProgrammerProps{
++  result := props.Write(nativecontext.IProgrammerProps{
+     Context: props.Context,
+     Modulo:  props.Modulo,
+     Type:    typ,
+     Name:    &name,
+     Init:    init,
+   })
++  // Only factory construction is pure. Runtime validation bodies collect errors,
++  // and a caller-supplied initializer can have effects that must be retained.
++  if init == nil && result != nil && props.Context.Emit != nil {
++    props.Context.Emit.AddSyntheticLeadingComment(result, shimast.KindMultiLineCommentTrivia, " @__PURE__ ", false)
++  }
++  return result
+ }
+ 
+ func genericTransformer_node_text(node *shimast.Node) string {

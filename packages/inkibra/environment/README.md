@@ -1,6 +1,6 @@
 # @inkibra/environment
 
-Environment variable management with typed helpers for string, number, boolean, enum, and array values. Includes Pulumi ESC integration and structured JSON logging bootstrap.
+Environment variable management with typed helpers for string, number, boolean, enum, and array values, plus structured JSON logging bootstrap.
 
 ## Install
 

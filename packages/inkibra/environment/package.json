@@ -1,18 +1,16 @@
 {
   "name": "@inkibra/environment",
-  "version": "1.1.0",
+  "version": "1.1.2",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "Helps",
+  "description": "Typed environment variable reads (string, number, boolean, enum, array) and structured logging setup",
   "main": "./index.ts",
   "types": "./index.ts",
-  "license": "SEE LICENSE",
-  "dependencies": {
-    "@pulumi/esc-sdk": "0.12.3"
-  },
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf build"
   },
   "repository": {

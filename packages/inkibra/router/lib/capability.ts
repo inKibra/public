@@ -1,7 +1,8 @@
 /**
  * Capability System
  *
- * Provides typed dependency injection for route components.
+ * Provides typed dependency injection for route components. Renderer-neutral:
+ * the React hooks and CapabilityBoundary live in capability-react.ts.
  * - Parents declare capabilities on their path tree
  * - Children request capabilities they need
  * - Parents implement via hooks with deps arrays (linter-friendly)
@@ -10,8 +11,7 @@
  * Uses Typia validators for schema-based type inference.
  */
 
-import { type DependencyList, useCallback } from 'react';
-import type { IValidation } from 'typia/lib';
+import type { IValidation } from 'typia/lib/module';
 
 // ============================================================================
 // Types
@@ -34,27 +34,135 @@ export type CapabilityImplementation<TParams, TReturn> = (
   params: TParams,
 ) => TReturn | Promise<TReturn>;
 
+export class CapabilityUnavailableError extends Error {
+  readonly capabilityName: string;
+
+  constructor(capabilityName: string) {
+    super(`Capability "${capabilityName}" is unavailable`);
+    this.name = 'CapabilityUnavailableError';
+    this.capabilityName = capabilityName;
+  }
+}
+
+/** Internal: where a slot keeps its implementation (read by capability-react). */
+export const CAPABILITY_SLOT_IMPLEMENTATION: unique symbol = Symbol(
+  'inkibra.router.capabilitySlotImplementation',
+);
+
+export type CapabilitySlot<TParams = unknown, TReturn = unknown> = {
+  readonly __brand: 'CapabilitySlot';
+  readonly name: string;
+  readonly available: boolean;
+  readonly definition: CapabilityDefinition<TParams, TReturn>;
+  readonly [CAPABILITY_SLOT_IMPLEMENTATION]?:
+    CapabilityImplementation<TParams, TReturn> | undefined;
+};
+
+export type ClientCapabilityProviderMap<T extends CapabilityDefinitionMap> = {
+  readonly [K in keyof T]?: CapabilityImplementation<
+    CapabilityParams<T[K]>,
+    CapabilityReturn<T[K]>
+  >;
+};
+
+export type ClientCapabilityProviderFactories<
+  T extends CapabilityDefinitionMap,
+> = {
+  readonly [K in keyof T]?: () => CapabilityImplementation<
+    CapabilityParams<T[K]>,
+    CapabilityReturn<T[K]>
+  >;
+};
+
+export function createClientCapabilityProvider<
+  T extends CapabilityDefinitionMap,
+>(
+  factories: ClientCapabilityProviderFactories<T>,
+): ClientCapabilityProviderMap<T> | undefined {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+
+  const capabilities: Partial<ClientCapabilityProviderMap<T>> = {};
+  for (const name in factories) {
+    const createImplementation = factories[name];
+    if (createImplementation) {
+      capabilities[name] = createImplementation();
+    }
+  }
+  return capabilities;
+}
+
+export type CapabilityAvailability = {
+  readonly available: boolean;
+};
+
+export type CapabilitySlotMap<T extends CapabilityDefinitionMap> = {
+  readonly [K in keyof T]: CapabilitySlot<
+    CapabilityParams<T[K]>,
+    CapabilityReturn<T[K]>
+  >;
+};
+
+export function createCapabilitySlot<TParams, TReturn>(
+  definition: CapabilityDefinition<TParams, TReturn>,
+  implementation?: CapabilityImplementation<TParams, TReturn>,
+): CapabilitySlot<TParams, TReturn> {
+  return {
+    __brand: 'CapabilitySlot',
+    name: definition.name,
+    available: implementation !== undefined,
+    definition,
+    [CAPABILITY_SLOT_IMPLEMENTATION]: implementation,
+  };
+}
+
+export function createRuntimeCapabilitySlot<TParams, TReturn>(
+  definition: CapabilityDefinition<TParams, TReturn>,
+  implementation?: CapabilityImplementation<TParams, TReturn>,
+): CapabilitySlot<TParams, TReturn> {
+  return {
+    __brand: 'CapabilitySlot',
+    name: definition.name,
+    available: implementation !== undefined,
+    definition,
+    [CAPABILITY_SLOT_IMPLEMENTATION]: implementation,
+  };
+}
+
+export function requireCapability<TParams, TReturn>(
+  slot: CapabilitySlot<TParams, TReturn>,
+): CapabilityImplementation<TParams, TReturn> {
+  const implementation = slot[CAPABILITY_SLOT_IMPLEMENTATION];
+  if (!implementation) {
+    throw new CapabilityUnavailableError(slot.name);
+  }
+  return implementation;
+}
+
 /**
  * Extract params type from a capability definition
  */
-export type CapabilityParams<T> = T extends CapabilityDefinition<
-  infer P,
-  // biome-ignore lint/suspicious/noExplicitAny: Generic extraction
-  any
->
-  ? P
-  : never;
+export type CapabilityParams<T> =
+  T extends CapabilityDefinition<
+    infer P,
+    // eslint-disable-next-line typescript/no-explicit-any -- Generic extraction
+    any
+  >
+    ? P
+    : never;
 
 /**
  * Extract return type from a capability definition
  */
-export type CapabilityReturn<T> = T extends CapabilityDefinition<
-  // biome-ignore lint/suspicious/noExplicitAny: Generic extraction
-  any,
-  infer R
->
-  ? R
-  : never;
+export type CapabilityReturn<T> =
+  T extends CapabilityDefinition<
+    // eslint-disable-next-line typescript/no-explicit-any -- Generic extraction
+    any,
+    infer R
+  >
+    ? R
+    : never;
 
 /**
  * Map of capability definitions
@@ -73,14 +181,6 @@ export type CapabilityImplementationMap<T extends CapabilityDefinitionMap> = {
     CapabilityReturn<T[K]>
   >;
 };
-
-/**
- * Hook type returned by createCapabilityImplementation
- */
-export type UseCapabilityImplementation<TParams, TReturn> = (
-  impl: (params: TParams) => TReturn | Promise<TReturn>,
-  deps: DependencyList,
-) => CapabilityImplementation<TParams, TReturn>;
 
 // ============================================================================
 // Counter for unique names (when not provided)
@@ -124,53 +224,6 @@ export function createCapabilityDefinition<
   };
 }
 
-// ============================================================================
-// createCapabilityImplementation
-// ============================================================================
-
-/**
- * Creates a hook for implementing a capability.
- *
- * The returned hook accepts an implementation function and a deps array,
- * making it linter-friendly (exhaustive-deps rule works).
- *
- * @example
- * ```typescript
- * // Create the hook from a definition
- * const useGetCurrentUserImpl = createCapabilityImplementation(getCurrentUser);
- *
- * // Use in component
- * function DashboardLayout() {
- *   const user = useAuth();
- *
- *   // Linter checks deps array!
- *   const getCurrentUserImpl = useGetCurrentUserImpl(() => user, [user]);
- *
- *   const Outlet = getOutlet('main', {
- *     capabilities: { getCurrentUser: getCurrentUserImpl },
- *   });
- * }
- * ```
- */
-export function createCapabilityImplementation<TParams, TReturn>(
-  _definition: CapabilityDefinition<TParams, TReturn>,
-): UseCapabilityImplementation<TParams, TReturn> {
-  return function useCapabilityImplementation(
-    impl: (params: TParams) => TReturn | Promise<TReturn>,
-    deps: DependencyList,
-  ): CapabilityImplementation<TParams, TReturn> {
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    return useCallback(impl, deps);
-  };
-}
-
-// ============================================================================
-// Type Helpers
-// ============================================================================
-
-/**
- * Check if a value is a capability definition
- */
 export function isCapabilityDefinition(
   value: unknown,
 ): value is CapabilityDefinition {
@@ -189,12 +242,12 @@ export type CapabilityNames<T extends readonly CapabilityDefinition[]> =
   T[number]['name'];
 
 /**
- * Build implementation map type from array of requested capabilities
+ * Build capability slot map type from array of requested capabilities.
  */
 export type RequestedCapabilitiesMap<
   TRequested extends readonly CapabilityDefinition[],
 > = {
-  [K in TRequested[number] as K['name']]: CapabilityImplementation<
+  [K in TRequested[number] as K['name']]: CapabilitySlot<
     CapabilityParams<K>,
     CapabilityReturn<K>
   >;
@@ -260,7 +313,7 @@ export function defineCapabilitySchema<TRequest, TResponse>(
 ): CapabilitySchema<TRequest, TResponse> {
   if (!schema) {
     throw new Error(
-      'defineCapabilitySchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'defineCapabilitySchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 

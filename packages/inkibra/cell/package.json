@@ -1,0 +1,38 @@
+{
+  "name": "@inkibra/cell",
+  "version": "1.0.9",
+  "type": "module",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Cell identity (CellAddress) and cell runtime context types",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./type-*": "./type-*.ts"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@inkibra/dal-connection": "workspace:*",
+    "@inkibra/error-base": "workspace:*",
+    "typia": "catalog:"
+  },
+  "peerDependencies": {
+    "neverthrow": "catalog:"
+  },
+  "devDependencies": {
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/test-support": "workspace:*",
+    "@types/bun": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  }
+}

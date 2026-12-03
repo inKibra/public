@@ -1,108 +1,44 @@
-export type Filter<T, K extends keyof T> = Partial<{
-  [P in keyof T]: P extends K
-    ? T[P] extends number | undefined
-      ? Filter.NumberFilter
-      : T[P] extends string | undefined
-        ? Filter.StringFilter
-        : T[P] extends boolean | undefined
-          ? Filter.BooleanFilter
-          : T[P] extends Array<infer U> | undefined
-            ? U extends number
-              ? Filter.NumberArrayFilter
-              : U extends string
-                ? Filter.StringArrayFilter
-                : never
-            : never
-    : never;
-}>;
+import {
+  type BooleanFilter as CanonicalBooleanFilter,
+  type FilterExpression as CanonicalFilterExpression,
+  type FilterFor as CanonicalFilterFor,
+  type Filters as CanonicalFilters,
+  type NumberArrayFilter as CanonicalNumberArrayFilter,
+  type NumberFilter as CanonicalNumberFilter,
+  Operators as CanonicalOperators,
+  type StringArrayFilter as CanonicalStringArrayFilter,
+  type StringFilter as CanonicalStringFilter,
+} from '@inkibra/filters';
+
+/**
+ * Canonical recursive filter contracts re-exported for observable-cache
+ * consumers. Their source of truth remains `@inkibra/filters`.
+ */
+export type FilterExpression<TFields extends object> =
+  CanonicalFilterExpression<TFields>;
+export type FilterFor<TValue> = CanonicalFilterFor<TValue>;
+
+/**
+ * A filter map whose fields are restricted to `K` and whose operands retain
+ * the exact field types declared by `T`. Boolean groups recurse over the same
+ * selected field map and are evaluated as part of the canonical expression.
+ */
+export type Filter<T, K extends keyof T> = CanonicalFilterExpression<
+  Pick<T, K>
+>;
 
 export namespace Filter {
-  export type Filters =
-    | StringFilter
-    | NumberFilter
-    | BooleanFilter
-    | StringArrayFilter
-    | NumberArrayFilter;
+  export type Filters = CanonicalFilters;
+  export type FilterExpression<TFields extends object> =
+    CanonicalFilterExpression<TFields>;
+  export type FilterFor<TValue> = CanonicalFilterFor<TValue>;
+  export import Operators = CanonicalOperators;
 
-  export enum Operators {
-    GREATER_THAN = 'gt',
-    GREATER_THAN_OR_EQUAL = 'gte',
-    LESS_THAN = 'lt',
-    LESS_THAN_OR_EQUAL = 'lte',
-    BETWEEN = 'bt',
-    EQUAL = 'eq',
-    LIKE_AND = 'likeAnd',
-    LIKE_OR = 'likeOr',
-    NOT_EQUAL = 'notEq',
-    IN = 'in',
-    NOT_IN = 'notIn',
-    ANY_IN = 'anyIn',
-    EVERY_IN = 'everyIn',
-    NOT_ANY_IN = 'notAnyIn',
-    NOT_EVERY_IN = 'notEveryIn',
-  }
-
-  export type NumberFilter =
-    | {
-        operator:
-          | Operators.EQUAL
-          | Operators.NOT_EQUAL
-          | Operators.GREATER_THAN
-          | Operators.LESS_THAN
-          | Operators.GREATER_THAN_OR_EQUAL
-          | Operators.LESS_THAN_OR_EQUAL;
-        value: number;
-      }
-    | {
-        operator: Operators.IN | Operators.NOT_IN;
-        values: number[];
-      }
-    | {
-        operator: Operators.BETWEEN;
-        firstValue: number;
-        secondValue: number;
-      };
-
-  export type StringFilter =
-    | {
-        operator:
-          | Operators.EQUAL
-          | Operators.NOT_EQUAL
-          | Operators.GREATER_THAN
-          | Operators.LESS_THAN;
-        value: string;
-      }
-    | {
-        operator: Operators.IN | Operators.NOT_IN;
-        values: string[];
-      }
-    | {
-        operator: Operators.LIKE_AND | Operators.LIKE_OR;
-        values: string[];
-      };
-
-  export type BooleanFilter = {
-    operator: Operators.EQUAL | Operators.NOT_EQUAL;
-    value: boolean;
-  };
-
-  export type StringArrayFilter = {
-    operator:
-      | Operators.ANY_IN
-      | Operators.EVERY_IN
-      | Operators.NOT_ANY_IN
-      | Operators.NOT_EVERY_IN;
-    values: string[];
-  };
-
-  export type NumberArrayFilter = {
-    operator:
-      | Operators.ANY_IN
-      | Operators.EVERY_IN
-      | Operators.NOT_ANY_IN
-      | Operators.NOT_EVERY_IN;
-    values: number[];
-  };
+  export type NumberFilter = CanonicalNumberFilter;
+  export type StringFilter = CanonicalStringFilter;
+  export type BooleanFilter = CanonicalBooleanFilter;
+  export type StringArrayFilter = CanonicalStringArrayFilter;
+  export type NumberArrayFilter = CanonicalNumberArrayFilter;
 }
 
 /**

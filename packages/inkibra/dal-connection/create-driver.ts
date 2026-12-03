@@ -1,5 +1,17 @@
+import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
+import { resolve } from 'node:path';
 import type { Driver } from './driver';
 import { DrizzleDriver } from './drivers/drizzle-driver';
+import {
+  createOnceAsync,
+  registerPersistentPgliteShutdown,
+} from './persistent-pglite-lifecycle';
+import {
+  acquirePersistentPgliteStartupLock,
+  PersistentPgliteOpenError,
+  type PersistentPgliteStaleLockPolicy,
+  preparePersistentPgliteDataDir,
+} from './persistent-pglite-lock';
 
 /**
  * Preferred database driver type.
@@ -16,6 +28,9 @@ export type CreateDriverOptions = {
   forceTest?: boolean;
   /** Maximum connections for connection pool */
   maxConnections?: number;
+  schemaManagement?: ConstructorParameters<
+    typeof DrizzleDriver
+  >[0]['schemaManagement'];
   /** SSL configuration (auto-detected for PlanetScale) */
   ssl?: boolean | 'require' | 'prefer';
   /** PGLite data directory for file-based persistence (test mode only) */
@@ -32,6 +47,13 @@ export type CreateDriverOptions = {
    * @default 'auto'
    */
   preferredDriver?: PreferredDriver;
+};
+
+export type CreatePersistentPgliteDriverOptions = {
+  dataDir: string;
+  staleLockPolicy?: PersistentPgliteStaleLockPolicy;
+  installProcessShutdownHook?: boolean;
+  onStaleLockRemoved?: (lock: { pid: number; path: string }) => void;
 };
 
 /**
@@ -84,10 +106,17 @@ export async function createDriver(
     const { drizzle } = await import('drizzle-orm/pglite');
 
     // Use dataDir if provided for file-based persistence, otherwise in-memory
-    const pglite = options.dataDir ? new PGlite(options.dataDir) : new PGlite();
+    const pglite = new PGlite({
+      dataDir: options.dataDir,
+      extensions: { pg_trgm },
+    });
     const db = drizzle(pglite);
 
-    return DrizzleDriver.fromDb({ db, driverType: 'pglite' });
+    return DrizzleDriver.fromDb({
+      db,
+      client: { end: async () => void (await pglite.close()) },
+      driverType: 'pglite',
+    });
   }
 
   // Production/Development: Require DATABASE_URL
@@ -133,6 +162,7 @@ export async function createDriver(
       db,
       client: db.$client,
       driverType: 'bun-sql',
+      schemaManagement: options.schemaManagement,
     });
   }
 
@@ -140,8 +170,64 @@ export async function createDriver(
   return new DrizzleDriver({
     connectionString: databaseUrl,
     maxConnections: options.maxConnections,
+    schemaManagement: options.schemaManagement,
     ssl,
   });
+}
+
+export async function createPersistentPgliteDriver(
+  options: CreatePersistentPgliteDriverOptions,
+): Promise<Driver> {
+  const dataDir = resolve(options.dataDir);
+  const staleLockPolicy = options.staleLockPolicy ?? 'remove-if-owner-dead';
+  const installProcessShutdownHook = options.installProcessShutdownHook ?? true;
+
+  const startupLock = await acquirePersistentPgliteStartupLock(dataDir);
+  let releaseOnError = startupLock.release;
+  try {
+    const preparation = await preparePersistentPgliteDataDir(
+      dataDir,
+      staleLockPolicy,
+    );
+    if (preparation.removedStaleLock) {
+      options.onStaleLockRemoved?.(preparation.removedStaleLock);
+    }
+
+    const { PGlite } = await import('@electric-sql/pglite');
+    const { drizzle } = await import('drizzle-orm/pglite');
+
+    const pglite = new PGlite(dataDir, { extensions: { pg_trgm } });
+    await pglite.waitReady;
+    const db = drizzle(pglite);
+    const closeOnce = createOnceAsync(async () => {
+      try {
+        await pglite.close();
+      } finally {
+        await startupLock.release();
+      }
+    });
+    releaseOnError = closeOnce;
+    const unregister = installProcessShutdownHook
+      ? registerPersistentPgliteShutdown(closeOnce)
+      : undefined;
+
+    return DrizzleDriver.fromDb({
+      db,
+      client: {
+        end: async () => {
+          try {
+            await closeOnce();
+          } finally {
+            unregister?.();
+          }
+        },
+      },
+      driverType: 'pglite',
+    });
+  } catch (error) {
+    await releaseOnError();
+    throw new PersistentPgliteOpenError(dataDir, error);
+  }
 }
 
 /**

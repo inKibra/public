@@ -1,0 +1,675 @@
+// The Worker Loader on workerd (docs/environments.md, "Worker Loader"):
+// `env.LOADER.load(code)` and `.get(id, getCode)` run the loaded Worker in
+// Cloudflare's own runtime, in the node's loader sandbox
+// (loader/workerd/bridge.js), so it has what it has on Cloudflare: its
+// compatibility date and flags, nodejs_compat, WebSockets, `limits`.
+//
+// This process is one client of the environment's bridge. What it passes a
+// loaded Worker crosses as data (JSON, tagged: bytes, dates, maps, sets,
+// errors, Requests, Responses, streams), except what has methods (an
+// `RpcTarget`, a service binding, `ctx.exports.Name({ props })`): that
+// stays here as a *capability*, and the loaded Worker gets a Fetcher whose
+// `fetch` and methods come back here (`cap` events) and run as this
+// process. A capability's `fetch` that answers 101 with a WebSocket gives
+// the loaded Worker a live socket: its frames cross both ways.
+//
+// What loaded code sends back crosses the same way; a function or an
+// `RpcTarget` it returns does not (Cell has no stub of loaded code).
+
+import { CapabilityError } from '../cell/cell';
+import { loopbackMethods } from './workers';
+
+const TAG = '\u0000';
+/** The longest one receive waits for events. */
+const RECEIVE_MS = 20_000;
+
+type Reach = (request: Request) => Promise<Response>;
+type Encoded = unknown;
+type Event =
+  | { kind: 'cap'; id: number; cap: number; method: string; args: Encoded }
+  | { kind: 'result'; call: number; value?: Encoded; error?: Encoded }
+  | { kind: 'chunk'; stream: string; data: string }
+  | { kind: 'end'; stream: string; error?: string }
+  | { kind: 'cancel'; stream: string }
+  | { kind: 'ws'; ws: string; text?: string; bytes?: string }
+  | { kind: 'ws-close'; ws: string; code: number; reason: string };
+
+/** A WebSocket as Workers code holds one (Cell's, or Bun's). */
+type Socket = {
+  accept?(): void;
+  send(data: string | ArrayBuffer | Uint8Array): void;
+  close(code?: number, reason?: string): void;
+  addEventListener(
+    type: string,
+    listener: (event: Event & never) => void,
+  ): void;
+};
+
+const toB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+const fromB64 = (text: string) => new Uint8Array(Buffer.from(text, 'base64'));
+
+/** Every method name an object answers: its own and its prototypes', up to Object's. */
+function methodsOf(value: object): string[] {
+  const loopback = loopbackMethods(value);
+  if (loopback !== undefined) return loopback;
+  const names = new Set<string>();
+  for (
+    let level: object | null = value;
+    level !== null &&
+    level !== Object.prototype &&
+    level !== Function.prototype;
+    level = Object.getPrototypeOf(level)
+  )
+    for (const name of Object.getOwnPropertyNames(level)) {
+      if (name === 'constructor') continue;
+      const descriptor = Object.getOwnPropertyDescriptor(level, name);
+      if (typeof descriptor?.value === 'function') names.add(name);
+    }
+  return [...names];
+}
+
+const plain = (value: object) => {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+};
+
+/** This process's client of the environment's workerd bridge. */
+class BridgeClient {
+  readonly id = crypto.randomUUID();
+  readonly #reach: Reach;
+  readonly #caps = new Map<number, object>();
+  #nextCap = 1;
+  #nextStream = 1;
+  readonly #calls = new Map<
+    number,
+    { resolve(v: unknown): void; reject(e: unknown): void }
+  >();
+  readonly #streams = new Map<
+    string,
+    ReadableStreamDefaultController<Uint8Array>
+  >();
+  readonly #sending = new Map<
+    string,
+    ReadableStreamDefaultReader<Uint8Array>
+  >();
+  readonly #sockets = new Map<string, Socket>();
+  readonly #early = new Map<string, Event[]>();
+  #outbox: unknown[] = [];
+  #flushQueued = false;
+  #flushing: Promise<void> = Promise.resolve();
+  #pumping = false;
+
+  constructor(reach: Reach) {
+    this.#reach = reach;
+  }
+
+  async #post(path: string, body: unknown): Promise<unknown> {
+    const response = await this.#reach(
+      new Request(`http://workerd.internal${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ client: this.id, ...(body as object) }),
+      }),
+    );
+    if (!response.ok)
+      throw new CapabilityError(
+        `the node's Worker Loader (workerd): ${response.status} ${await response.text()}`,
+      );
+    return response.json();
+  }
+
+  // ---- values ---------------------------------------------------------------------------
+
+  encode(value: unknown): Encoded {
+    if (value === undefined) return { [TAG]: 'u' };
+    if (
+      value === null ||
+      typeof value === 'boolean' ||
+      typeof value === 'string'
+    )
+      return value;
+    if (typeof value === 'number')
+      return Number.isFinite(value) ? value : { [TAG]: 'f', v: String(value) };
+    if (typeof value === 'bigint') return { [TAG]: 'n', v: value.toString() };
+    if (typeof value === 'symbol')
+      throw new DOMException(
+        'a symbol cannot be sent to a loaded Worker',
+        'DataCloneError',
+      );
+    if (typeof value === 'function' && loopbackMethods(value) === undefined)
+      throw new DOMException(
+        'a function cannot be sent to a loaded Worker on Cell: pass an RpcTarget or a service binding',
+        'DataCloneError',
+      );
+    if (value instanceof Uint8Array) return { [TAG]: 'b', v: toB64(value) };
+    if (value instanceof ArrayBuffer)
+      return { [TAG]: 'b', a: true, v: toB64(new Uint8Array(value)) };
+    if (ArrayBuffer.isView(value))
+      return {
+        [TAG]: 'b',
+        v: toB64(
+          new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+        ),
+      };
+    if (value instanceof Date) return { [TAG]: 'd', v: value.getTime() };
+    if (value instanceof RegExp)
+      return { [TAG]: 'r', source: value.source, flags: value.flags };
+    if (value instanceof Error)
+      return {
+        [TAG]: 'e',
+        name: value.name,
+        message: value.message,
+        stack: value.stack,
+      };
+    if (value instanceof Map)
+      return {
+        [TAG]: 'm',
+        v: [...value].map(([k, v]) => [this.encode(k), this.encode(v)]),
+      };
+    if (value instanceof Set)
+      return { [TAG]: 's', v: [...value].map((v) => this.encode(v)) };
+    if (value instanceof ReadableStream)
+      return { [TAG]: 'S', id: this.#send(value) };
+    if (value instanceof Request)
+      return {
+        [TAG]: 'q',
+        url: value.url,
+        method: value.method,
+        headers: [...value.headers],
+        body:
+          value.body === null
+            ? null
+            : { [TAG]: 'S', id: this.#send(value.body) },
+      };
+    if (value instanceof Response)
+      return {
+        [TAG]: 'p',
+        status: value.status,
+        statusText: value.statusText,
+        headers: [...value.headers],
+        body:
+          value.body === null
+            ? null
+            : { [TAG]: 'S', id: this.#send(value.body) },
+      };
+    if (Array.isArray(value)) return value.map((v) => this.encode(v));
+    // (A plain object with methods is a capability, as an RpcTarget is.)
+    if (
+      typeof value === 'object' &&
+      plain(value) &&
+      !Object.values(value).some(
+        (v) => typeof v === 'function' && loopbackMethods(v) === undefined,
+      )
+    ) {
+      const out: Record<string, Encoded> = {};
+      for (const [k, v] of Object.entries(value)) out[k] = this.encode(v);
+      return out;
+    }
+    // Anything with methods stays here: the loaded Worker gets a capability.
+    const id = this.#nextCap++;
+    this.#caps.set(id, value as object);
+    return { [TAG]: 'c', id, methods: methodsOf(value as object) };
+  }
+
+  decode(value: Encoded): unknown {
+    if (Array.isArray(value)) return value.map((v) => this.decode(v));
+    if (value === null || typeof value !== 'object') return value;
+    const tagged = value as Record<string, unknown>;
+    const kind = tagged[TAG];
+    if (kind === undefined) {
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(tagged)) out[k] = this.decode(v);
+      return out;
+    }
+    switch (kind) {
+      case 'u':
+        return undefined;
+      case 'f':
+        return Number(tagged.v);
+      case 'b': {
+        const bytes = fromB64(tagged.v as string);
+        return tagged.a === true ? bytes.buffer : bytes;
+      }
+      case 'd':
+        return new Date(tagged.v as number);
+      case 'n':
+        return BigInt(tagged.v as string);
+      case 'm':
+        return new Map(
+          (tagged.v as [Encoded, Encoded][]).map(([k, v]) => [
+            this.decode(k),
+            this.decode(v),
+          ]),
+        );
+      case 's':
+        return new Set((tagged.v as Encoded[]).map((v) => this.decode(v)));
+      case 'r':
+        return new RegExp(tagged.source as string, tagged.flags as string);
+      case 'e':
+        return Object.assign(new Error(tagged.message as string), {
+          name: tagged.name,
+          stack: tagged.stack,
+        });
+      case 'S':
+        return this.#receive(tagged.id as string);
+      case 'q':
+        return new Request(tagged.url as string, {
+          method: tagged.method as string,
+          headers: tagged.headers as [string, string][],
+          body:
+            tagged.body === null
+              ? null
+              : (this.decode(tagged.body) as BodyInit),
+          ...({ duplex: 'half' } as object),
+        });
+      case 'p':
+        return new Response(
+          tagged.body === null ? null : (this.decode(tagged.body) as BodyInit),
+          {
+            status: tagged.status as number,
+            statusText: tagged.statusText as string,
+            headers: tagged.headers as [string, string][],
+          },
+        );
+      default:
+        throw new TypeError(
+          `Worker Loader: unknown value kind ${String(kind)}`,
+        );
+    }
+  }
+
+  /** A stream this process sends: its chunks go out as messages. */
+  #send(stream: ReadableStream<Uint8Array>): string {
+    const id = `c${this.#nextStream++}`;
+    const reader = stream.getReader();
+    this.#sending.set(id, reader);
+    void (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          const bytes =
+            typeof value === 'string'
+              ? new TextEncoder().encode(value)
+              : new Uint8Array(value);
+          this.#queue({ kind: 'chunk', stream: id, data: toB64(bytes) });
+        }
+        this.#queue({ kind: 'end', stream: id });
+      } catch (error) {
+        this.#queue({
+          kind: 'end',
+          stream: id,
+          error: String((error as Error)?.message ?? error),
+        });
+      } finally {
+        this.#sending.delete(id);
+      }
+    })();
+    return id;
+  }
+
+  /** A stream the bridge sends: filled by its `chunk` events (those that came first wait for it). */
+  #receive(id: string): ReadableStream<Uint8Array> {
+    this.#start();
+    return new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        this.#streams.set(id, controller);
+        for (const event of this.#early.get(id) ?? []) this.#event(event);
+        this.#early.delete(id);
+      },
+      cancel: () => void this.#streams.delete(id),
+    });
+  }
+
+  #queue(message: unknown): void {
+    this.#outbox.push(message);
+    if (this.#flushQueued) return;
+    this.#flushQueued = true;
+    queueMicrotask(() => {
+      this.#flushQueued = false;
+      const messages = this.#outbox.splice(0);
+      this.#flushing = this.#flushing.then(() =>
+        this.#post('/send', { messages }).then(
+          () => undefined,
+          (error) =>
+            console.error(
+              'Worker Loader: a message to workerd was lost:',
+              error,
+            ),
+        ),
+      );
+    });
+  }
+
+  // ---- loads and calls --------------------------------------------------------------------
+
+  async load(name: string, code: Record<string, unknown>): Promise<void> {
+    const { env, modules, globalOutbound, ...rest } = code;
+    await this.#post('/load', {
+      name,
+      code: {
+        ...rest,
+        // `null`: no network. A binding: its fetch. Left out, as on
+        // Cloudflare, the network: here this process's own fetch, under
+        // the Worker's outbound policy.
+        globalOutbound:
+          globalOutbound === null
+            ? null
+            : this.encode(
+                globalOutbound ?? {
+                  fetch: (request: Request) => fetch(request),
+                },
+              ),
+        modules: this.#modules(modules as Record<string, unknown>),
+        // (Each binding by itself: env is a record of them, never one capability.)
+        env: Object.fromEntries(
+          Object.entries((env as Record<string, unknown>) ?? {}).map(
+            ([name, value]) => [name, this.encode(value)],
+          ),
+        ),
+      },
+    });
+  }
+
+  /** Modules as workerd's loader takes them (bytes as arrays it can read back). */
+  #modules(modules: Record<string, unknown>): Record<string, unknown> {
+    const out: Record<string, unknown> = {};
+    for (const [name, module] of Object.entries(modules)) {
+      if (
+        typeof module === 'string' ||
+        module === null ||
+        typeof module !== 'object'
+      ) {
+        out[name] = module;
+        continue;
+      }
+      const kinds: Record<string, unknown> = {};
+      for (const [kind, value] of Object.entries(module))
+        kinds[kind] =
+          value instanceof ArrayBuffer || ArrayBuffer.isView(value)
+            ? {
+                [TAG]: 'b',
+                a: true,
+                v: toB64(new Uint8Array(value as ArrayBuffer)),
+              }
+            : value;
+      out[name] = kinds;
+    }
+    return out;
+  }
+
+  call(
+    name: string,
+    entrypoint: string | null,
+    method: string,
+    args: unknown[],
+  ): Promise<unknown> {
+    const encoded = this.encode(args);
+    return new Promise((resolve, reject) => {
+      this.#post('/call', { name, entrypoint, method, args: encoded }).then(
+        (answer) => {
+          this.#calls.set((answer as { call: number }).call, {
+            resolve,
+            reject,
+          });
+          this.#start();
+        },
+        reject,
+      );
+    });
+  }
+
+  // ---- events ---------------------------------------------------------------------------------
+
+  #active(): boolean {
+    return (
+      this.#calls.size > 0 || this.#sockets.size > 0 || this.#streams.size > 0
+    );
+  }
+
+  #start(): void {
+    if (this.#pumping) return;
+    this.#pumping = true;
+    void (async () => {
+      try {
+        while (this.#active()) {
+          let events: Event[];
+          try {
+            ({ events } = (await this.#post('/receive', {
+              waitMs: RECEIVE_MS,
+            })) as {
+              events: Event[];
+            });
+          } catch (error) {
+            this.#fail(error);
+            return;
+          }
+          for (const event of events) this.#event(event);
+        }
+      } finally {
+        this.#pumping = false;
+      }
+    })();
+  }
+
+  /** A stream's event that came before the value naming the stream was read. */
+  #hold(event: Extract<Event, { stream: string }>): void {
+    const early = this.#early.get(event.stream) ?? [];
+    early.push(event);
+    this.#early.set(event.stream, early);
+  }
+
+  /** The bridge is unreachable: everything waiting on it fails. */
+  #fail(error: unknown): void {
+    for (const { reject } of this.#calls.values()) reject(error);
+    this.#calls.clear();
+    for (const controller of this.#streams.values()) controller.error(error);
+    this.#streams.clear();
+    for (const socket of this.#sockets.values())
+      socket.close(1011, 'the Worker Loader went away');
+    this.#sockets.clear();
+  }
+
+  #event(event: Event): void {
+    switch (event.kind) {
+      case 'result': {
+        const call = this.#calls.get(event.call);
+        this.#calls.delete(event.call);
+        if (call === undefined) return;
+        if (event.error !== undefined) call.reject(this.decode(event.error));
+        else call.resolve(this.decode(event.value));
+        return;
+      }
+      case 'cap':
+        void this.#capability(event);
+        return;
+      case 'chunk':
+        if (!this.#streams.has(event.stream)) {
+          this.#hold(event);
+          return;
+        }
+        this.#streams.get(event.stream)?.enqueue(fromB64(event.data));
+        return;
+      case 'end': {
+        if (!this.#streams.has(event.stream)) {
+          this.#hold(event);
+          return;
+        }
+        const controller = this.#streams.get(event.stream);
+        this.#streams.delete(event.stream);
+        if (event.error !== undefined)
+          controller?.error(new Error(event.error));
+        else controller?.close();
+        return;
+      }
+      case 'cancel':
+        void this.#sending.get(event.stream)?.cancel();
+        return;
+      case 'ws': {
+        const socket = this.#sockets.get(event.ws);
+        if (event.text !== undefined) socket?.send(event.text);
+        else if (event.bytes !== undefined) socket?.send(fromB64(event.bytes));
+        return;
+      }
+      case 'ws-close': {
+        const socket = this.#sockets.get(event.ws);
+        this.#sockets.delete(event.ws);
+        socket?.close(
+          event.code === 1005 || event.code === 1006 ? 1000 : event.code,
+          event.reason,
+        );
+        return;
+      }
+    }
+  }
+
+  /** Loaded code calls something this process passed it. */
+  async #capability(event: Extract<Event, { kind: 'cap' }>): Promise<void> {
+    try {
+      const target = this.#caps.get(event.cap) as Record<
+        string,
+        (...args: unknown[]) => unknown
+      >;
+      if (target === undefined) throw new Error('the capability was released');
+      const args = this.decode(event.args) as unknown[];
+      if (event.method === '$fetch') {
+        const response = (await target.fetch?.(
+          args[0] as Request,
+        )) as Response & {
+          webSocket?: Socket | null;
+        };
+        if (response.webSocket) {
+          // A live socket: its frames cross as messages.
+          const ws = `w${this.#nextStream++}`;
+          const socket = response.webSocket;
+          this.#sockets.set(ws, socket);
+          socket.addEventListener('message', ((message: MessageEvent) => {
+            const data = message.data as unknown;
+            this.#queue(
+              typeof data === 'string'
+                ? { kind: 'ws', ws, text: data }
+                : {
+                    kind: 'ws',
+                    ws,
+                    bytes: toB64(
+                      data instanceof ArrayBuffer
+                        ? new Uint8Array(data)
+                        : new Uint8Array(data as Uint8Array),
+                    ),
+                  },
+            );
+          }) as never);
+          socket.addEventListener('close', ((closed: CloseEvent) => {
+            if (!this.#sockets.has(ws)) return;
+            this.#sockets.delete(ws);
+            this.#queue({
+              kind: 'ws-close',
+              ws,
+              code: closed.code,
+              reason: closed.reason,
+            });
+          }) as never);
+          socket.accept?.();
+          this.#queue({ kind: 'answer', id: event.id, value: { ws } });
+          this.#start();
+          return;
+        }
+        this.#queue({
+          kind: 'answer',
+          id: event.id,
+          value: this.encode(response),
+        });
+        return;
+      }
+      const method = target[event.method];
+      if (typeof method !== 'function')
+        throw new TypeError(
+          `The RPC receiver does not implement the method "${event.method}".`,
+        );
+      // (Called on its receiver: a stub's members are not functions' own.)
+      const value = await target[event.method]!(...args);
+      this.#queue({ kind: 'answer', id: event.id, value: this.encode(value) });
+    } catch (error) {
+      this.#queue({
+        kind: 'answer',
+        id: event.id,
+        error: this.encode(
+          error instanceof Error ? error : new Error(String(error)),
+        ),
+      });
+    }
+  }
+}
+
+/** Cloudflare's `WorkerCode`, as a Worker passes it to `load`/`get`. */
+export type WorkerdCode = {
+  compatibilityDate?: string;
+  compatibilityFlags?: string[];
+  mainModule: string;
+  modules: Record<string, unknown>;
+  env?: Record<string, unknown>;
+  globalOutbound?: unknown;
+  limits?: { cpuMs?: number; subRequests?: number };
+};
+
+/** A loaded Worker's entrypoint: `fetch`, and its methods by name. */
+function entrypoint(
+  client: BridgeClient,
+  loaded: () => Promise<string>,
+  name: string | null,
+): Record<string, (...args: unknown[]) => Promise<unknown>> & {
+  fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+} {
+  return new Proxy(
+    {} as Record<string, (...args: unknown[]) => Promise<unknown>> & {
+      fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+    },
+    {
+      get: (_target, method) => {
+        if (typeof method !== 'string' || method === 'then') return undefined;
+        if (method === 'fetch')
+          return async (input: RequestInfo | URL, init?: RequestInit) =>
+            (await client.call(await loaded(), name, '$fetch', [
+              new Request(input, init),
+            ])) as Response;
+        return async (...args: unknown[]) =>
+          client.call(await loaded(), name, method, args);
+      },
+    },
+  );
+}
+
+/** `env.LOADER` on workerd: one bridge client for this process, reached through `reach`. */
+export function workerdLoaderBinding(reach: Reach) {
+  const client = new BridgeClient(reach);
+  let next = 0;
+  const loadAs = async (name: string, code: WorkerdCode) => {
+    await client.load(name, code as unknown as Record<string, unknown>);
+    return name;
+  };
+  const stub = (loaded: () => Promise<string>) => ({
+    getEntrypoint: (name?: string) => entrypoint(client, loaded, name ?? null),
+    dispose(): void {},
+    [Symbol.dispose](): void {},
+  });
+  const cached = new Map<string, Promise<string>>();
+  return {
+    load(code: WorkerdCode) {
+      const loaded = loadAs(`load-${next++}`, code);
+      loaded.catch(() => {});
+      return stub(() => loaded);
+    },
+    get(id: string, getCode: () => WorkerdCode | Promise<WorkerdCode>) {
+      let loaded = cached.get(id);
+      if (loaded === undefined) {
+        loaded = Promise.resolve(getCode()).then((code) =>
+          loadAs(`get-${id}`, code),
+        );
+        loaded.catch(() => cached.delete(id));
+        cached.set(id, loaded);
+      }
+      const pending = loaded;
+      return stub(() => pending);
+    },
+  };
+}

@@ -74,7 +74,7 @@ let cachedServerVersion: string | undefined;
  * 3. Version from server package.json (set via setServerPackageDir)
  *
  * This is used by the manifest handler to support version-aware caching
- * with the site-asset-worker.
+ * with the published asset origin (Site Driver `siteAssets` handler).
  */
 export function getServerVersion(): string {
   // Check env override first
@@ -87,7 +87,7 @@ export function getServerVersion(): string {
   // Try to get from server package dir (set by createPreload)
   try {
     // Import dynamically to avoid circular dependency
-    const { getServerPackageDir } = require('./client-manifest');
+    const { getServerPackageDir } = require('./server-package-dir');
     const packageDir = getServerPackageDir();
     cachedServerVersion = getPackageVersionSync(packageDir);
     return cachedServerVersion;

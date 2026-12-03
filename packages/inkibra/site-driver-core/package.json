@@ -1,0 +1,38 @@
+{
+  "name": "@inkibra/site-driver-core",
+  "version": "0.3.19",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Shared contracts and header helpers for Site Driver",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./artifacts": "./artifacts.ts",
+    "./config": "./config.ts",
+    "./deploy-compile": "./deploy-compile.ts",
+    "./headers": "./headers.ts",
+    "./page-presentation": "./page-presentation.ts",
+    "./route-class": "./route-class.ts",
+    "./route-policy": "./route-policy.ts",
+    "./layout-seed-format": "./layout-seed-format.ts"
+  },
+  "dependencies": {
+    "@inkibra/api-base": "workspace:*",
+    "@inkibra/build-pack": "workspace:*",
+    "neverthrow": "catalog:",
+    "typia": "catalog:"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test",
+    "clean": "rm -rf build"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/core.git"
+  }
+}

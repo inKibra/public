@@ -1,80 +1,111 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { ClientBundleInfo } from '../client-stub';
 import { clientBuildPlugin } from './client-build-plugin';
 
-const TEST_DIR = './test-output';
-const TEST_CLIENT_FILE = './test-client.client.tsx';
+const packageDir = path.resolve(import.meta.dir, '..');
+const runnerPath = path.join(packageDir, 'client-build-runner.ts');
+const roots: string[] = [];
 
-beforeAll(async () => {
-  // Create a test client file
-  await Bun.write(
-    TEST_CLIENT_FILE,
-    `
-console.log('Test client loaded!');
-export default 'test-client';
-`,
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// A package whose server imports a `.client.tsx` entry, built by the same
+// runner-backed `build-clients.ts` script the preload wiring spawns.
+function createFixturePackage(): string {
+  const root = path.join(
+    packageDir,
+    '.tmp-tests',
+    `client-build-plugin-${randomUUID()}`,
   );
-});
-
-afterAll(async () => {
-  // Clean up test files
-  if (fs.existsSync(TEST_CLIENT_FILE)) {
-    await fs.promises.unlink(TEST_CLIENT_FILE);
-  }
-  if (fs.existsSync(TEST_DIR)) {
-    await fs.promises.rm(TEST_DIR, { recursive: true });
-  }
-});
+  roots.push(root);
+  fs.mkdirSync(path.join(root, 'web'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ name: 'client-build-plugin-fixture', private: true }),
+  );
+  fs.writeFileSync(
+    path.join(root, 'web', 'app.client.tsx'),
+    "document.title = 'client ready';\n",
+  );
+  fs.writeFileSync(
+    path.join(root, 'build-clients.ts'),
+    [
+      `import { createClientBuildRunner } from ${JSON.stringify(runnerPath)};`,
+      'await createClientBuildRunner({',
+      '  packageDir: import.meta.dir,',
+      '  plugins: { loadSchemas: false, assetsPath: false, reactRefresh: false },',
+      '  splitting: false,',
+      '  paths: {',
+      '    assets: `${import.meta.dir}/assets`,',
+      "    outdir: './dist',",
+      "    publicPath: '/static',",
+      "    assetsPublicPath: '/static/assets',",
+      '  },',
+      '}).run();',
+      '',
+    ].join('\n'),
+  );
+  fs.writeFileSync(
+    path.join(root, 'server.ts'),
+    "export { getClientAssetTags, getClientAppManifestInfo } from './web/app.client.tsx';\n",
+  );
+  return root;
+}
 
 describe('clientBuildPlugin', () => {
-  test('should build a .client.tsx file and return a hashed URL', async () => {
-    // Create a test build that uses the plugin
-    const testEntrypoint = './test-importer.ts';
-    await Bun.write(
-      testEntrypoint,
-      `import clientUrl from '${TEST_CLIENT_FILE}';\nconsole.log('Client URL:', clientUrl);`,
+  test('serves asset tags and integrity hashes from the bundle its build script writes', async () => {
+    const root = createFixturePackage();
+    const built = await Bun.build({
+      entrypoints: [path.join(root, 'server.ts')],
+      target: 'bun',
+      outdir: path.join(root, 'server'),
+      plugins: [
+        clientBuildPlugin({
+          outdir: path.join(root, 'dist'),
+          publicPath: '/static',
+          buildScriptPath: path.join(root, 'build-clients.ts'),
+          assetsPath: path.join(root, 'assets'),
+          assetsPublicPath: '/static/assets',
+          splitting: false,
+          formatOverrides: { web: 'iife' },
+        }),
+      ],
+    });
+    expect(built.success).toBe(true);
+
+    const server = await import(path.join(root, 'server', 'server.js'));
+    const tags = await server.getClientAssetTags();
+    const manifestPath = path.join(root, 'dist', 'web', 'manifest.json');
+    const manifest: ClientBundleInfo & { format?: string } = JSON.parse(
+      fs.readFileSync(manifestPath, 'utf8'),
     );
 
-    try {
-      const result = await Bun.build({
-        entrypoints: [testEntrypoint],
-        target: 'node',
-        plugins: [
-          clientBuildPlugin({
-            outdir: TEST_DIR,
-            buildScriptPath: './finalize-client-build.ts',
-            publicPath: '/static',
-          }),
-        ],
-      });
+    // The per-client format override reached the real CLI parser.
+    expect(manifest.format).toBe('iife');
+    expect(manifest.entryUrl.startsWith('/static/web/')).toBe(true);
+    expect(tags).toHaveLength(1);
+    expect(tags[0].type).toBe('script');
+    expect(tags[0].props.src).toBe(manifest.entryUrl);
 
-      expect(result.success).toBe(true);
-      expect(result.outputs.length).toBeGreaterThan(0);
-
-      const output = await result.outputs[0]?.text();
-      if (!output) {
-        throw new Error('No output generated');
-      }
-
-      // Check that the output contains a URL to the built client file
-      expect(output).toContain('/static/');
-      expect(output).toContain('.js');
-
-      // Verify the built file exists in the output directory
-      const files = await fs.promises.readdir(TEST_DIR);
-      const jsFiles = files.filter((f) => f.toString().endsWith('.js'));
-      expect(jsFiles.length).toBeGreaterThan(0);
-
-      // Verify the file has a hash in the name
-      const hasHashedFile = jsFiles.some((f) =>
-        /test-client\.client\.[a-f0-9]{8}\.js/.test(f.toString()),
-      );
-      expect(hasHashedFile).toBe(true);
-    } finally {
-      // Clean up test entrypoint
-      if (fs.existsSync(testEntrypoint)) {
-        await fs.promises.unlink(testEntrypoint);
-      }
-    }
-  }, 10000);
+    const entryFile = path.join(
+      root,
+      'dist',
+      'web',
+      path.basename(manifest.entryUrl),
+    );
+    const entryHash = createHash('sha256')
+      .update(fs.readFileSync(entryFile, 'utf8'))
+      .digest('hex');
+    expect(await server.getClientAppManifestInfo()).toEqual({
+      url: manifest.entryUrl,
+      hash: entryHash.slice(0, 8),
+      fullHash: entryHash,
+    });
+  }, 60_000);
 });

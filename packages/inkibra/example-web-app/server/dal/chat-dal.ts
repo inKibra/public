@@ -40,7 +40,9 @@ export type ChatDal = {
   deleteMessage: (messageId: string) => Promise<boolean>;
 };
 
-export function createChatDal(redis: RedisClient): ChatDal {
+export function createChatDal(
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>,
+): ChatDal {
   return {
     // ========================================================================
     // Channels

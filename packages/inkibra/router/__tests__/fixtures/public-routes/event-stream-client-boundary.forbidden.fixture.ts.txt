@@ -1,0 +1,51 @@
+import type { BaseEventStreamEventTypes } from '../../../constants/event-stream';
+import {
+  createEventStreamRoute,
+  type EventStreamRouteSchema,
+} from '../../../lib/event-stream-route';
+import type { FetchProvider } from '../../../lib/fetch-provider';
+
+
+type Events = BaseEventStreamEventTypes & {
+  progress: { percent: number };
+};
+
+declare const schema: EventStreamRouteSchema<
+  { jobId: string },
+  { cursor: number },
+  Events,
+  { label: string },
+  { code: string }
+>;
+
+const route = createEventStreamRoute({
+  name: 'TypedProgress',
+  path: '/events/:jobId',
+  schema,
+});
+
+declare const provider: FetchProvider;
+const handler = provider.createEventStreamHandler(route);
+const exactName: 'TypedProgress' = handler.name;
+const bus = handler.getBus({
+  pathParams: { jobId: 'job-1' },
+  pathQuery: { cursor: 3 },
+});
+bus.subscribe('progress', (data) => {
+  const percent: number = data.percent;
+  void percent;
+});
+bus.onComplete((result) => {
+  if (result.type === 'Ok') {
+    const label: string = result.value.label;
+    void label;
+  } else {
+    const code: string = result.error.code;
+    void code;
+  }
+});
+void exactName;
+handler.getBus({ pathParams: { jobId: 42 }, pathQuery: { cursor: 3 } }); // forbidden-addition
+bus.subscribe('missing', () => {}); // forbidden-addition
+bus.subscribe('progress', (_data: { percent: string }) => {}); // forbidden-addition
+bus.onComplete((result) => { if (result.type === 'Ok') { const label: number = result.value.label; void label; } }); // forbidden-addition

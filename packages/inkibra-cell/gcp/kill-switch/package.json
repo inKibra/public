@@ -1,0 +1,9 @@
+{
+  "name": "cell-soak-kill-switch",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "@google-cloud/functions-framework": "^3.4.0"
+  }
+}

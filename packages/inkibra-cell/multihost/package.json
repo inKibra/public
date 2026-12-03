@@ -1,0 +1,20 @@
+{
+  "name": "@inkibra-cell/multihost-spike",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "Spike: cells across two hosts (ownership handoff, call forwarding, fencing, output ordering across a move, call cycles) with spike 2's host.",
+  "scripts": {
+    "build": "cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite -p inkibra-cell-multihost",
+    "spike": "mkdir -p ../results && cargo build --release --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite && cargo run --release --locked --manifest-path ../Cargo.toml -p inkibra-cell-multihost -- --out ../results/multihost-results.json",
+    "spike:smoke": "cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite && cargo run --locked --manifest-path ../Cargo.toml -p inkibra-cell-multihost -- --smoke",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

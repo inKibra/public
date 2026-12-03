@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-share-to-instagram-stories"
+description = "Enables the share_to_instagram_stories command without any pre-configured scope."
+commands.allow = ["share_to_instagram_stories"]
+
+[[permission]]
+identifier = "deny-share-to-instagram-stories"
+description = "Denies the share_to_instagram_stories command without any pre-configured scope."
+commands.deny = ["share_to_instagram_stories"]

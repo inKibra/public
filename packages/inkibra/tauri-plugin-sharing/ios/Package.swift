@@ -1,32 +1,35 @@
-// swift-tools-version:5.3
-// The swift-tools-version declares the minimum version of Swift required to build this package.
-
+// swift-tools-version:5.9
 import PackageDescription
 
+// The plugin target needs Tauri (generated into .tauri/ by a tauri build),
+// SharingCore (dependency-free, tested with plain `swift test`) and TikTok's
+// Share Kit SDK.
 let package = Package(
-    name: "tauri-plugin-sharing",
-    platforms: [
-        .macOS(.v10_13),
-        .iOS(.v13),
-    ],
-    products: [
-        // Products define the executables and libraries a package produces, and make them visible to other packages.
-        .library(
-            name: "tauri-plugin-sharing",
-            type: .static,
-            targets: ["tauri-plugin-sharing"]),
-    ],
-    dependencies: [
-        .package(name: "Tauri", path: "../.tauri/tauri-api")
-    ],
-    targets: [
-        // Targets are the basic building blocks of a package. A target can define a module or a test suite.
-        // Targets can depend on other targets in this package, and on products in packages this package depends on.
-        .target(
-            name: "tauri-plugin-sharing",
-            dependencies: [
-                .byName(name: "Tauri")
-            ],
-            path: "Sources")
-    ]
+  name: "tauri-plugin-sharing",
+  platforms: [
+    .macOS(.v13),
+    .iOS("26.0"),
+  ],
+  products: [
+    .library(
+      name: "tauri-plugin-sharing",
+      type: .static,
+      targets: ["tauri-plugin-sharing"])
+  ],
+  dependencies: [
+    .package(name: "Tauri", path: "../.tauri/tauri-api"),
+    .package(path: "SharingCore"),
+    .package(url: "https://github.com/tiktok/tiktok-opensdk-ios.git", from: "2.5.0"),
+  ],
+  targets: [
+    .target(
+      name: "tauri-plugin-sharing",
+      dependencies: [
+        .byName(name: "Tauri"),
+        .product(name: "SharingCore", package: "SharingCore"),
+        .product(name: "TikTokOpenSDKCore", package: "tiktok-opensdk-ios"),
+        .product(name: "TikTokOpenShareSDK", package: "tiktok-opensdk-ios"),
+      ],
+      path: "Sources/tauri-plugin-sharing")
+  ]
 )

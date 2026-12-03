@@ -35,6 +35,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
   Builder::new("auth")
     .invoke_handler(tauri::generate_handler![
       commands::authenticate,
+      commands::sign_in_with_apple,
     ])
     .setup(|app, api| {
       #[cfg(mobile)]

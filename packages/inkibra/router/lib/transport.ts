@@ -4,14 +4,11 @@
  * The transport layer handles:
  * - Storage scope definitions (how context is persisted)
  * - Transport-level errors (network, timeout, etc.)
- * - Context-level errors (codec failures)
  *
- * Context definition and encoding is now in context-codec.ts.
- * Transport plugins (backend/fetch-provider level) use these types
- * to read/write context strings based on scope.
+ * Context codec definitions, decode warnings, and enforcement outcomes live in
+ * context-codec.ts. Backend/fetch transports only move encoded context strings
+ * according to the codec's scope.
  */
-
-import type { Result } from './result';
 
 // ============================================================================
 // Storage Scope
@@ -25,8 +22,10 @@ import type { Result } from './result';
  *              Maps to sessionStorage on web, ephemeral storage on native
  * - 'device': Persists across sessions on this device (e.g., device ID, preferences)
  *             Maps to localStorage on web, persisted storage on native
+ * - 'response': Produced during render and materialized only on the outgoing response
+ *               Not decoded from the incoming request or persisted across requests
  */
-export type StorageScope = 'session' | 'device';
+export type StorageScope = 'session' | 'device' | 'response';
 
 // ============================================================================
 // Transport Level Errors
@@ -82,11 +81,7 @@ export type ValidationError = {
  * Union of all transport-level errors
  */
 export type TransportLevelError =
-  | NetworkError
-  | TimeoutError
-  | ServerError
-  | ParseError
-  | ValidationError;
+  NetworkError | TimeoutError | ServerError | ParseError | ValidationError;
 
 /**
  * Create transport error helpers
@@ -128,36 +123,6 @@ export const TransportError = {
   }),
 };
 
-// ============================================================================
-// Context Level Errors
-// ============================================================================
-
-/**
- * Context-level error - context codec failed
- *
- * @template TError - The context-specific error type
- */
-export type ContextLevelError<TError> = {
-  readonly type: 'ContextError';
-  readonly contextName: string;
-  readonly error: TError;
-};
-
-/**
- * Create a context-level error
- */
-export function createContextError<TError>(
-  contextName: string,
-  error: TError,
-): ContextLevelError<TError> {
-  return {
-    type: 'ContextError',
-    contextName,
-    error,
-  };
-}
-
-// ============================================================================
 // Transport Callbacks
 // ============================================================================
 
@@ -172,20 +137,3 @@ export type TransportCallbacks<TArgs, TResponse> = {
   /** Called on error */
   onError?: (error: TransportLevelError, args: TArgs) => void;
 };
-
-// ============================================================================
-// Route Result Type
-// ============================================================================
-
-/**
- * Full result type from a route call
- *
- * Distinguishes between:
- * - Transport errors (network, timeout, server crash)
- * - Context errors (auth failed, invalid token)
- * - Success with business logic result
- */
-export type RouteResult<TResponse, TContextError, TApiError> =
-  | { type: 'TransportError'; error: TransportLevelError }
-  | { type: 'ContextError'; contextName: string; error: TContextError }
-  | { type: 'Success'; result: Result<TResponse, TApiError> };

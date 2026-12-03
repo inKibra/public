@@ -1,63 +1,41 @@
-/**
- * Chat Backend
- *
- * Chat API handlers with typed implementations.
- */
-
-import { createBackend } from '@inkibra/denzel-bun';
+import { defineBackend } from '@inkibra/denzel-bun';
 import type { EventStreamChannelFactory } from '@inkibra/router';
 import type { RedisClient } from 'bun';
+import { chatRoutes } from '../../api/routes/chat';
+import { chatMessagesRoute } from '../../api/streams';
 import {
-  chatMessagesHandlerProvider,
-  createChannelHandlerProvider,
-  getChannelHandlerProvider,
-  getMessagesHandlerProvider,
-  listChannelsHandlerProvider,
-  sendMessageHandlerProvider,
+  createChatMessagesHandler,
+  createCreateChannelHandler,
+  createGetChannelHandler,
+  createGetMessagesHandler,
+  createListChannelsHandler,
+  createSendMessageHandler,
 } from '../handlers/chat-handlers';
 
-// ============================================================================
-// Dependencies
-// ============================================================================
-
 export type ChatBackendDeps = {
-  redis: RedisClient;
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send' | 'publish'>;
   channelFactory: EventStreamChannelFactory;
 };
 
-// ============================================================================
-// Create Chat Backend
-// ============================================================================
-
-/**
- * Create the chat backend with typed handlers
- *
- * Uses explicit keys (not spread) to preserve type information.
- *
- * Usage:
- * ```typescript
- * const { listChannels } = chatBackend.apiHandlers.listChannels.with({ session });
- * const { sendMessage } = chatBackend.apiHandlers.sendMessage.with({ session });
- * ```
- */
 export function createChatBackend(deps: ChatBackendDeps) {
   const { redis, channelFactory } = deps;
-  const handlerDeps = { redis };
-
-  return createBackend({
+  const handlerDeps = { redis, channelFactory };
+  return {
     apiHandlers: {
-      listChannels: listChannelsHandlerProvider(handlerDeps),
-      getChannel: getChannelHandlerProvider(handlerDeps),
-      createChannel: createChannelHandlerProvider(handlerDeps),
-      getMessages: getMessagesHandlerProvider(handlerDeps),
-      sendMessage: sendMessageHandlerProvider(handlerDeps),
+      listChannels: createListChannelsHandler(handlerDeps),
+      getChannel: createGetChannelHandler(handlerDeps),
+      createChannel: createCreateChannelHandler(handlerDeps),
+      getMessages: createGetMessagesHandler(handlerDeps),
+      sendMessage: createSendMessageHandler(handlerDeps),
     },
-    streamHandlers: {
-      chatMessages: chatMessagesHandlerProvider(handlerDeps),
-    },
+    streamHandlers: { chatMessages: createChatMessagesHandler(handlerDeps) },
     channelFactory,
-  });
+  };
 }
 
-// Type for the chat backend
-export type ChatBackend = ReturnType<typeof createChatBackend>;
+export const chatBackendDecl = defineBackend({
+  name: 'chat',
+  apiRoutes: chatRoutes,
+  eventStreamRoutes: { chatMessages: chatMessagesRoute },
+  handlers: (deps: ChatBackendDeps) => createChatBackend(deps),
+});

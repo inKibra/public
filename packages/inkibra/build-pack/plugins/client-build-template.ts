@@ -104,7 +104,6 @@ if (isShipMode) {
  *
  * Returns React elements for:
  * - CSS <link rel="stylesheet"> tag (if external CSS is present)
- * - <link rel="modulepreload"> tags for chunks (when code splitting is enabled)
  * - JS <script type="module"> tag for the entry point
  */
 export async function getClientAssetTags() {
@@ -124,19 +123,6 @@ export async function getClientAssetTags() {
         href: bundleInfo.cssUrl,
       }),
     );
-  }
-
-  // Add modulepreload links for chunks (enables parallel loading)
-  for (const chunk of bundleInfo.chunks) {
-    if (chunk.kind === 'chunk') {
-      tags.push(
-        _createElement('link', {
-          key: `preload-${chunk.hash}`,
-          rel: 'modulepreload',
-          href: chunk.url,
-        }),
-      );
-    }
   }
 
   // Add main entry script

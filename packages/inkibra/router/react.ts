@@ -11,31 +11,35 @@
  * Only use hooks for special cases (e.g., useOutlet in layouts).
  */
 
+export type {
+  ApiExecutionResult,
+  ClientApiExecutionResult,
+  RouteCreatedContext,
+} from './lib/api-route';
 // ============================================================================
 // App Route Definitions
 // ============================================================================
 export type {
   AnyAppRoute,
+  ApplicationApiRouteImplementations,
   AppPathConfig,
+  ClientApiRouteImplementations,
   GetOutletFn,
   OutletComponent,
   OutletProps,
   PendingTransitionWithoutSkeleton,
   PendingTransitionWithSkeleton,
   RouteContextNew,
+  ServerApiRouteImplementations,
   VirtualOutletConfig,
   VirtualOutletMap,
 } from './lib/app-route';
 export { createAppPath, createAppRoute } from './lib/app-route';
-// App Shell (SSR/Hydration)
-export type { InitialLoaderData, RenderContextValue } from './lib/app-shell';
-export {
-  AppShell,
-  hydrate,
-  RenderContextProvider,
-  runServerSideRender,
-  useRenderContext,
-} from './lib/app-shell';
+// Runtime-neutral app-shell transport contracts.
+export type {
+  FinalCodecContext,
+  InitialLoaderData,
+} from './lib/app-shell-shared';
 // ============================================================================
 // Capability System
 // ============================================================================
@@ -47,21 +51,40 @@ export type {
   CapabilityNames,
   CapabilityParams,
   CapabilityReturn,
+  CapabilitySlot,
   RequestedCapabilitiesMap,
-  UseCapabilityImplementation,
 } from './lib/capability';
 export {
   createCapabilityDefinition,
-  createCapabilityImplementation,
   isCapabilityDefinition,
 } from './lib/capability';
+export type {
+  CapabilityBoundaryProps,
+  UseCapabilityImplementation,
+} from './lib/capability-react';
+export {
+  CapabilityBoundary,
+  createCapabilityImplementation,
+  useCapabilityCallback,
+  useCapabilityValue,
+  useLayoutCapabilityValue,
+} from './lib/capability-react';
+// ============================================================================
+// AwaitResult
+// ============================================================================
+export type {
+  AwaitResultProps,
+  QueryPhase,
+  QueryState as AwaitQueryState,
+} from './lib/await-result';
+export { AwaitResult } from './lib/await-result';
 // Canonical App Definition (Fluent Builder API)
 export type {
   AppDefinition,
+  PrepareConfigInput,
   PreparedAppConfig,
-  PrepareOptions,
 } from './lib/create-app';
-export { createApp, prepare } from './lib/create-app';
+export { createApp, prepare, restore } from './lib/create-app';
 // ============================================================================
 // Define App (Isomorphic Config)
 // ============================================================================
@@ -73,10 +96,7 @@ export type {
   InferRoutes,
   LoaderDataMap,
 } from './lib/create-app-shared';
-export {
-  defineAppSchema,
-  getMetaProperties,
-} from './lib/create-app-shared';
+export { defineAppSchema, getMetaProperties } from './lib/create-app-shared';
 // ============================================================================
 // Fetch Transport (Client-side)
 // ============================================================================
@@ -88,6 +108,7 @@ export {
   type FetchTransport,
   type FetchTransportConfig,
   type InitialStorageData,
+  type StaleContextExchange,
   type StorageAdapter,
 } from './lib/fetch-provider';
 // ============================================================================
@@ -100,12 +121,14 @@ export {
 export type { LocationSource } from './lib/location-source';
 export {
   buildCheckpointUrl,
+  createHashSource,
   createSegmentSource,
   createVirtualSource,
 } from './lib/location-source';
 // ============================================================================
 // Query & Mutation Hooks
 // ============================================================================
+export { useQuery, useQueryView } from './lib/query-runtime-react';
 export {
   QueryClient,
   type QueryKey,
@@ -119,6 +142,8 @@ export {
 export type { Result } from './lib/result';
 export { Err, isErr, isOk, match, Ok } from './lib/result';
 // ============================================================================
+export type { RouterHref } from './lib/router-href';
+export { appendRouterSearchParams } from './lib/router-href';
 // Router - Main routing system
 // ============================================================================
 export {
@@ -148,6 +173,8 @@ export {
   type RouteMatch,
   Router,
   type RouterConfig,
+  RouterContext,
+  type RouterContextValue,
   // Provider (used by runServerSideRender and hydrate)
   RouterProvider,
   type RouterProviderConfig,
@@ -159,19 +186,10 @@ export {
   useCurrentParams,
   useCurrentPath,
   useMountPath,
+  useReenterCurrentRoute,
+  resolveMountedRouterHref,
   useOutlet,
 } from './lib/router';
-// ============================================================================
-// API Hook - For mutations in components
-// ============================================================================
-export {
-  type AnyApiRouteHandler,
-  type ApiRouteHandler as ApiRouteHandlerType,
-  type ConcurrencyMode,
-  type UseApiHookOptions,
-  type UseApiHookReturn,
-  useApiHook,
-} from './lib/use-api-hook';
 // ============================================================================
 // EventStream Hooks - For real-time in components
 // ============================================================================
@@ -191,4 +209,10 @@ export {
   type UseEventStreamReturn,
   useEventStream,
   useEventStreamReducer,
+} from './lib/use-event-stream-hooks';
+export {
+  type LiveReducer,
+  type UseLiveOptions,
+  type UseLiveReturn,
+  useLive,
 } from './lib/use-event-stream-hooks';

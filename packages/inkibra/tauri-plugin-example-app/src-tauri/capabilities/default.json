@@ -16,6 +16,7 @@
     "geolocation:default",
     "iap:default",
     "auth:default",
-    "notifications:default"
+    "notifications:default",
+    "camera:default"
   ]
 }

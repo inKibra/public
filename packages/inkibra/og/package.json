@@ -1,0 +1,30 @@
+{
+  "name": "@inkibra/og",
+  "version": "0.2.1",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "Open Graph capture/extract library",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test",
+    "clean": "rm -rf build"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@inkibra/test-support": "workspace:*"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/core.git"
+  }
+}

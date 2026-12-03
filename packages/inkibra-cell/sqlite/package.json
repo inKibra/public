@@ -1,0 +1,24 @@
+{
+  "name": "@inkibra-cell/sqlite",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "A Bun cell's SQLite: cellguard, cellpager, sqlite-vec, the executor's connection, and WAL capture through celld-ltx.",
+  "exports": {
+    "./restricted-sqlite": "./restricted-sqlite.ts"
+  },
+  "scripts": {
+    "capture-check": "mkdir -p ../results && cargo run --release --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite -- --writer writer.ts --out ../results/capture-check.json",
+    "capture-check:smoke": "cargo run --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite -- --writer writer.ts --smoke",
+    "build": "cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test:native": "bun run build && bun test && bun run capture-check:smoke"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

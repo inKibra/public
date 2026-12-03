@@ -1,24 +1,32 @@
 {
   "name": "@inkibra/crypto-jwt-claim",
-  "version": "4.0.17",
+  "version": "4.0.29",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
   "description": "Library for signing and parsing jwt claims",
   "main": "./build/index.js",
   "types": "./index.ts",
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf build",
     "generate-secret": "bun ./generate-secret.ts"
   },
   "dependencies": {
     "@inkibra/api-base": "workspace:*",
     "@inkibra/error-base": "workspace:*",
-    "@types/jsonwebtoken": "^8.3.3",
-    "jsonwebtoken": "^8.5.1",
+    "@types/jsonwebtoken": "catalog:",
+    "jsonwebtoken": "catalog:",
+    "typia": "catalog:",
     "uuid": "catalog:"
+  },
+  "devDependencies": {
+    "@inkibra/build-pack": "workspace:*",
+    "@types/bun": "catalog:",
+    "miniflare": "catalog:"
   },
   "repository": {
     "type": "git",

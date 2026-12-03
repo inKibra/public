@@ -27,4 +27,14 @@ impl<R: Runtime> Auth<R> {
       .run_mobile_plugin("authenticate", payload)
       .map_err(Into::into)
   }
+
+  pub fn sign_in_with_apple(
+    &self,
+    payload: SignInWithAppleArgs,
+  ) -> crate::Result<SignInWithAppleResult> {
+    self
+      .0
+      .run_mobile_plugin("signInWithApple", payload)
+      .map_err(Into::into)
+  }
 }

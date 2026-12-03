@@ -1,71 +1,103 @@
-import { ErrorDescriptor } from '@inkibra/error-base';
+import {
+  defineError,
+  type ErrorDescriptor,
+  type ErrorDescriptorType,
+} from '@inkibra/error-base';
 
 // ============================================================================
 // Database Error Descriptors
 // ============================================================================
 
-export type DbQueryError = ErrorDescriptor<
+export const DbQueryErrorDescriptor = defineError<
   'DB_QUERY',
-  `Database query failed: ${string}`,
-  { reason?: string; pgCode?: string; pgDetail?: string }
->;
+  {
+    kind:
+      | 'database'
+      | 'invalid-query'
+      | 'retired-view'
+      | 'cas-conflict'
+      | 'read-only'
+      | 'read-budget-exceeded';
+    reason?: string;
+    pgCode?: string;
+    pgDetail?: string;
+  }
+>('DB_QUERY').message<`Database query failed: ${string}`>();
+export type DbQueryError = ErrorDescriptorType<typeof DbQueryErrorDescriptor>;
 
-export type DbConnectionError = ErrorDescriptor<
+/** Recognizes conflict reasons emitted by the PostgreSQL DAL's CAS-guarded writes. */
+export function isDbCasConflict(error: DbQueryError): boolean {
+  return (
+    error.data.kind === 'cas-conflict' ||
+    error.data.reason ===
+      'CAS mismatch - document was modified by another process' ||
+    error.data.reason === 'transaction CAS mismatch' ||
+    error.data.reason === 'transaction CAS mismatch or record not found'
+  );
+}
+
+export const DbConnectionErrorDescriptor = defineError<
   'DB_CONN',
-  'Database connection failed',
   { host?: string }
->;
-
-export type DbMultipleBucketsError = ErrorDescriptor<
-  'DB_FATAL_MULTIPLE_BUCKETS',
-  'Too many couchbase buckets with the same name',
-  { bucketName: string }
->;
-
-export type DbIllegalConstructionError = ErrorDescriptor<
-  'DB_ILLEGAL_CONSTRUCTION',
-  'Cannot construct couchbase without a construction symbol',
-  undefined
+>('DB_CONN').message<'Database connection failed'>();
+export type DbConnectionError = ErrorDescriptorType<
+  typeof DbConnectionErrorDescriptor
 >;
 
 // ============================================================================
 // Transaction Error Descriptors
 // ============================================================================
 
-export type TxNotActiveError = ErrorDescriptor<
+export const TxNotActiveErrorDescriptor = defineError<
   'TX_NOT_ACTIVE',
-  'Transaction is no longer active',
   undefined
+>('TX_NOT_ACTIVE').message<'Transaction is no longer active'>();
+export type TxNotActiveError = ErrorDescriptorType<
+  typeof TxNotActiveErrorDescriptor
 >;
 
-export type TxAlreadyCompletedError = ErrorDescriptor<
+export const TxAlreadyCompletedErrorDescriptor = defineError<
   'TX_ALREADY_COMPLETED',
-  'Transaction already completed',
   undefined
+>('TX_ALREADY_COMPLETED').message<'Transaction already completed'>();
+export type TxAlreadyCompletedError = ErrorDescriptorType<
+  typeof TxAlreadyCompletedErrorDescriptor
 >;
 
-export type TxCommitFailedError = ErrorDescriptor<
+export const TxCommitFailedErrorDescriptor = defineError<
   'TX_COMMIT_FAILED',
-  `Transaction commit failed: ${string}`,
-  { cause?: string }
+  { cause?: string; pgCode?: string; pgDetail?: string }
+>('TX_COMMIT_FAILED').message<`Transaction commit failed: ${string}`>();
+export type TxCommitFailedError = ErrorDescriptorType<
+  typeof TxCommitFailedErrorDescriptor
 >;
 
-export type TxRollbackFailedError = ErrorDescriptor<
+export const TxRollbackFailedErrorDescriptor = defineError<
   'TX_ROLLBACK_FAILED',
-  `Transaction rollback failed: ${string}`,
   { cause?: string }
+>('TX_ROLLBACK_FAILED').message<`Transaction rollback failed: ${string}`>();
+export type TxRollbackFailedError = ErrorDescriptorType<
+  typeof TxRollbackFailedErrorDescriptor
+>;
+
+/**
+ * `beginTransaction()` did not get a pool connection and begin within the
+ * driver's `acquireTimeoutMs`: every connection is held, or lost without the
+ * client noticing.
+ */
+export const TxBeginTimeoutErrorDescriptor = defineError<
+  'TX_BEGIN_TIMEOUT',
+  { timeoutMs: number }
+>('TX_BEGIN_TIMEOUT').message('Transaction did not begin in time');
+export type TxBeginTimeoutError = ErrorDescriptorType<
+  typeof TxBeginTimeoutErrorDescriptor
 >;
 
 // ============================================================================
 // Union Types
 // ============================================================================
 
-/** All database-related errors */
-export type DbError =
-  | DbQueryError
-  | DbConnectionError
-  | DbMultipleBucketsError
-  | DbIllegalConstructionError;
+export type DbError = DbQueryError | DbConnectionError;
 
 /** All transaction-related errors */
 export type DbTransactionError =
@@ -74,74 +106,73 @@ export type DbTransactionError =
   | TxCommitFailedError
   | TxRollbackFailedError;
 
+/**
+ * Serialization failures (40001) and deadlocks (40P01), whether raised by a
+ * statement or at COMMIT. Only a fresh attempt of the whole transaction may
+ * follow them.
+ */
+export function isRetryableTransactionError(
+  error: ErrorDescriptor<string, string, unknown>,
+): boolean {
+  return (
+    (DbQueryErrorDescriptor.is(error) ||
+      TxCommitFailedErrorDescriptor.is(error)) &&
+    (error.data.pgCode === '40001' || error.data.pgCode === '40P01')
+  );
+}
+
 // ============================================================================
 // Error Factories
 // ============================================================================
 
 export const DALErrors = {
   // Database errors
+  dbReadBudget: (reason: string): DbQueryError =>
+    DbQueryErrorDescriptor.create(
+      `Database query failed: read budget exceeded: ${reason}`,
+      { kind: 'read-budget-exceeded', reason },
+    ),
   dbQuery: (
     reason: string,
     pgInfo?: { code?: string; detail?: string },
+    kind: DbQueryError['data']['kind'] = 'database',
   ): DbQueryError =>
-    ErrorDescriptor.create<DbQueryError>(
-      'DB_QUERY',
-      `Database query failed: ${reason}`,
-      {
-        reason,
-        pgCode: pgInfo?.code,
-        pgDetail: pgInfo?.detail,
-      },
-    ),
+    DbQueryErrorDescriptor.create(`Database query failed: ${reason}`, {
+      kind,
+      reason,
+      pgCode: pgInfo?.code,
+      pgDetail: pgInfo?.detail,
+    }),
 
   dbConnection: (host?: string): DbConnectionError =>
-    ErrorDescriptor.create<DbConnectionError>(
-      'DB_CONN',
-      'Database connection failed',
-      {
-        host,
-      },
-    ),
-
-  dbMultipleBuckets: (bucketName: string): DbMultipleBucketsError =>
-    ErrorDescriptor.create<DbMultipleBucketsError>(
-      'DB_FATAL_MULTIPLE_BUCKETS',
-      'Too many couchbase buckets with the same name',
-      { bucketName },
-    ),
-
-  dbIllegalConstruction: (): DbIllegalConstructionError =>
-    ErrorDescriptor.create<DbIllegalConstructionError>(
-      'DB_ILLEGAL_CONSTRUCTION',
-      'Cannot construct couchbase without a construction symbol',
-      undefined,
-    ),
+    DbConnectionErrorDescriptor.create('Database connection failed', { host }),
 
   // Transaction errors
   txNotActive: (): TxNotActiveError =>
-    ErrorDescriptor.create<TxNotActiveError>(
-      'TX_NOT_ACTIVE',
+    TxNotActiveErrorDescriptor.create(
       'Transaction is no longer active',
       undefined,
     ),
 
   txAlreadyCompleted: (): TxAlreadyCompletedError =>
-    ErrorDescriptor.create<TxAlreadyCompletedError>(
-      'TX_ALREADY_COMPLETED',
+    TxAlreadyCompletedErrorDescriptor.create(
       'Transaction already completed',
       undefined,
     ),
 
-  txCommitFailed: (cause: string): TxCommitFailedError =>
-    ErrorDescriptor.create<TxCommitFailedError>(
-      'TX_COMMIT_FAILED',
-      `Transaction commit failed: ${cause}`,
-      { cause },
+  txCommitFailed: (
+    reason: string,
+    pgInfo?: { code?: string; detail?: string },
+    causedBy?: unknown,
+  ): TxCommitFailedError =>
+    TxCommitFailedErrorDescriptor.create(
+      `Transaction commit failed: ${reason}`,
+      { cause: reason, pgCode: pgInfo?.code, pgDetail: pgInfo?.detail },
+      causedBy,
     ),
 
   txRollbackFailed: (cause: string): TxRollbackFailedError =>
-    ErrorDescriptor.create<TxRollbackFailedError>(
-      'TX_ROLLBACK_FAILED',
+    TxRollbackFailedErrorDescriptor.create(
       `Transaction rollback failed: ${cause}`,
       { cause },
     ),

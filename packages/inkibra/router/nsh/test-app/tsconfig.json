@@ -1,0 +1,5 @@
+{
+  // `nsh check`: the binding and its test app against NSH's types.
+  "extends": "./.nsh/tsconfig.json",
+  "include": ["App.tsx", "App.test.tsx", "pages/**/*.tsx", "../index.tsx", "logic.bundle.d.ts"]
+}

@@ -1,0 +1,12 @@
+#!/usr/bin/env bun
+import path from 'node:path';
+import { syncVoltraApple } from './generator/sync-apple.mjs';
+
+const consumerRoot = process.env.TAURI_PLUGIN_VOLTRA_CONSUMER_ROOT
+  ? path.resolve(process.env.TAURI_PLUGIN_VOLTRA_CONSUMER_ROOT)
+  : process.cwd();
+const configPath = process.env.TAURI_PLUGIN_VOLTRA_CONFIG
+  ? path.resolve(process.env.TAURI_PLUGIN_VOLTRA_CONFIG)
+  : path.join(consumerRoot, 'src-tauri', 'apple', 'VoltraConsumerConfig.json');
+
+await syncVoltraApple({ consumerRoot, configPath });

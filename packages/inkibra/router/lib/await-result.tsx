@@ -40,11 +40,10 @@ export interface QueryState {
 export interface AwaitResultProps<T> {
   /** Promise to resolve */
   resolve: Promise<T>;
-  /**
-   * Optional optimistic VALUE (not a promise).
-   * Returned synchronously from runQuery when cache has data.
-   */
-  optimisticValue?: T;
+  /** Current reduced cache snapshot; committed and optimistic values are distinct. */
+  currentValue?: T;
+  /** True only when an overlay contributed to currentValue. */
+  optimistic?: boolean;
 
   // Mode 1: Basic props
   /** Loading indicator (initial and ongoing) */
@@ -89,11 +88,11 @@ let promiseCounter = 0;
 /**
  * AwaitResult component
  *
- * @example With runQuery (recommended)
+ * @example With useQuery (subscribed snapshots)
  * ```tsx
- * const [promise, optimisticValue] = runQuery(boardsQuery, { status: 'active' });
+ * const [promise, currentValue, metadata] = useQuery(ctx, boardsQuery, { status: 'active' });
  *
- * <AwaitResult resolve={promise} optimisticValue={optimisticValue} loading={<Skeleton />}>
+ * <AwaitResult resolve={promise} currentValue={currentValue} optimistic={metadata.optimistic} loading={<Skeleton />}>
  *   {(data) => <BoardList boards={data} />}
  * </AwaitResult>
  * ```
@@ -131,7 +130,8 @@ let promiseCounter = 0;
  */
 export function AwaitResult<T>({
   resolve,
-  optimisticValue,
+  currentValue,
+  optimistic = false,
   loading,
   error,
   initialLoading,
@@ -140,28 +140,15 @@ export function AwaitResult<T>({
   ongoingError,
   children,
 }: AwaitResultProps<T>): React.ReactNode {
-  // Initialize with optimisticValue if provided (synchronous)
+  // Keep settled server data separate from the live cache snapshot.
   const [state, setState] = React.useState<InternalState<T>>(() => ({
-    data: optimisticValue,
+    data: undefined,
     error: undefined,
-    phase: optimisticValue !== undefined ? 'optimistic' : 'loading',
-    isInitial: optimisticValue === undefined,
+    phase: 'loading',
+    isInitial: true,
     promiseId: ++promiseCounter,
     last: undefined,
   }));
-
-  // Handle optimisticValue changes (synchronous)
-  React.useEffect(() => {
-    if (optimisticValue !== undefined) {
-      setState((prev) => ({
-        ...prev,
-        data: optimisticValue,
-        last: prev.data,
-        phase: 'optimistic',
-        isInitial: false,
-      }));
-    }
-  }, [optimisticValue]);
 
   React.useEffect(() => {
     const currentPromiseId = ++promiseCounter;
@@ -211,16 +198,23 @@ export function AwaitResult<T>({
       });
   }, [resolve]);
 
-  // Build the state object for render prop
+  const data = currentValue !== undefined ? currentValue : state.data;
+  const isInitial = data === undefined && state.isInitial;
+  const phase =
+    currentValue !== undefined && optimistic
+      ? 'optimistic'
+      : data !== undefined && state.phase === 'loading'
+        ? 'revalidating'
+        : data !== undefined && state.phase === 'error'
+          ? 'revalidationError'
+          : state.phase;
+  const stateError = state.error;
   const queryState: QueryState = {
-    phase: state.phase,
-    isInitial: state.isInitial,
-    error: state.error,
+    phase,
+    isInitial,
+    error: stateError,
     last: state.last,
   };
-
-  // Render based on phase
-  const { phase, isInitial, data, error: stateError } = state;
 
   // Initial loading
   if (isInitial && phase === 'loading') {

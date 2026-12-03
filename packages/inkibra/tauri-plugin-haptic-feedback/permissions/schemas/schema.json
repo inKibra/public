@@ -295,18 +295,6 @@
       "type": "string",
       "oneOf": [
         {
-          "description": "Enables the hide_map command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-hide-map",
-          "markdownDescription": "Enables the hide_map command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the hide_map command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-hide-map",
-          "markdownDescription": "Denies the hide_map command without any pre-configured scope."
-        },
-        {
           "description": "Enables the impact_feedback command without any pre-configured scope.",
           "type": "string",
           "const": "allow-impact-feedback",
@@ -317,6 +305,18 @@
           "type": "string",
           "const": "deny-impact-feedback",
           "markdownDescription": "Denies the impact_feedback command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notification_feedback command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notification-feedback",
+          "markdownDescription": "Enables the notification_feedback command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notification_feedback command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notification-feedback",
+          "markdownDescription": "Denies the notification_feedback command without any pre-configured scope."
         },
         {
           "description": "Enables the selection_feedback command without any pre-configured scope.",
@@ -331,46 +331,10 @@
           "markdownDescription": "Denies the selection_feedback command without any pre-configured scope."
         },
         {
-          "description": "Enables the set_region command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-set-region",
-          "markdownDescription": "Enables the set_region command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the set_region command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-set-region",
-          "markdownDescription": "Denies the set_region command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the show_map command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-show-map",
-          "markdownDescription": "Enables the show_map command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the show_map command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-show-map",
-          "markdownDescription": "Denies the show_map command without any pre-configured scope."
-        },
-        {
-          "description": "Enables the vibrate command without any pre-configured scope.",
-          "type": "string",
-          "const": "allow-vibrate",
-          "markdownDescription": "Enables the vibrate command without any pre-configured scope."
-        },
-        {
-          "description": "Denies the vibrate command without any pre-configured scope.",
-          "type": "string",
-          "const": "deny-vibrate",
-          "markdownDescription": "Denies the vibrate command without any pre-configured scope."
-        },
-        {
-          "description": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-vibrate`\n- `allow-impact-feedback`\n- `allow-selection-feedback`",
+          "description": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-impact-feedback`\n- `allow-selection-feedback`\n- `allow-notification-feedback`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-vibrate`\n- `allow-impact-feedback`\n- `allow-selection-feedback`"
+          "markdownDescription": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-impact-feedback`\n- `allow-selection-feedback`\n- `allow-notification-feedback`"
         }
       ]
     }

@@ -1,0 +1,19 @@
+# File types
+*.swp
+*.tsbuildinfo
+
+# Build output
+node_modules
+build
+dist
+.parcel-cache
+.cache
+coverage
+.nx/cache
+.nx/workspace-data
+
+# OS
+.DS_Store
+
+# log files
+*.log

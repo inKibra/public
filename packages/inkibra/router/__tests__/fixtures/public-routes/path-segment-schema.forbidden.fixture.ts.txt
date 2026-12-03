@@ -1,0 +1,48 @@
+import type { ComponentType } from 'react';
+import type { IValidation } from 'typia/lib/module';
+import { createAppRouteTree } from '../../../lib/app-routes';
+import { definePathParamsSchema } from '../../../lib/app-route';
+
+type MemberId = { readonly type: 'MemberId'; readonly value: string };
+
+function okValidation<T>(data: T): IValidation<T> {
+  return { success: true, data };
+}
+
+const memberIdSchema = definePathParamsSchema<MemberId>({
+  param: (input) => okValidation<MemberId>({ type: 'MemberId', value: String(input) }),
+});
+const PlainPage: ComponentType<Record<string, unknown>> = () => null;
+
+const tree = createAppRouteTree({})
+  .page({ component: PlainPage })
+  .outlets((o) => ({
+    parsed: o.outlet('parsed').segments((s) => ({
+      ':memberId': s
+        .segment(':memberId', { schema: memberIdSchema })
+        .page({ component: PlainPage })
+        .outlets((o) => ({
+          details: o.outlet('details').segments((s) => ({
+            profile: s.leaf('profile').page({ component: PlainPage }),
+          })),
+        })),
+    })),
+    raw: o.outlet('raw').segments((s) => ({
+      ':rawId': s.leaf(':rawId').page({ component: PlainPage }),
+    })),
+  }));
+
+type ParsedParams = (typeof tree.__outlets.parsed.__segments)[':memberId']['__ctx']['params'];
+type RawParams = (typeof tree.__outlets.raw.__segments)[':rawId']['__ctx']['params'];
+declare const parsedParams: ParsedParams;
+declare const rawParams: RawParams;
+
+const parsedMemberId: MemberId = parsedParams.memberId;
+const parsedValue: string = parsedParams.memberId.value;
+const rawId: string = rawParams.rawId;
+const parsedAsString: string = parsedParams.memberId; // forbidden-addition
+parsedParams.memberId.toUpperCase(); // forbidden-addition
+const rawAsMemberId: MemberId = rawParams.rawId; // forbidden-addition
+void parsedMemberId;
+void parsedValue;
+void rawId;

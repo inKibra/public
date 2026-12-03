@@ -1,0 +1,47 @@
+{
+  // knip's own JSON parser tolerates line comments despite the plain
+  // (non-jsonc) `$schema`/filename — verified empirically against the
+  // installed knip@5.81.0.
+  "$schema": "https://unpkg.com/knip@latest/schema.json",
+  "workspaces": {
+    "packages/inkibra/*": {
+      "entry": [
+        "index.ts",
+        "index.tsx",
+        "main.ts",
+        "main.tsx",
+        "server.ts",
+        "api.ts",
+        "hooks.ts",
+        "schemas.ts"
+      ],
+      "project": [
+        "**/*.{ts,tsx}"
+      ],
+      "ignore": [
+        "**/*.test.ts",
+        "**/*.spec.ts",
+        "build/**",
+        "dist/**"
+      ],
+      // Disables knip's bun-workspace plugin. With it on, knip crashes:
+      // `Error: ENOTDIR: not a directory, scandir '.../scripts/env-run.sh'`
+      // — the plugin scandir()s a path it expects to be a directory
+      // (matched off a bun-workspace glob) that is actually a shell script
+      // in this repo. Reproduced against the real installed knip@5.81.0;
+      // trade-off is reduced bun-specific reachability analysis for this
+      // workspace glob, not a missing feature we need — every workspace
+      // here already declares explicit `entry`/`project` globs.
+      "bun": false
+    }
+  },
+  "ignore": [
+    "**/node_modules/**",
+    "**/build/**",
+    "**/dist/**"
+  ],
+  "ignoreDependencies": [
+    "@types/*"
+  ],
+  "ignoreExportsUsedInFile": true
+}

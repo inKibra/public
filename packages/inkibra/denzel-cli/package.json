@@ -1,27 +1,27 @@
 {
   "name": "@inkibra/denzel-cli",
-  "version": "0.3.1",
+  "version": "0.4.19",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "Denzel CLI with interactive site-assets wizard and Cloudflare worker deployment",
-  "license": "SEE LICENSE",
+  "description": "Denzel CLI for CDN worker deployment and management",
+  "license": "MIT",
   "bin": {
     "inkibra-denzel": "cli.ts"
   },
   "scripts": {
     "cli": "bun ./cli.ts",
-    "check:tsc": "tsc --noEmit",
-    "clean": "rm -rf build",
-    "generate:schemas": "bun run ../build-pack/generate-schemas.ts"
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "clean": "rm -rf build"
   },
   "dependencies": {
-    "@inquirer/prompts": "catalog:",
-    "yargs": "catalog:",
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/denzel-workers": "workspace:*",
+    "@types/bun": "catalog:",
     "@types/yargs": "catalog:",
     "typia": "catalog:",
-    "@inkibra/build-pack": "workspace:*",
-    "@inkibra/denzel-workers": "workspace:*"
+    "yargs": "catalog:"
   },
   "repository": {
     "type": "git",

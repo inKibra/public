@@ -1,94 +1,85 @@
 # Tauri Plugin Sharing
 
-This plugin provides APIs for sharing content from your Tauri application on iOS platforms.
+Shares content out of a Tauri app on iOS: the system share sheet with typed
+items, Instagram Stories, and TikTok Share Kit. Android shares text and links
+only; every other platform rejects rather than pretending a share happened
+(web guests use the Web Share API instead).
 
-## Installation
+## Guest API
 
-### Install the Core Plugin
-
-Install the Core plugin by adding the following to your `Cargo.toml` file:
-
-```toml
-[dependencies]
-tauri-plugin-sharing = { git = "https://github.com/inkibra/tauri-plugins", tag = "@inkibra/tauri-plugin-sharing@VERSION", package="tauri-plugin-sharing" }
+```ts
+import {
+  canShareTo,
+  handleTikTokRedirect,
+  shareItems,
+  shareToInstagramStories,
+  shareToTikTok,
+} from '@inkibra/tauri-plugin-sharing';
 ```
 
-### Install JavaScript Guest Bindings
+### `shareItems(items: ShareItem[]): Promise<ShareOutcome>`
 
-You can install the JavaScript Guest bindings using your preferred JavaScript package manager:
+Presents `UIActivityViewController` with every item offered under its own
+Uniform Type Identifier, so Photos, Messages, Instagram and Files each know
+what they receive:
 
-```sh
-npm add @inkibra/tauri-plugin-sharing
-# or
-yarn add @inkibra/tauri-plugin-sharing
-# or
-pnpm add @inkibra/tauri-plugin-sharing
-```
+| `kind`  | Payload                                    | UTI                                            |
+| ------- | ------------------------------------------ | ---------------------------------------------- |
+| `text`  | `text`                                     | `public.plain-text`                            |
+| `url`   | `url`                                      | `public.url`                                   |
+| `image` | `source`, `mimeType` (jpeg, png, heic)     | `public.jpeg` / `public.png` / `public.heic`   |
+| `video` | `source`, `mimeType` (mp4, quicktime)      | `public.mpeg-4` / `com.apple.quicktime-movie`  |
+| `rich`  | `title`, `url`, optional preview `image`   | `public.url` with `LPLinkMetadata` preview     |
 
-Note: If you're using a monorepo with Lerna, make sure to set the registry in your root `.npmrc` file or use Lerna's scoped registry configuration.
+A media `source` is either `{ type: 'file', uri }` (a `file://` URI inside the
+app sandbox; the caller owns that trust) or `{ type: 'remote', url, fileName }`
+(an `https://` URL the plugin downloads into its temporary directory under
+`fileName` before presenting). The outcome is `{ status: 'completed',
+activityType? }` or `{ status: 'cancelled' }`; a rejection means sharing
+itself failed.
 
-## Usage
+### `canShareTo(destination: 'instagram-stories' | 'tiktok')`
 
-First, you need to register the core plugin with Tauri:
+Whether the destination app is installed. Hide the destination's button when
+it is not.
 
-```rust
-fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_sharing::init())
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
-}
-```
+### `shareToInstagramStories(share)`
 
-Afterward, you can use the plugin in your JavaScript code:
+Writes Instagram's documented pasteboard item (background image or MP4 video,
+optional PNG sticker, colours, attribution link) with a five-minute expiry,
+then opens `instagram-stories://share?source_application=<appId>`. `appId` is
+the Meta app ID registered for Stories sharing.
 
-### Available Functions
+### `shareToTikTok(share)` and `handleTikTokRedirect(url)`
 
-1. `share(text: string, url: string): Promise<void>`
-   - Shares the provided text and URL using the native iOS sharing sheet.
+Saves the media to Photos (add-only access), then sends a Share Kit request
+with the saved assets: up to 35 images or exactly one video. TikTok replies by
+opening `redirectUri`, a universal link registered on the TikTok developer
+app; the host's deep-link handler must pass every opened URL to
+`handleTikTokRedirect` first, which settles the pending share and returns
+`true` for TikTok's reply.
 
-## iOS Setup
+## Host setup (iOS)
 
-No additional setup is required for iOS. The plugin uses the built-in `UIActivityViewController` for sharing.
+- `Info.plist` `LSApplicationQueriesSchemes`: `instagram-stories`,
+  `tiktokopensdk`, `tiktoksharesdk`, `snssdk1180`, `snssdk1233`.
+- TikTok: `TikTokClientKey` in `Info.plist` and a `CFBundleURLSchemes` entry
+  with the same client key; the redirect universal link under the app's
+  associated domain.
+- `NSPhotoLibraryAddUsageDescription` (TikTok shares go through Photos).
 
-## Example
+## Layout and tests
 
-Here's a basic example of how to use the plugin:
-
-```javascript
-import { share } from '@inkibra/tauri-plugin-sharing';
-
-// Share some text and a URL
-try {
-  await share("Check out this cool app!", "https://example.com");
-  console.log("Content shared successfully");
-} catch (error) {
-  console.error("Failed to share content:", error);
-}
-```
-
-## Security
-
-This plugin follows Tauri's security recommendations and implements the following features:
-
-- Permission-based access to plugin functionality
-- Sandboxed execution on supported platforms
-
-For more details, check the `permissions` folder in the plugin's repository.
-
-## Contributing
-
-We welcome contributions to this plugin! Please feel free to submit issues and pull requests.
-
-## License
-
-This plugin is licensed under either of:
-
-- Apache License, Version 2.0
-- MIT license
-
-at your option.
-
-## Acknowledgments
-
-This plugin is maintained by the Inkibra team and the Tauri community.
+- `share-item.ts`: the sharing contract (`ShareItem`, the outcomes, the
+  destinations' shares), free of Tauri: the native shell's `toneTempo.share`
+  services speak it too (`recordless.tonetempo-app/apple/Sources/ShareService.swift`).
+- `index.ts`: the guest API; `index.test.ts` checks the IPC envelope.
+- `src/models.rs`: the wire types; `cargo test` round-trips the guest shapes.
+- `ios/SharingCore`: dependency-free decoding, type mapping, downloads and the
+  Instagram pasteboard shape; `bun run test:swift` on macOS.
+- `ios/Sources/tauri-plugin-sharing/NativeSharing.swift`: the share sheet,
+  Instagram Stories, TikTok and its redirect with UIKit, Photos and TikTok's
+  SDK, free of Tauri; the native shell compiles it (with `SharingCore`) into
+  its app.
+- `ios/Sources/tauri-plugin-sharing/SharingPlugin.swift`: the Tauri bridge
+  over `NativeSharing`.

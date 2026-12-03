@@ -1,27 +1,30 @@
 {
   "name": "@inkibra/observable-cache",
-  "version": "5.2.1",
+  "version": "5.4.2",
   "engines": {
-    "bun": "v1.3.0"
+    "bun": "v1.4.4"
   },
-  "description": "An observable cache",
+  "description": "Observable cache over Immutable.js maps and RxJS streams",
   "main": "./index.ts",
   "types": "./index.ts",
   "exports": {
     ".": "./index.ts"
   },
-  "license": "SEE LICENSE",
+  "license": "MIT",
   "scripts": {
-    "check:tsc": "tsc --noEmit",
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
     "clean": "rm -rf build"
   },
   "dependencies": {
     "@inkibra/error-base": "workspace:*",
+    "@inkibra/filters": "workspace:*",
     "@types/immutable": "^3.8.7",
     "@types/lodash.get": "^4.4.6",
     "@types/uuid": "^9.0.0",
     "immutable": "^4.2.4",
-    "internal-storage": "^0.1.2",
+    "internal-storage": "catalog:",
     "lodash.get": "^4.4.2",
     "rxjs": "^6.5.3",
     "typed-path": "^2.2.1",

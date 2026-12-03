@@ -295,34 +295,70 @@
       "type": "string",
       "oneOf": [
         {
-          "description": "Enables the ping command without any pre-configured scope.",
+          "description": "Enables the can_share_to command without any pre-configured scope.",
           "type": "string",
-          "const": "allow-ping",
-          "markdownDescription": "Enables the ping command without any pre-configured scope."
+          "const": "allow-can-share-to",
+          "markdownDescription": "Enables the can_share_to command without any pre-configured scope."
         },
         {
-          "description": "Denies the ping command without any pre-configured scope.",
+          "description": "Denies the can_share_to command without any pre-configured scope.",
           "type": "string",
-          "const": "deny-ping",
-          "markdownDescription": "Denies the ping command without any pre-configured scope."
+          "const": "deny-can-share-to",
+          "markdownDescription": "Denies the can_share_to command without any pre-configured scope."
         },
         {
-          "description": "Enables the share command without any pre-configured scope.",
+          "description": "Enables the handle_tiktok_redirect command without any pre-configured scope.",
           "type": "string",
-          "const": "allow-share",
-          "markdownDescription": "Enables the share command without any pre-configured scope."
+          "const": "allow-handle-tiktok-redirect",
+          "markdownDescription": "Enables the handle_tiktok_redirect command without any pre-configured scope."
         },
         {
-          "description": "Denies the share command without any pre-configured scope.",
+          "description": "Denies the handle_tiktok_redirect command without any pre-configured scope.",
           "type": "string",
-          "const": "deny-share",
-          "markdownDescription": "Denies the share command without any pre-configured scope."
+          "const": "deny-handle-tiktok-redirect",
+          "markdownDescription": "Denies the handle_tiktok_redirect command without any pre-configured scope."
         },
         {
-          "description": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-ping`\n- `allow-share`",
+          "description": "Enables the share_items command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-items",
+          "markdownDescription": "Enables the share_items command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_items command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-items",
+          "markdownDescription": "Denies the share_items command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_to_instagram_stories command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-to-instagram-stories",
+          "markdownDescription": "Enables the share_to_instagram_stories command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_to_instagram_stories command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-to-instagram-stories",
+          "markdownDescription": "Denies the share_to_instagram_stories command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the share_to_tiktok command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-share-to-tiktok",
+          "markdownDescription": "Enables the share_to_tiktok command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the share_to_tiktok command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-share-to-tiktok",
+          "markdownDescription": "Denies the share_to_tiktok command without any pre-configured scope."
+        },
+        {
+          "description": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-share-items`\n- `allow-can-share-to`\n- `allow-share-to-instagram-stories`\n- `allow-share-to-tiktok`\n- `allow-handle-tiktok-redirect`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-ping`\n- `allow-share`"
+          "markdownDescription": "Default permissions for the plugin\n#### This default permission set includes:\n\n- `allow-share-items`\n- `allow-can-share-to`\n- `allow-share-to-instagram-stories`\n- `allow-share-to-tiktok`\n- `allow-handle-tiktok-redirect`"
         }
       ]
     }

@@ -1,4 +1,4 @@
-import type { tags } from 'typia/lib';
+import type { tags } from 'typia/lib/module';
 
 export type CdnWorkerConfig = {
   cdnDomain: string & tags.Format<'hostname'>; // e.g. c.inkibra.com

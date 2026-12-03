@@ -1,0 +1,2206 @@
+{
+  "$defs": {
+    "AlarmOutcome": {
+      "description": "What an alarm firing (`__alarm`) answers, as the value of its result:\nwhether the handler ran and succeeded, and the alarm after it. celld's\nengine reads it to settle the firing.",
+      "properties": {
+        "alarm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AlarmSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fired": {
+          "type": "boolean"
+        },
+        "generation": {
+          "description": "The generation the firing ran (`_cf_ALARM.generation`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "joined": {
+          "description": "This firing found another still running and answered with its outcome.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "named": {
+          "description": "Spike 11: the named alarms this firing ran.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "retry": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "fired",
+        "ok",
+        "retry",
+        "alarm",
+        "generation"
+      ],
+      "type": "object"
+    },
+    "AlarmSnapshot": {
+      "description": "A cell's committed alarm, as celld's wake protocol identifies it: the\ndeadline (`null`: none armed), the writer epoch and installation sequence\nfrom `_cf_WAKE`, and the write position the commit reached. celld's core\narms, covers (wake entry) and fires the alarm from this.",
+      "properties": {
+        "at": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "epoch": {
+          "description": "`_cf_WAKE.epoch`: the ownership epoch that installed it, 16 hex digits.",
+          "type": "string"
+        },
+        "position": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "epoch",
+        "sequence",
+        "position",
+        "at"
+      ],
+      "type": "object"
+    },
+    "AssignPages": {
+      "description": "How a process reads a cell that is being paged in (docs/paging.md).",
+      "properties": {
+        "pageSize": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pagerPath": {
+          "description": "libcellpager as the sandbox sees it.",
+          "type": "string"
+        },
+        "socket": {
+          "description": "The node's page socket for the cell, as the sandbox sees it (in the\ncell's directory, so reachable only while the cell is opened: the\npager connects when the cell is registered).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "pagerPath",
+        "socket",
+        "pageSize"
+      ],
+      "type": "object"
+    },
+    "AssignStorage": {
+      "description": "A cell's storage for an activation (docs/cell-migrations.md): the head's\nversion, the graph of versions with their artifacts, and what the process\nis to do.",
+      "properties": {
+        "graph": {
+          "additionalProperties": {
+            "$ref": "#/$defs/StorageVersionRef"
+          },
+          "description": "Every version a cell may be at, with what it migrates from.",
+          "type": "object"
+        },
+        "head": {
+          "description": "The storage version of the environment's head, for this cell type.",
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/StorageMode"
+        },
+        "stepRows": {
+          "description": "Rows one housekeeping or migration step may touch (the node's\n`INKIBRA_CELL_STORAGE_STEP_ROWS`); the runner's default when absent.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "mode",
+        "head",
+        "graph"
+      ],
+      "type": "object"
+    },
+    "CellAttribution": {
+      "description": "Spike 10: the objects one cell alone keeps alive.",
+      "properties": {
+        "bytes": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "objects": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slot": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "slot",
+        "objects",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "CellRef": {
+      "description": "A cell instance: the exported cell's id and the instance key.",
+      "properties": {
+        "cell": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cell",
+        "key"
+      ],
+      "type": "object"
+    },
+    "CellStats": {
+      "description": "Spike 10: one cell's cost over the last second.",
+      "properties": {
+        "allocated": {
+          "format": "double",
+          "type": "number"
+        },
+        "cpuMs": {
+          "format": "double",
+          "type": "number"
+        },
+        "deliveries": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "queued": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "slot": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "throttled": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "slot",
+        "cpuMs",
+        "allocated",
+        "deliveries",
+        "queued",
+        "throttled"
+      ],
+      "type": "object"
+    },
+    "Chain": {
+      "description": "The call chain an invocation runs in (design v0.5: every RPC carries one).",
+      "properties": {
+        "caller": {
+          "description": "Spike 11: who makes this hop of the call (`manifest::Caller::wire`),\nset by the host that sends it, never by application code.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "deadline": {
+          "description": "Absolute deadline, ms since the epoch.",
+          "format": "double",
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "stack": {
+          "description": "`cell/key` of every invocation waiting in this chain, outermost first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "stack",
+        "deadline"
+      ],
+      "type": "object"
+    },
+    "DatabaseGrant": {
+      "description": "Spike 11: the cell's identity on one database its namespace grants (the\nhost's database socket; the host authenticates to the database itself).",
+      "properties": {
+        "database": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        },
+        "username": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password",
+        "database"
+      ],
+      "type": "object"
+    },
+    "ErrorCode": {
+      "description": "Why a call, fetch or output failed.",
+      "oneOf": [
+        {
+          "enum": [
+            "DEADLINE_EXCEEDED",
+            "NOT_FOUND",
+            "NOT_OWNER",
+            "UNAVAILABLE",
+            "UNKNOWN_OUTCOME"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "CALL_CYCLE",
+          "description": "A calls B calls A: refused at once rather than deadlocking.",
+          "type": "string"
+        },
+        {
+          "const": "OUTPUT_GATE",
+          "description": "The output gate refused the output (its writes did not become durable).",
+          "type": "string"
+        },
+        {
+          "const": "FENCED",
+          "description": "The cell (or its process) was fenced: its ownership is gone.",
+          "type": "string"
+        },
+        {
+          "const": "CAPABILITY",
+          "description": "The cell's namespace does not grant what it asked for.",
+          "type": "string"
+        },
+        {
+          "const": "APPLICATION",
+          "description": "The application threw, or an outbound connection failed.",
+          "type": "string"
+        },
+        {
+          "const": "OVERLOADED",
+          "description": "Spike 10: the callee has too many calls in flight.",
+          "type": "string"
+        },
+        {
+          "const": "STALE_EPOCH",
+          "description": "The answer came from an ownership epoch older than one the receiver\nhas already seen answer for that cell (a paused owner's late answer).\nThe receiver refused it; the caller retries.",
+          "type": "string"
+        },
+        {
+          "const": "MODULE_NOT_FOUND",
+          "description": "celld's deploy path: a module that does not resolve.",
+          "type": "string"
+        },
+        {
+          "const": "MIGRATION_REQUIRED",
+          "description": "The cell's storage could not be brought to its environment's head:\nit is not served until a release or a restore changes that\n(docs/cell-migrations.md).",
+          "type": "string"
+        },
+        {
+          "const": "NO_ENVIRONMENT",
+          "description": "The cell's key names no environment this fleet runs: never created,\nstopped, or deleted (docs/environments.md).",
+          "type": "string"
+        },
+        {
+          "const": "CELL_STOPPED",
+          "description": "An operator stopped this cell (`cell stop`): it does not run, on any\nnode, until it is started again. The message says why.",
+          "type": "string"
+        },
+        {
+          "const": "CELL_RETIRED",
+          "description": "An operator retired this cell (`cell retire`): it does not run, on\nany node, and its id is not given to a new cell. The message says\nwhy, and whether its data was removed.",
+          "type": "string"
+        }
+      ]
+    },
+    "FlagState": {
+      "description": "A feature flag's state in the environment's live values.",
+      "properties": {
+        "killed": {
+          "description": "The kill switch: off for everyone, whatever else is set.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "rollout": {
+          "description": "Share of subjects (cells, tenants) with the flag on, 0-100, by a consistent hash.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "targets": {
+          "description": "Subjects always on.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Forked": {
+      "description": "Spike 9: a process forked from the template.",
+      "properties": {
+        "epolls": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "forkedMs": {
+          "format": "double",
+          "type": "number"
+        },
+        "isolation": {
+          "$ref": "#/$defs/Isolation"
+        },
+        "slot": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "slot",
+        "forkedMs",
+        "epolls",
+        "isolation"
+      ],
+      "type": "object"
+    },
+    "HostEnvelope": {
+      "description": "A host message with the slot it is about (spike 9: in a process holding\nseveral cells, the executor's slot; absent for process-wide messages).",
+      "oneOf": [
+        {
+          "description": "Activate a cell in this process: open its database and run its factory.",
+          "properties": {
+            "cell": {
+              "type": "string"
+            },
+            "databases": {
+              "additionalProperties": {
+                "$ref": "#/$defs/DatabaseGrant"
+              },
+              "description": "Spike 11: the cell's identity on each database its namespace grants.",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "dbPath": {
+              "type": "string"
+            },
+            "env": {
+              "additionalProperties": true,
+              "description": "The deployment's bindings: configuration and secrets (`env` on a Durable Object).",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "epoch": {
+              "description": "The ownership epoch the activation runs under.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "guardPath": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "objectStores": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ResolvedObjectStore"
+              },
+              "description": "Spike 11: the object stores its namespace grants, resolved.",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "pages": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssignPages"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The cell is being paged in (docs/paging.md): its database file\nhas holes, and the process reads it through the pager, which asks\nthe node for each page it has not seen."
+            },
+            "release": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ReleaseRef"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Spike 11: the release the activation runs under."
+            },
+            "scope": {
+              "description": "celld's scope (`cell:key`) the activation runs under.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "seed": {
+              "description": "A never-stored cell of a forked environment: the file (in the\ncell's directory) holding its tables as the checkpoint has them.\nThey become the cell's database before anything else runs.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "storage": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/AssignStorage"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The cell's storage, when its type declares one."
+            },
+            "storageMiB": {
+              "description": "Spike 13: the namespace's per-cell storage quota, in MiB.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "t": {
+              "const": "assign",
+              "type": "string"
+            },
+            "vecPath": {
+              "description": "sqlite-vec (libcellvec), for a cell type that asks for it\n(`CellOptions.sqliteVec`): loaded on the connection before the\nguard, which then allows `vec0`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "t",
+            "cell",
+            "key",
+            "dbPath",
+            "guardPath"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cell's directory is detached again (the database stays open).",
+          "properties": {
+            "t": {
+              "const": "revoked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Run a method of the cell.",
+          "properties": {
+            "args": {
+              "items": true,
+              "type": "array"
+            },
+            "chain": {
+              "$ref": "#/$defs/Chain"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "method": {
+              "type": "string"
+            },
+            "t": {
+              "const": "invoke",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "method",
+            "args",
+            "chain"
+          ],
+          "type": "object"
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "response": {
+                  "$ref": "#/$defs/WireResponse"
+                },
+                "stream": {
+                  "description": "The body follows as `fetch-chunk` messages and a `fetch-end`, as\nit arrives (`response.body` is empty): a request that asked to\nstream it (`stream`).",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ok",
+                "response"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/WireError"
+                },
+                "ok": {
+                  "const": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ok",
+                "error"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "A fetch's outcome.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "fetch-result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "value": {
+                  "default": null
+                }
+              },
+              "required": [
+                "ok"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/WireError"
+                },
+                "ok": {
+                  "const": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ok",
+                "error"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "A call's outcome.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "call-result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "value": {
+                  "default": null
+                }
+              },
+              "required": [
+                "ok"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/WireError"
+                },
+                "ok": {
+                  "const": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ok",
+                "error"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "A container operation's outcome.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "container-result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 8: a socket request's outcome (`sid` once opened).",
+          "properties": {
+            "error": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WireError"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "sid": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "t": {
+              "const": "socket-result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "ok"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 8: bytes the peer sent (base64).",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "sid": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "socket-data",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "sid",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 8: the end of the connection (`error: null` for a clean end).",
+          "properties": {
+            "error": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-nullable": true
+            },
+            "sid": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "socket-end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "sid"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Part of a streamed fetch's body (base64), in order.",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "fetch-chunk",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The end of a streamed fetch's body (`error: null` for a clean end).",
+          "properties": {
+            "error": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-nullable": true
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "fetch-end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 9: the cell was fenced: close its connection and forget it.",
+          "properties": {
+            "t": {
+              "const": "drop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 10: limit the cell's deliveries to `cap` of each second (`null`: lift it).",
+          "properties": {
+            "cap": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "t": {
+              "const": "throttle",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "cap"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 10: collect garbage and report at once.",
+          "properties": {
+            "t": {
+              "const": "gc",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 10: what each cell alone keeps alive (a heap snapshot).",
+          "properties": {
+            "t": {
+              "const": "attribute",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 11: the cell's write position now (a database session's bytes arrived).",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "ticket",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 11: the environment's live values changed (flags, settings): process-wide.",
+          "properties": {
+            "live": {
+              "$ref": "#/$defs/LiveValues"
+            },
+            "t": {
+              "const": "live",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "live"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The app process: a frame a cell sent on a WebSocket this process holds.",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/SocketFrame"
+            },
+            "socket": {
+              "type": "string"
+            },
+            "t": {
+              "const": "ws-out",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "socket",
+            "frame"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What the app process is given (docs/environments.md, \"The app's\nenv\"): the deployment's configuration and the secrets its release\ndeclares for it, as values; the databases it may use (its identity\non the host's database socket); its object stores. Sent before the\napplication is imported, and again when the environment's secrets\nchange.",
+          "properties": {
+            "databaseSocket": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "databases": {
+              "additionalProperties": {
+                "$ref": "#/$defs/DatabaseGrant"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "env": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "objectStores": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ResolvedObjectStore"
+              },
+              "default": {},
+              "type": "object"
+            },
+            "socketHolder": {
+              "description": "What names this process as the holder of a client's WebSocket\n(its node's internal address and its environment): the start of\neach socket's handle.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "t": {
+              "const": "app-env",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "env"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "slot": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "Isolation": {
+      "description": "Spike 9: how a forked process was isolated.",
+      "properties": {
+        "abi": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "net": {
+          "type": "boolean"
+        },
+        "scoped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "abi",
+        "net",
+        "scoped"
+      ],
+      "type": "object"
+    },
+    "LiveValues": {
+      "description": "Spike 11: the environment's live values (flags and settings).",
+      "properties": {
+        "flags": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FlagState"
+          },
+          "type": "object"
+        },
+        "settings": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SettingState"
+          },
+          "type": "object"
+        },
+        "version": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version",
+        "flags",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "ProcessEnvelope": {
+      "description": "A process message with the slot it is about (see [`HostEnvelope`]).",
+      "oneOf": [
+        {
+          "description": "The process has started; the first message it sends.",
+          "properties": {
+            "bun": {
+              "type": "string"
+            },
+            "forked": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Forked"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Spike 9: forked from the template (`template.ts`)."
+            },
+            "importMs": {
+              "format": "double",
+              "type": "number"
+            },
+            "pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "protocol": {
+              "description": "The protocol version the process speaks (absent: version 1).",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "t": {
+              "const": "ready",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "pid",
+            "bun",
+            "importMs"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cell's database is open.",
+          "properties": {
+            "cell": {
+              "type": "string"
+            },
+            "journalMode": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "sqlite": {
+              "type": "string"
+            },
+            "t": {
+              "const": "opened",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "cell",
+            "key",
+            "journalMode",
+            "sqlite"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cell's factory ran: it serves calls. After a catch-up\n(`StorageMode::CatchUp`) the factory did not run, and `storage` says\nhow the catch-up went.",
+          "properties": {
+            "baseline": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "factoryMs": {
+              "format": "double",
+              "type": "number"
+            },
+            "storage": true,
+            "t": {
+              "const": "active",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "factoryMs",
+            "baseline"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cell's alarm changed (committed): celld's core arms or disarms it.",
+          "properties": {
+            "alarm": {
+              "$ref": "#/$defs/AlarmSnapshot"
+            },
+            "t": {
+              "const": "alarm",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "alarm"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An outbound HTTP request; it leaves once the gate releases it.",
+          "properties": {
+            "chain": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Chain"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "x-nullable": true
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "node": {
+              "description": "A request to something the node itself provides (`images`): it\nleaves the node for nowhere, so no gate holds it.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "open": {
+              "default": false,
+              "description": "The cell sends the request itself, with its runtime's own client\nover a connection the host carries: this asks leave to. The host\nchecks and gates it as a request it would send, records it, and\nanswers (status 0) with the headers the request is to carry\n(`x-cell-release`, `x-cell-executor`, `x-cell-node`) and, where\nthe operator routes the URL elsewhere, where (`x-cell-rewritten`).",
+              "type": "boolean"
+            },
+            "request": {
+              "$ref": "#/$defs/WireRequest"
+            },
+            "service": {
+              "description": "Spike 11: a request to another deployment's app process (`service().fetch`).",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "stream": {
+              "description": "The response's body streams back as it arrives (`fetch-chunk`,\n`fetch-end`), where the host can: an app process's request to\nanother deployment's app on this fleet (an event stream, a long\ndownload). Otherwise it comes whole, as without.",
+              "type": "boolean"
+            },
+            "t": {
+              "const": "fetch",
+              "type": "string"
+            },
+            "t0": {
+              "format": "double",
+              "type": "number"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            },
+            "upload": {
+              "description": "The request's body follows (`body` is null), as the process\nreads it: `fetch-body` messages and a `fetch-body-end`, in order.\nWhere the host can (`stream`'s requests), the target reads it as\nit arrives; otherwise the host gathers it whole first.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "ticket",
+            "request",
+            "t0"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A call to another cell (or, spike 11, another deployment's cell).",
+          "properties": {
+            "args": {
+              "items": true,
+              "type": "array"
+            },
+            "chain": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Chain"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "deadlineMs": {
+              "format": "double",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "method": {
+              "type": "string"
+            },
+            "service": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "t": {
+              "const": "call",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/$defs/CellRef"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "target",
+            "method",
+            "args",
+            "ticket",
+            "chain"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cell's container (`ctx.container`): `op` is `status`, `start`,\n`monitor`, `destroy`, `signal`, `inactivity` or `fetch` (a request\nto one of its ports). What changes it or reaches it is an output\nthe gate releases.",
+          "properties": {
+            "args": {
+              "default": null
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "op": {
+              "type": "string"
+            },
+            "t": {
+              "const": "container",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "op",
+            "ticket"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 8: open an outbound TCP connection (`connect()`); an output the gate releases.\nThe bytes are the cell's: TLS, when it asks for it, is made in its\nprocess over this connection.\n`websocket`: it carries a WebSocket (the cell speaks the protocol):\nwhile it is open the cell's environment does not rest, and a\nnamespace may hold a release for it (`sockets.onRelease`).",
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "container": {
+              "description": "A port of the cell's own container (`getTcpPort(port).connect()`,\nand a WebSocket to it): the node dials the container, and\n`address` only names the connection.",
+              "format": "uint16",
+              "maximum": 65535,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "direct": {
+              "default": false,
+              "description": "The cell's runtime connects itself, to a socket the host makes\nfor this connection beside the channel (`direct-<sid>.sock`):\nthe bytes do not cross the channel. Each batch it writes is\ngated on the cell's write position when it arrived.",
+              "type": "boolean"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "socket-open",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            },
+            "websocket": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "address",
+            "ticket"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 8: a write to a socket (base64); every write is an output the gate releases, in order.",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sid": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "socket-write",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "sid",
+            "data",
+            "ticket"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 8: the application closed a socket.",
+          "properties": {
+            "sid": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "socket-close",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "sid"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Part of an `upload` fetch's request body (base64), in order.",
+          "properties": {
+            "data": {
+              "type": "string"
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "fetch-body",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "data"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The end of an `upload` fetch's request body (`error: null`: it ended\nwhole; otherwise the target's request fails with it).",
+          "properties": {
+            "error": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-nullable": true
+            },
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "fetch-body-end",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "id"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A cell sends on a client's WebSocket that an app process holds\n(docs/environments.md, \"WebSockets\"): an output the gate releases,\nin the order the cell sent them.",
+          "properties": {
+            "frame": {
+              "$ref": "#/$defs/SocketFrame"
+            },
+            "socket": {
+              "type": "string"
+            },
+            "t": {
+              "const": "ws-send",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "socket",
+            "frame",
+            "ticket"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The app process: how many client WebSockets it holds now.",
+          "properties": {
+            "open": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "ws-count",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "An invocation's streamed output; every frame passes the gate.",
+          "properties": {
+            "data": true,
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "seq": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "frame",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "seq",
+            "data",
+            "ticket"
+          ],
+          "type": "object"
+        },
+        {
+          "anyOf": [
+            {
+              "properties": {
+                "ok": {
+                  "const": true,
+                  "type": "boolean"
+                },
+                "value": {
+                  "default": null
+                }
+              },
+              "required": [
+                "ok"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/WireError"
+                },
+                "ok": {
+                  "const": false,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ok",
+                "error"
+              ],
+              "type": "object"
+            }
+          ],
+          "description": "An invocation's result; it passes the gate.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "result",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "ticket"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 9: the cell's connection is closed and the process holds nothing of it.",
+          "properties": {
+            "closed": {
+              "type": "boolean"
+            },
+            "t": {
+              "const": "dropped",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "closed"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "The cell's activation threw (its database could not be opened, its\nfactory failed, a page of it could not be fetched): the start fails\nnow, with the reason, where it used to wait out its deadline.",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "t": {
+              "const": "failed",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "error"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 10: each cell's cost over the last second (the host's sharing policy).",
+          "properties": {
+            "at": {
+              "format": "double",
+              "type": "number"
+            },
+            "cells": {
+              "items": {
+                "$ref": "#/$defs/CellStats"
+              },
+              "type": "array"
+            },
+            "gc": {
+              "description": "Reported right after a full collection the host asked for.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "heap": {
+              "format": "double",
+              "type": "number"
+            },
+            "t": {
+              "const": "stats",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "at",
+            "heap",
+            "cells"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 10: the objects each cell alone keeps alive, most first.",
+          "properties": {
+            "at": {
+              "format": "double",
+              "type": "number"
+            },
+            "cells": {
+              "items": {
+                "$ref": "#/$defs/CellAttribution"
+              },
+              "type": "array"
+            },
+            "ms": {
+              "format": "double",
+              "type": "number"
+            },
+            "nodes": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "attribution",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "at",
+            "ms",
+            "nodes",
+            "cells"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Spike 11: the answer to `ticket`: the cell's write position.",
+          "properties": {
+            "id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "ticket-result",
+              "type": "string"
+            },
+            "ticket": {
+              "$ref": "#/$defs/Ticket"
+            }
+          },
+          "required": [
+            "t",
+            "id",
+            "ticket"
+          ],
+          "type": "object"
+        }
+      ],
+      "properties": {
+        "slot": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "ReleaseRef": {
+      "description": "Spike 11: the release an activation runs under.",
+      "properties": {
+        "deployment": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "deployment",
+        "environment"
+      ],
+      "type": "object"
+    },
+    "ResolvedObjectStore": {
+      "description": "Spike 11: an object store the cell's namespace grants, resolved.",
+      "properties": {
+        "accessKeyId": {
+          "description": "Only for a store that exposes its keys (`exposeCredentials`): the\nnode keeps them otherwise, and does the store's operations itself.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bucket": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string"
+        },
+        "secretAccessKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "endpoint",
+        "bucket",
+        "region"
+      ],
+      "type": "object"
+    },
+    "SettingRollout": {
+      "description": "A setting's new value for a share of subjects.",
+      "properties": {
+        "percent": {
+          "format": "double",
+          "type": "number"
+        },
+        "value": true
+      },
+      "required": [
+        "percent",
+        "value"
+      ],
+      "type": "object"
+    },
+    "SettingState": {
+      "description": "A setting's state in the environment's live values.",
+      "properties": {
+        "rollout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingRollout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A new value for a share of subjects, by the same consistent hash as flags."
+        },
+        "value": {
+          "description": "The value for everyone outside a rollout."
+        }
+      },
+      "type": "object"
+    },
+    "SocketFrame": {
+      "description": "A frame on a client's WebSocket: `text`, `binary` (base64 in `data`) or\n`close` (its code, and the reason in `data`).",
+      "properties": {
+        "code": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "data": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "StorageMode": {
+      "oneOf": [
+        {
+          "const": "serve",
+          "description": "Run the cell: create its database when it was never stored, refuse it\nwhen it is not at the head, then run its factory and its housekeeping.",
+          "type": "string"
+        },
+        {
+          "const": "catch-up",
+          "description": "Move the cell to the head (settle each old version's housekeeping,\nrun each migration) and answer; the factory does not run.",
+          "type": "string"
+        }
+      ]
+    },
+    "StorageVersionRef": {
+      "properties": {
+        "artifact": {
+          "description": "The version's storage artifact, as the process sees it (a path); empty when it has none.",
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "from": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "hash": {
+          "description": "The artifact's identity (its SHA-256): what a migration in progress is tied to.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact",
+        "hash",
+        "from"
+      ],
+      "type": "object"
+    },
+    "TemplateReport": {
+      "description": "What the fork template (`template.ts`) reports on its standard output:\nthat it is ready, and each child it forked.",
+      "oneOf": [
+        {
+          "additionalProperties": true,
+          "properties": {
+            "pid": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "t": {
+              "const": "template-ready",
+              "type": "string"
+            },
+            "threads": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "t",
+            "pid",
+            "threads"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "ms": {
+              "format": "double",
+              "type": "number"
+            },
+            "slot": {
+              "type": "string"
+            },
+            "t": {
+              "const": "forked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "t",
+            "slot",
+            "ms"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "Ticket": {
+      "description": "What an output depends on, as the process reports it: its write-position\nfingerprint (`null` when no database is open yet), the fingerprint when\nthe invocation that produced it started, its call chain, and whether that\ninvocation's own statements wrote (with interleaving the fingerprint also\nmoves for other invocations' writes, so only this tells a writer from a\nreader; `null` outside an invocation).",
+      "properties": {
+        "chain": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "fingerprint": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "start": {
+          "format": "int64",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "wrote": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "fingerprint"
+      ],
+      "type": "object"
+    },
+    "WireError": {
+      "description": "A failure crossing the boundary.",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "WireRequest": {
+      "description": "An HTTP request crossing the boundary (an outbound fetch).",
+      "properties": {
+        "body": {
+          "description": "base64",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headers": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "method": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "method",
+        "headers",
+        "body"
+      ],
+      "type": "object"
+    },
+    "WireResponse": {
+      "description": "An HTTP response crossing the boundary.",
+      "properties": {
+        "body": {
+          "description": "base64",
+          "type": "string"
+        },
+        "headers": {
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "status": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "status",
+        "headers",
+        "body"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The whole protocol, for the generated schema.",
+  "properties": {
+    "alarm_outcome": {
+      "$ref": "#/$defs/AlarmOutcome"
+    },
+    "host": {
+      "$ref": "#/$defs/HostEnvelope"
+    },
+    "process": {
+      "$ref": "#/$defs/ProcessEnvelope"
+    },
+    "template": {
+      "$ref": "#/$defs/TemplateReport"
+    }
+  },
+  "required": [
+    "host",
+    "process",
+    "template",
+    "alarm_outcome"
+  ],
+  "title": "Protocol",
+  "type": "object",
+  "x-protocol-version": 2
+}

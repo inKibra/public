@@ -44,6 +44,47 @@ export type EventStreamHandlerFunction<
   unknown
 >;
 
+export type EventStreamRunContext<TRun> = {
+  run: TRun;
+};
+
+export type EventStreamExecuteContext<
+  R extends AnyEventStreamRoute,
+  TRun = never,
+> = EventStreamRouteContextType<R> &
+  ([TRun] extends [never]
+    ? Record<string, never>
+    : EventStreamRunContext<TRun>);
+
+export type EventStreamHandlerContext<
+  R extends AnyEventStreamRoute,
+  TRun = never,
+> = EventStreamRouteContextResultType<R> &
+  ([TRun] extends [never]
+    ? Record<string, never>
+    : EventStreamRunContext<TRun>);
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function hasRunContext(
+  value: unknown,
+): value is EventStreamRunContext<unknown> {
+  return isObjectRecord(value) && 'run' in value;
+}
+
+function appendRunContext<THandlerContext>(
+  ctxResult: Record<string, unknown>,
+  ctx: unknown,
+): THandlerContext {
+  if (hasRunContext(ctx) && !Object.hasOwn(ctxResult, 'run')) {
+    ctxResult.run = ctx.run;
+  }
+
+  return ctxResult as THandlerContext;
+}
+
 /**
  * Handler configuration.
  */
@@ -99,45 +140,51 @@ export function createEventStreamHandler<
     route: config.route,
     execute: async function* (args, ctx, channelFactory) {
       const routeContextCodec = config.route.contextCodec as
-        | Record<string, AnyContextCodec>
-        | undefined;
+        Record<string, AnyContextCodec> | undefined;
 
-      let ctxResult = {} as THandlerContext;
-
-      if (routeContextCodec) {
-        const rawCtx = (ctx ?? {}) as Record<string, unknown>;
-        const decodeWarningsByCodec = (
-          ctx as
-            | {
-                [CONTEXT_DECODE_WARNINGS_SYMBOL]?: Record<
-                  string,
-                  readonly ContextDecodeWarning[]
-                >;
-              }
-            | undefined
-        )?.[CONTEXT_DECODE_WARNINGS_SYMBOL];
-
-        const ctxResultEntries = await Promise.all(
-          Object.entries(routeContextCodec).map(async ([key, codec]) => {
-            const result = await resolveContextResult(
-              codec as ContextCodec<
-                string,
-                StorageScope,
-                unknown,
-                unknown,
-                unknown
-              >,
-              {
-                value: rawCtx[key],
-                decodeWarnings: decodeWarningsByCodec?.[key],
-              },
-            );
-            return [key, result] as const;
-          }),
+      if (!routeContextCodec) {
+        return yield* config.handler(
+          args,
+          appendRunContext<THandlerContext>({}, ctx),
+          channelFactory,
         );
-
-        ctxResult = Object.fromEntries(ctxResultEntries) as THandlerContext;
       }
+
+      const rawCtx = (ctx ?? {}) as Record<string, unknown>;
+      const decodeWarningsByCodec = (
+        ctx as
+          | {
+              [CONTEXT_DECODE_WARNINGS_SYMBOL]?: Record<
+                string,
+                readonly ContextDecodeWarning[]
+              >;
+            }
+          | undefined
+      )?.[CONTEXT_DECODE_WARNINGS_SYMBOL];
+
+      const ctxResultEntries = await Promise.all(
+        Object.entries(routeContextCodec).map(async ([key, codec]) => {
+          const result = await resolveContextResult(
+            codec as ContextCodec<
+              string,
+              StorageScope,
+              unknown,
+              unknown,
+              unknown
+            >,
+            {
+              value: rawCtx[key],
+              decodeWarnings: decodeWarningsByCodec?.[key],
+            },
+          );
+          return [key, result] as const;
+        }),
+      );
+
+      const ctxResult = appendRunContext<THandlerContext>(
+        Object.fromEntries(ctxResultEntries),
+        ctx,
+      );
 
       return yield* config.handler(args, ctxResult, channelFactory);
     },
@@ -151,7 +198,7 @@ export function createEventStreamHandler<
 /**
  * Any EventStream handler (for generic constraints)
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for generic route constraints
+// eslint-disable-next-line typescript/no-explicit-any -- Required for generic route constraints
 export type AnyEventStreamHandler = EventStreamHandler<
   AnyEventStreamRoute,
   any,
@@ -161,21 +208,13 @@ export type AnyEventStreamHandler = EventStreamHandler<
 /**
  * Extract route type from a handler
  */
-export type HandlerRoute<H> = H extends EventStreamHandler<
-  infer R,
-  unknown,
-  unknown
->
-  ? R
-  : never;
+export type HandlerRoute<H> =
+  H extends EventStreamHandler<infer R, unknown, unknown> ? R : never;
 
 /**
  * Extract handler-facing context type from a handler
  */
-export type HandlerContext<H> = H extends EventStreamHandler<
-  AnyEventStreamRoute,
-  unknown,
-  infer C
->
-  ? C
-  : never;
+export type HandlerContext<H> =
+  H extends EventStreamHandler<AnyEventStreamRoute, unknown, infer C>
+    ? C
+    : never;

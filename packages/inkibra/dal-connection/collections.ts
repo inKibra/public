@@ -3,8 +3,10 @@ import { err, ok } from 'neverthrow';
 import type { DbResult } from './db-result';
 import type {
   CollectionSchema,
+  DALConfigForDriver,
   Driver,
   EnsureCollectionOptions,
+  FindOptions,
   IndexConfig,
   TypedObjectBase,
 } from './driver';
@@ -12,27 +14,12 @@ import type {
 /**
  * DAL configuration for a specific type within a collection
  */
-export type DALConfig<TModel extends TypedObjectBase> = {
-  type: TModel['type'];
-  version?: TModel['version'];
-  valueIndexes?: string[];
-  arrayIndexes?: string[];
-  partitions?: Array<{
-    name: string;
-    valueField: keyof TModel & string;
-  }>;
-  discriminator: (data: unknown) => data is TModel;
-};
+export type DALConfig<TModel extends TypedObjectBase> =
+  DALConfigForDriver<TModel> & {
+    discriminator: (data: unknown) => data is TModel;
+  };
 
-type AnyDALConfig = {
-  type: string;
-  version?: number;
-  valueIndexes?: string[];
-  arrayIndexes?: string[];
-  partitions?: Array<{
-    name: string;
-    valueField: string;
-  }>;
+type AnyDALConfig = DALConfigForDriver & {
   discriminator: (data: unknown) => boolean;
 };
 
@@ -78,6 +65,7 @@ export class Collection {
         type: dal.type,
         version: dal.version,
         valueIndexes: dal.valueIndexes,
+        numericIndexes: dal.numericIndexes,
         arrayIndexes: dal.arrayIndexes,
         partitions: dal.partitions,
       })),
@@ -90,7 +78,6 @@ export class Collection {
         for (const field of dal.valueIndexes) {
           this.schema.indexes?.push({
             fields: [field],
-            composite: false,
           });
         }
       }
@@ -100,7 +87,6 @@ export class Collection {
         for (const field of dal.arrayIndexes) {
           this.schema.indexes?.push({
             fields: [field],
-            composite: false,
           });
         }
       }
@@ -127,7 +113,7 @@ export class Collection {
       await this.driver.ensureIndex(
         logger,
         this.schema.name,
-        { fields: ['type'], composite: false },
+        { fields: ['type'] },
         type,
       );
 
@@ -135,7 +121,7 @@ export class Collection {
         await this.driver.ensureIndex(
           logger,
           this.schema.name,
-          { fields: ['version'], composite: false },
+          { fields: ['version'] },
           type,
         );
       }
@@ -146,7 +132,7 @@ export class Collection {
           await this.driver.ensureIndex(
             logger,
             this.schema.name,
-            { fields: [field], composite: false },
+            { fields: [field] },
             type,
           );
         }
@@ -209,11 +195,7 @@ export class Collection {
     partitionValue: string,
     options?: {
       types?: string[];
-      limit?: number;
-      orderBy?: {
-        field: keyof T | 'created' | 'modified';
-        direction: 'ASC' | 'DESC';
-      };
+      orderBy?: FindOptions<T>['orderBy'];
     },
   ): Promise<DbResult<TypedObjectBase[]>> {
     logger = logger.child({
@@ -267,8 +249,7 @@ export class Collection {
 /**
  * Create and initialize a collection
  *
- * For Postgres/Drizzle: builds a pgTable schema object dynamically from metadata
- * For Couchbase: calls ensureCollection and per-DAL indexing
+ * For PostgreSQL/Drizzle: builds a pgTable schema object dynamically from metadata.
  */
 export async function createCollection(
   logger: Logger,

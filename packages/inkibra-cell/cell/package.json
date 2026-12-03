@@ -1,0 +1,24 @@
+{
+  "name": "@inkibra-cell/cell",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "The native Bun Cell API: cell(), ctx.sqlite, named alarms, the loader, namespaces, services, databases.",
+  "exports": {
+    ".": "./index.ts",
+    "./storage": "./storage.ts",
+    "./cell": "./cell.ts",
+    "./sql-storage": "./sql-storage.ts"
+  },
+  "scripts": {
+    "test": "bun test",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}

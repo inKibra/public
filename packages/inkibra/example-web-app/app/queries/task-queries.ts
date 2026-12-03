@@ -6,7 +6,13 @@
  * which bind actual handlers at runtime.
  */
 
-import { createMutation, createQuery, type Selection } from '@inkibra/router';
+import {
+  createMutation,
+  createQuery,
+  Operators,
+  type RouteContextType,
+  type Selection,
+} from '@inkibra/router';
 import {
   createTaskRoute,
   deleteTaskRoute,
@@ -15,55 +21,13 @@ import {
   listTasksRoute,
   updateTaskRoute,
 } from '../../api/routes/tasks';
-import type { SessionData, Task } from '../../shared/types';
+import type { Task } from '../../shared/types';
 
 // ============================================================================
 // Shared Types
 // ============================================================================
 
-export type TasksQueryContext = {
-  session: SessionData | null;
-};
-
-// Type guard for Task entity
-function isTaskEntity(value: unknown): value is Task {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    'id' in value &&
-    'boardId' in value &&
-    'title' in value &&
-    'status' in value &&
-    'priority' in value &&
-    'position' in value &&
-    'createdAt' in value &&
-    'updatedAt' in value
-  );
-}
-
-function getOkValue<T>(value: unknown): T | null {
-  if (!value || typeof value !== 'object') {
-    return null;
-  }
-
-  const outer = value as {
-    type?: unknown;
-    value?: {
-      type?: unknown;
-      value?: unknown;
-    };
-  };
-
-  if (outer.type !== 'Ok') {
-    return null;
-  }
-
-  if (outer.value?.type !== 'Ok') {
-    return null;
-  }
-
-  return (outer.value.value as T) ?? null;
-}
+export type TasksQueryContext = RouteContextType<typeof listTasksRoute>;
 
 // ============================================================================
 // Task Query - fetch tasks for a board
@@ -100,16 +64,21 @@ export const tasksQuery = createQuery({
         },
         ctx,
       ],
+      projection: 'entity-list',
       select: {
-        type: 'Task',
+        type: 'Task' as const,
         filter: {
-          boardId: { op: 'eq', value: args.boardId },
-          ...(args.listId && { listId: { op: 'eq', value: args.listId } }),
-          ...(args.status && { status: { op: 'eq', value: args.status } }),
+          boardId: { operator: Operators.EQUAL, value: args.boardId },
+          ...(args.listId && {
+            listId: { operator: Operators.EQUAL, value: args.listId },
+          }),
+          ...(args.status && {
+            status: { operator: Operators.EQUAL, value: args.status },
+          }),
         },
         sort: 'desc',
         sortKey: 'updatedAt',
-      } as Selection,
+      },
     },
   }),
 
@@ -118,9 +87,8 @@ export const tasksQuery = createQuery({
     refetchOnFocus: true,
   },
 
-  reduce: (results) => {
-    return getOkValue<Task[]>(results.listTasks) ?? [];
-  },
+  reduce: (results) =>
+    results.listTasks.type === 'Ok' ? results.listTasks.value : [],
 });
 
 // ============================================================================
@@ -152,12 +120,13 @@ export const activityQuery = createQuery({
         },
         ctx,
       ],
+      projection: 'entity-list',
       select: {
-        type: 'Task',
+        type: 'Task' as const,
         sort: 'desc',
         sortKey: 'updatedAt',
         limit: args.limit ?? 10,
-      } as Selection,
+      },
     },
   }),
 
@@ -166,9 +135,8 @@ export const activityQuery = createQuery({
     refetchOnFocus: true,
   },
 
-  reduce: (results) => {
-    return getOkValue<Task[]>(results.listAllTasks) ?? [];
-  },
+  reduce: (results) =>
+    results.listAllTasks.type === 'Ok' ? results.listAllTasks.value : [],
 });
 
 // ============================================================================
@@ -202,7 +170,7 @@ export const getTaskQuery = createQuery({
       ],
       select: {
         type: 'Task',
-        filter: { id: { op: 'eq', value: args.taskId } },
+        filter: { id: { operator: Operators.EQUAL, value: args.taskId } },
       } satisfies Selection,
     },
   }),
@@ -212,9 +180,8 @@ export const getTaskQuery = createQuery({
     refetchOnFocus: false,
   },
 
-  reduce: (results) => {
-    return getOkValue<Task>(results.getTask);
-  },
+  reduce: (results) =>
+    results.getTask.type === 'Ok' ? results.getTask.value : null,
 });
 
 // ============================================================================
@@ -258,9 +225,9 @@ export const createTaskMutation = createMutation({
           // List-scoped selection (for list outlet)
           type: 'Task',
           filter: {
-            boardId: { op: 'eq', value: args.boardId },
+            boardId: { operator: Operators.EQUAL, value: args.boardId },
             ...(args.data.listId && {
-              listId: { op: 'eq', value: args.data.listId },
+              listId: { operator: Operators.EQUAL, value: args.data.listId },
             }),
           },
           sort: 'desc',
@@ -278,9 +245,9 @@ export const createTaskMutation = createMutation({
   }),
 
   // Optimistic update - create a temporary task
-  optimistic: (args: CreateTaskArgs) => ({
+  optimistic: (args: CreateTaskArgs): Task => ({
     type: 'Task',
-    id: `temp-${Date.now()}`,
+    id: `temp-${crypto.randomUUID()}`,
     boardId: args.boardId,
     listId: args.data.listId,
     title: args.data.title,
@@ -329,31 +296,15 @@ export const updateTaskMutation = createMutation({
         },
         ctx,
       ],
-      select: { type: 'Task', id: args.taskId } as Selection,
+      select: { type: 'Task', id: args.taskId } satisfies Selection,
     },
   }),
 
   // Optimistic update - merge new data with existing
-  optimistic: (args: UpdateTaskArgs, current: unknown) => {
-    const base: Task = isTaskEntity(current)
-      ? current
-      : {
-          type: 'Task',
-          id: args.taskId,
-          boardId: '',
-          listId: undefined,
-          title: '',
-          description: '',
-          status: 'todo',
-          priority: 'medium',
-          position: 0,
-          createdBy: '',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        };
-
+  optimistic: (args: UpdateTaskArgs, current) => {
+    if (!current) return undefined;
     return {
-      ...base,
+      ...current,
       ...args.data,
       updatedAt: new Date().toISOString(),
     };

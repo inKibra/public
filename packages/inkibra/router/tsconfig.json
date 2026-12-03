@@ -1,7 +1,22 @@
 {
   "extends": "../../../tsconfig.json",
   "compilerOptions": {
-      "outDir": "build",
-      "jsx": "react-jsx"
-  }
+    "outDir": "build",
+    "jsx": "react-jsx"
+  },
+  // type-macros/*.type-macros.ts is a macro TEMPLATE read as text by
+  // build-pack/plugins/type-macros.ts, never compiled as standalone
+  // TypeScript -- see packages/inkibra/recordless.ai-construct/tsconfig.json for the
+  // full rationale (same exclude, same reason, all 3 `.type-macros.ts`
+  // packages).
+  // The NSH binding's components (nsh/**/*.tsx) compile against NSH's types
+  // (its test app's `nsh check`), not React's; its test app's logic (.ts)
+  // is checked here.
+  "exclude": [
+    "nsh/**/*.tsx",
+    "nsh/**/.nsh",
+    "**/*.type-macros.ts",
+    "__tests__/fixtures/public-routes/materialized-*.ts",
+    "__tests__/fixtures/public-routes/materialized-*.tsx"
+  ]
 }

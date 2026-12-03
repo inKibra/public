@@ -5,7 +5,11 @@
  * Communicates with parent chrome via postMessage.
  */
 
-import { importModuleByFileId, manifest } from 'virtual:storybook';
+import {
+  importModuleByFilePath,
+  manifest,
+  storybookConfig,
+} from 'virtual:storybook';
 import { Agentation } from 'agentation';
 import {
   type ReactNode,
@@ -13,9 +17,12 @@ import {
   useCallback,
   useEffect,
   useState,
+  useRef,
+  useMemo,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import type { StorybookGlobals } from '../config';
 import type {
   StoryProps,
   StoryRecord,
@@ -47,32 +54,26 @@ function findStoryRecord(storyId: string): StoryRecord | undefined {
 async function loadStoryVariant(
   record: StoryRecord,
 ): Promise<StoryVariant | null> {
-  const importFn = importModuleByFileId[record.fileId];
+  const importFn = importModuleByFilePath[record.filePath];
   if (!importFn) {
-    throw new Error(`No import function for fileId: ${record.fileId}`);
+    throw new Error(`No import function for story file: ${record.filePath}`);
   }
 
   const mod = await importFn();
   if (typeof mod !== 'object' || mod === null) {
-    throw new Error(`Module for ${record.fileId} is not an object`);
+    throw new Error(`Module for ${record.filePath} is not an object`);
   }
 
-  let variant = (mod as Record<string, unknown>)[record.exportName];
-
-  // Some bundled module wrappers expose export getters before lazy init settles.
-  // A second access after re-invoking the importer resolves those cases.
-  if (variant === undefined) {
-    const retryMod = await importFn();
-    variant = (retryMod as Record<string, unknown>)[record.exportName];
-  }
+  const variant = (mod as Record<string, unknown>)[record.exportName];
 
   if (!isStoryVariant(variant)) {
+    const moduleKeys = Object.keys(mod as Record<string, unknown>).join(',');
     const details =
       typeof variant === 'object' && variant !== null
-        ? `keys=${Object.keys(variant as Record<string, unknown>).join(',')}; storyType=${typeof (variant as Record<string, unknown>).Story}`
-        : `type=${typeof variant}`;
+        ? `moduleKeys=${moduleKeys}; variantKeys=${Object.keys(variant as Record<string, unknown>).join(',')}; storyType=${typeof (variant as Record<string, unknown>).Story}`
+        : `moduleKeys=${moduleKeys}; type=${typeof variant}`;
     throw new Error(
-      `Export "${record.exportName}" is not a valid StoryVariant (${details})`,
+      `Export "${record.exportName}" from "${record.filePath}" is not a valid StoryVariant (${details})`,
     );
   }
 
@@ -96,6 +97,7 @@ type StoryRendererProps = {
   storyId: string;
   sessionId?: string;
   controlsEnabled: boolean;
+  globals: StorybookGlobals;
   runtimeMode: StoryRuntimeMode;
 };
 
@@ -103,6 +105,7 @@ function StoryRenderer({
   storyId,
   sessionId,
   controlsEnabled,
+  globals,
   runtimeMode,
 }: StoryRendererProps) {
   const [content, setContent] = useState<ReactNode>(null);
@@ -110,6 +113,20 @@ function StoryRenderer({
   const [ready, setReady] = useState(false);
   const [inputPanel, setInputPanel] = useState<ReactNode>(null);
   const [controlsHost, setControlsHost] = useState<HTMLElement | null>(null);
+  const activeStoryId = useRef(storyId);
+  const handleStoryChange = useCallback(
+    (nextId: string) => {
+      if (!findStoryRecord(nextId))
+        throw new Error(`Story not found: ${nextId}`);
+      if (activeStoryId.current === nextId) return;
+      activeStoryId.current = nextId;
+      const url = new URL(window.location.href);
+      url.searchParams.set('story', nextId);
+      window.history.replaceState(null, '', url);
+      postToParent({ type: 'SB_STORY_CHANGED', storyId: nextId, sessionId });
+    },
+    [sessionId],
+  );
 
   useEffect(() => {
     if (!controlsEnabled || window.parent === window) {
@@ -126,8 +143,11 @@ function StoryRenderer({
 
       try {
         const host = window.parent.document.getElementById(SB_CONTROLS_HOST_ID);
-        if (host instanceof HTMLElement) {
-          setControlsHost(host);
+        // The host element belongs to the parent document's realm, so an
+        // `instanceof HTMLElement` check against this realm's constructor
+        // always fails. Check the node type instead.
+        if (host && host.nodeType === 1) {
+          setControlsHost(host as HTMLElement);
           return;
         }
       } catch {
@@ -156,13 +176,18 @@ function StoryRenderer({
       const timestamp = Date.now();
       window.dispatchEvent(
         new CustomEvent(SB_EVENT_OUTPUT, {
-          detail: { storyId, data, timestamp, mode: runtimeMode },
+          detail: {
+            storyId: activeStoryId.current,
+            data,
+            timestamp,
+            mode: runtimeMode,
+          },
         }),
       );
 
       postToParent({
         type: 'SB_OUTPUT',
-        storyId,
+        storyId: activeStoryId.current,
         data,
         timestamp,
         sessionId,
@@ -176,12 +201,21 @@ function StoryRenderer({
       setInputPanel(panel ?? null);
       postToParent({
         type: 'SB_REGISTER_INPUT',
-        storyId,
+        storyId: activeStoryId.current,
         hasPanel: panel !== null && panel !== undefined,
         sessionId,
       });
     },
     [storyId, sessionId],
+  );
+  const storyProps = useMemo<StoryProps>(
+    () => ({
+      onOutput: handleOutput,
+      onRegisterInput: handleRegisterInput,
+      onStoryChange: handleStoryChange,
+      runtime: { mode: runtimeMode },
+    }),
+    [handleOutput, handleRegisterInput, handleStoryChange, runtimeMode],
   );
 
   useEffect(() => {
@@ -211,12 +245,6 @@ function StoryRenderer({
         }
 
         if (cancelled) return;
-
-        const storyProps: StoryProps = {
-          onOutput: handleOutput,
-          onRegisterInput: handleRegisterInput,
-          runtime: { mode: runtimeMode },
-        };
 
         setContent(variant.Story(storyProps));
         setError(null);
@@ -258,7 +286,15 @@ function StoryRenderer({
         sessionId,
       });
     };
-  }, [storyId, sessionId, runtimeMode, handleOutput, handleRegisterInput]);
+  }, [
+    storyId,
+    sessionId,
+    runtimeMode,
+    handleOutput,
+    handleRegisterInput,
+    handleStoryChange,
+    storyProps,
+  ]);
 
   // Post ready signal and set attribute once ready
   useEffect(() => {
@@ -282,6 +318,18 @@ function StoryRenderer({
       ? createPortal(inputPanel, controlsHost)
       : null;
 
+  const story = useMemo(
+    () =>
+      storybookConfig?.decorateStory
+        ? storybookConfig.decorateStory({
+            story: content,
+            globals,
+            record: findStoryRecord(storyId),
+            storyProps,
+          })
+        : content,
+    [content, globals, storyId, storyProps],
+  );
   if (error) {
     return (
       <div
@@ -314,7 +362,7 @@ function StoryRenderer({
 
   return (
     <>
-      {content}
+      {story}
       {controlsPortal}
     </>
   );
@@ -371,17 +419,41 @@ function areControlsEnabledFromUrl(runtimeMode: StoryRuntimeMode): boolean {
   return true;
 }
 
+function getGlobalsFromUrl(): StorybookGlobals {
+  const encoded = new URLSearchParams(window.location.search).get('sb_globals');
+  if (!encoded) {
+    return storybookConfig?.defaultGlobals ?? {};
+  }
+
+  try {
+    const parsed = JSON.parse(encoded);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      !Array.isArray(parsed)
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Retain package defaults when a URL value cannot be read.
+  }
+  return storybookConfig?.defaultGlobals ?? {};
+}
+
 function IframeApp() {
   const storyId = getStoryIdFromUrl();
   const sessionId = getSessionIdFromUrl();
   const runtimeMode = getRuntimeModeFromUrl();
   const controlsEnabled = areControlsEnabledFromUrl(runtimeMode);
+  const globals = getGlobalsFromUrl();
+
+  const showAgentation = runtimeMode === 'dev';
 
   if (!storyId) {
     return (
       <>
         <NoStorySelected />
-        <Agentation />
+        {showAgentation ? <Agentation /> : null}
       </>
     );
   }
@@ -392,9 +464,10 @@ function IframeApp() {
         storyId={storyId}
         sessionId={sessionId}
         controlsEnabled={controlsEnabled}
+        globals={globals}
         runtimeMode={runtimeMode}
       />
-      <Agentation />
+      {showAgentation ? <Agentation /> : null}
     </>
   );
 }
@@ -407,4 +480,11 @@ if (container) {
       <IframeApp />
     </StrictMode>,
   );
+  // A story's own full-page navigation (e.g. an OAuth return) unloads this
+  // frame without unmounting React; portals into the parent's controls host
+  // would otherwise stay behind as dead duplicates.
+  window.addEventListener('pagehide', () => root.unmount(), { once: true });
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) window.location.reload();
+  });
 }

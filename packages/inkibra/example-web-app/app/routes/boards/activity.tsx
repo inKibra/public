@@ -1,13 +1,13 @@
-import { AwaitResult } from '@inkibra/router';
+import { type RoutePageProps } from '@inkibra/router';
 import type { Task } from '../../../shared/types';
 import { activityQuery } from '../../queries/task-queries';
+import type { appRoutes } from '../../routes';
+import { AwaitResult, useQuery } from '@inkibra/router/react';
 
-// Props for activity panel - requires runQuery from V2 router
-// Note: This component should be added to V2 routes for proper typing
-type ActivityPageProps = {
-  // biome-ignore lint/suspicious/noExplicitAny: Activity not yet in V2 route tree
-  runQuery: (query: any, args: any, opts?: any) => [Promise<any>, any];
-};
+type ActivityPageProps = Pick<
+  RoutePageProps<typeof appRoutes.$pages.taskPanel.boards>,
+  'ctx'
+>;
 
 const panelStyle: React.CSSProperties = {
   width: '320px',
@@ -73,15 +73,18 @@ function renderItem(task: Task, optimistic: boolean) {
   );
 }
 
-const ActivityPage = ({ runQuery }: ActivityPageProps) => {
-  const [promise, optimisticTasks] = runQuery(activityQuery, { limit: 10 });
+const ActivityPage = ({ ctx }: ActivityPageProps) => {
+  const [promise, optimisticTasks, queryState] = useQuery(ctx, activityQuery, {
+    limit: 10,
+  });
 
   return (
     <div style={panelStyle}>
       <div style={headerStyle}>Live Activity</div>
       <AwaitResult
         resolve={promise}
-        optimisticValue={optimisticTasks}
+        currentValue={optimisticTasks}
+        optimistic={queryState.optimistic}
         initialLoading={<div style={metaStyle}>Loading…</div>}
         initialError={(error) => (
           <div style={{ color: '#ef4444', fontSize: '12px' }}>
@@ -90,7 +93,7 @@ const ActivityPage = ({ runQuery }: ActivityPageProps) => {
         )}
       >
         {(data, state) => {
-          const tasks = (data as Task[]) ?? [];
+          const tasks = data;
           return (
             <div
               style={{

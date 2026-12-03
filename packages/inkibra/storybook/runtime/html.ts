@@ -4,6 +4,12 @@
  * Minimal HTML templates for chrome and iframe entrypoints.
  */
 
+/**
+ * The meta tag naming the path a workspace worker is served under. It is
+ * empty when Storybook is served from the root.
+ */
+export const STORYBOOK_MOUNT_META = 'storybook-mount';
+
 export type HtmlOptions = {
   scriptSrc: string;
   title?: string;
@@ -44,8 +50,8 @@ export function renderChromeHtml(options: HtmlOptions): string {
   </style>${cssLinks}${headContent}
 </head>
 <body>
-  <div id="root"></div>
-  <script type="module" src="${escapeHtml(scriptSrc)}"></script>
+  <div id="root">Loading Storybook…</div>
+  <script type="module" src="${escapeHtml(scriptSrc)}" onerror="document.getElementById('root').textContent='Storybook bundle failed to load. Check the package runner output.'"></script>
 </body>
 </html>`;
 }
@@ -66,13 +72,15 @@ export function renderIframeHtml(options: HtmlOptions): string {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${escapeHtml(title)}</title>
   <style>
-    *, *::before, *::after { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; min-height: 100%; }
+    @layer reset {
+      *, *::before, *::after { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; min-height: 100%; }
+    }
   </style>${cssLinks}${headContent}
 </head>
 <body>
-  <div id="root" data-storybook-root></div>
-  <script type="module" src="${escapeHtml(scriptSrc)}"></script>
+  <div id="root" data-storybook-root>Compiling preview…</div>
+  <script type="module" src="${escapeHtml(scriptSrc)}" onerror="document.getElementById('root').textContent='Preview bundle failed to load. Check the package runner output.'"></script>
 </body>
 </html>`;
 }
@@ -80,7 +88,7 @@ export function renderIframeHtml(options: HtmlOptions): string {
 /**
  * Basic HTML escaping.
  */
-function escapeHtml(str: string): string {
+export function escapeHtml(str: string): string {
   return str
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

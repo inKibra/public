@@ -1,0 +1,21 @@
+{
+  "name": "@inkibra-cell/celld-node-spike",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "Spike: celld's own node drives Bun cells; spike 3's multi-host fault suite against it.",
+  "scripts": {
+    "build": "cargo build --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite -p celld -p cellpolicy -p inkibra-cell-loader -p inkibra-cell-celld-node",
+    "spike": "mkdir -p ../results && cargo build --profile lab --locked --manifest-path ../Cargo.toml -p inkibra-cell-sqlite -p celld -p inkibra-cell-celld-node && ../target/lab/celld-node-spike --out ../results/celld-node-results.json",
+    "spike:smoke": "bun run build && ../target/debug/celld-node-spike --smoke",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "postgres": "3.4.9"
+  }
+}

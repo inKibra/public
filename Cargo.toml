@@ -1,7 +1,9 @@
 [workspace]
 resolver = "2"
 members = [
-
+    "packages/inkibra/tauri-plugin-alarm-kit",
+    "packages/inkibra/tauri-plugin-camera",
+    "packages/inkibra/tauri-plugin-vision"
 ]
 
 [patch.crates-io]

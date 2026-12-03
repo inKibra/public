@@ -41,17 +41,15 @@ export type SystemEventStreamEventTypes = {
 };
 
 /**
- * Base type for EventStream event type definitions
- * All EventStream event types should extend this to get base events
+ * Event types shared by every EventStream route.
  */
-export type EventStreamEventTypes = BaseEventStreamEventTypes &
-  Record<string, unknown>;
+export type EventStreamEventTypes = BaseEventStreamEventTypes;
 
 /**
  * Utility type to extract event data type from event types definition
  */
 export type EventDataType<
-  TEventTypes extends EventStreamEventTypes,
+  TEventTypes extends object,
   TEventName extends keyof TEventTypes,
 > = TEventTypes[TEventName];
 
@@ -59,7 +57,7 @@ export type EventDataType<
  * Creates a typed EventStream event
  */
 export function createEventStreamEvent<
-  TEventTypes extends EventStreamEventTypes,
+  TEventTypes extends object,
   TEventName extends keyof TEventTypes,
 >(
   type: TEventName,

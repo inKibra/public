@@ -1,0 +1,45 @@
+{
+  "name": "@inkibra/denzel-cloudflare",
+  "version": "1.1.9",
+  "license": "MIT",
+  "description": "Cloudflare Workers runtime adapter for @inkibra/router",
+  "main": "index.ts",
+  "types": "index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./durable-object-quarantine": "./durable-object-quarantine.ts",
+    "./durable-object-routes": "./durable-object-routes.ts",
+    "./secret-binding-codec": "./secret-binding-codec.ts",
+    "./secret-binding-codec.schemas": "./secret-binding-codec.schemas.ts",
+    "./workflow-operation-transport": "./workflow-operation-transport.ts",
+    "./check-deployment-bindings": "./check-deployment-bindings.ts"
+  },
+  "scripts": {
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write"
+  },
+  "dependencies": {
+    "@inkibra/api-base": "workspace:*",
+    "@inkibra/crypto-jwt-claim": "workspace:*",
+    "@inkibra/logger": "workspace:*",
+    "@inkibra/query-cache": "workspace:*",
+    "@inkibra/router": "workspace:*",
+    "@inkibra/router-runtime": "workspace:*",
+    "@inkibra/workflow-api": "workspace:*",
+    "@inkibra/workflow-runtime": "workspace:*",
+    "neverthrow": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "catalog:",
+    "@inkibra/build-pack": "workspace:*",
+    "@types/bun": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "typia": "catalog:"
+  },
+  "peerDependencies": {
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  }
+}

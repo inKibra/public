@@ -1,39 +1,28 @@
-/**
- * Blog Backend
- *
- * Blog API handlers with typed implementations.
- * Uses in-memory storage (no external dependencies).
- */
-
-import { createBackend } from '@inkibra/denzel-bun';
+import { defineBackend } from '@inkibra/denzel-bun';
+import { blogRoutes } from '../../api/routes/blog';
 import {
-  createBlogPostHandlerProvider,
-  getBlogPostHandlerProvider,
-  listBlogPostsHandlerProvider,
+  createCreateBlogPostHandler,
+  createGetBlogPostHandler,
+  createListBlogPostsHandler,
 } from '../handlers/blog-handlers';
 
-// ============================================================================
-// Dependencies (none for blog)
-// ============================================================================
+/** This backend reads nothing from infra. `Record<never, never>` says that;
+ *  `Record<string, never>` would say "every property must be `never`", which
+ *  no real infra value can satisfy — an anti-top, not an empty requirement. */
+export type BlogBackendDeps = Record<never, never>;
 
-export type BlogBackendDeps = Record<string, never>;
-
-// ============================================================================
-// Create Blog Backend
-// ============================================================================
-
-/**
- * Create the blog backend with typed handlers
- */
 export function createBlogBackend(deps: BlogBackendDeps) {
-  return createBackend({
+  return {
     apiHandlers: {
-      listBlogPosts: listBlogPostsHandlerProvider(deps),
-      getBlogPost: getBlogPostHandlerProvider(deps),
-      createBlogPost: createBlogPostHandlerProvider(deps),
+      listBlogPosts: createListBlogPostsHandler(deps),
+      getBlogPost: createGetBlogPostHandler(deps),
+      createBlogPost: createCreateBlogPostHandler(deps),
     },
-  });
+  };
 }
 
-// Type for the blog backend
-export type BlogBackend = ReturnType<typeof createBlogBackend>;
+export const blogBackendDecl = defineBackend({
+  name: 'blog',
+  apiRoutes: blogRoutes,
+  handlers: (deps: BlogBackendDeps) => createBlogBackend(deps),
+});

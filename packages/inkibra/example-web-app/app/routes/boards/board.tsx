@@ -7,7 +7,7 @@
  */
 
 import type { RoutePageProps } from '@inkibra/router';
-import { AwaitResult, useQuery } from '@inkibra/router';
+import type { QueryResultTuple } from '@inkibra/router/lib/query-runtime';
 import { useState } from 'react';
 import type {
   BoardListWithCards,
@@ -18,6 +18,7 @@ import type {
 } from '../../../shared/types';
 import { createTaskMutation, tasksQuery } from '../../queries/task-queries';
 import type { appRoutes } from '../../routes';
+import { AwaitResult, useQuery } from '@inkibra/router/react';
 
 // V2 Page Props - derived from route tree via $pages accessor
 // Structure: $pages.main.boards.main[':boardId']
@@ -155,8 +156,9 @@ const styles = {
 
 type TaskListProps = {
   list: BoardListWithCards;
-  tasksPromise: Promise<Task[]>;
-  optimisticTasks?: Task[];
+  tasksPromise: QueryResultTuple<Task[]>[0];
+  optimisticTasks: QueryResultTuple<Task[]>[1];
+  optimistic: boolean;
   createTask: (data: CreateTaskRequest) => Promise<void>;
   isCreatingTask: boolean;
   navigate: BoardDetailPageProps['navigate'];
@@ -170,6 +172,7 @@ function TaskList({
   list,
   tasksPromise,
   optimisticTasks,
+  optimistic,
   createTask,
   isCreatingTask,
   navigate,
@@ -208,7 +211,8 @@ function TaskList({
       <div style={styles.listCards}>
         <AwaitResult
           resolve={tasksPromise}
-          optimisticValue={optimisticTasks}
+          currentValue={optimisticTasks}
+          optimistic={optimistic}
           initialLoading={
             <>
               <div style={styles.taskSkeleton} />
@@ -389,7 +393,7 @@ const BoardPage = ({
 
   // Query all tasks for this board - parent owns the query
   // Uses useQuery hook for live optimistic updates
-  const [tasksPromise, optimisticTasks] = useQuery(
+  const [tasksPromise, optimisticTasks, queryState] = useQuery(
     ctx,
     tasksQuery,
     { boardId: params.boardId },
@@ -469,6 +473,7 @@ const BoardPage = ({
             list={list}
             tasksPromise={tasksPromise}
             optimisticTasks={optimisticTasks}
+            optimistic={queryState.optimistic}
             createTask={handleCreateTask}
             isCreatingTask={createTask.isPending}
             navigate={navigate}

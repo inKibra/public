@@ -1,3 +1,5 @@
+import { URLPattern } from 'urlpattern-polyfill';
+
 /**
  * App Route Definition
  *
@@ -6,17 +8,24 @@
  */
 
 import type React from 'react';
-import type { IValidation } from 'typia/lib';
+import type { IValidation } from 'typia/lib/module';
 import type {
   AnyApiRoute,
-  ApiRoute,
-  HandlerObject,
+  ClientApiExecutionResult,
+  PublicApiRouteMap,
+  RouteClientContextType,
   RouteContextCodecMap,
   RouteContextResultType,
-  RouteContextType,
-  RouteNamedTypes,
+  RouteHandlerArgs,
+  RouteResponse,
 } from './api-route';
-import type { ApiRouteHandler } from './api-route-handler';
+import { isPublicApiRoute } from './api-route';
+import type {
+  ApiRouteExecuteContext,
+  ApiRouteHandler,
+  ApiRouteHandlerContext,
+  ClientApiRouteHandler,
+} from './api-route-handler';
 import type {
   CapabilityDefinition,
   CapabilityDefinitionMap,
@@ -24,9 +33,8 @@ import type {
   RequestedCapabilitiesMap,
 } from './capability';
 import type {
-  ContextCodecDataType,
   ContextCodecMap,
-  ContextCodecMapDataTypes,
+  ContextCodecMapNonResponseDataTypes,
   ContextCodecMapResultTypes,
 } from './context-codec';
 import type {
@@ -37,6 +45,7 @@ import type {
 import type { SerializableResult } from './result';
 import type { RouteComponent } from './strategy';
 import type { EventStreamHandler } from './use-event-stream-hooks';
+import { brandRouterHref, type RouterHref } from './router-href';
 
 // ============================================================================
 // App Path - URL Pattern with Typed Params (using URLPattern API)
@@ -76,6 +85,15 @@ export type AppPathConfig<
  * Uses the browser-native URLPattern API for matching:
  * https://developer.mozilla.org/en-US/docs/Web/API/URL_Pattern_API
  */
+export type WirePathShape<TShape extends Record<string, unknown>> = {
+  readonly [K in keyof TShape]: string;
+} & Record<string, string>;
+
+export type WireQueryShape<TShape extends Record<string, string | undefined>> =
+  {
+    readonly [K in keyof TShape]: string | undefined;
+  } & Record<string, string | undefined>;
+
 export type AppPath<
   TParams extends Record<string, unknown>,
   TQuery extends Record<string, string | undefined> = Record<string, never>,
@@ -117,18 +135,19 @@ export type AppPath<
     config?: AppPathConfig,
   ) => AppPath<TParams & TChildParams, TQuery & TChildQuery>;
   /** Create a link URL with params and optional query */
-  makeLink: (params: TParams, query?: Partial<TQuery>) => string;
+  makeLink: (
+    params: WirePathShape<TParams>,
+    query?: Partial<WireQueryShape<TQuery>>,
+  ) => RouterHref;
   /** Check if a path matches this pattern and extract params */
-  match: (path: string) => { params: TParams; query: Partial<TQuery> } | null;
+  match: (path: string) => {
+    params: WirePathShape<TParams>;
+    query: Partial<WireQueryShape<TQuery>>;
+  } | null;
   /** Extract just the path params from a URL */
-  extractParams: (path: string) => TParams | null;
+  extractParams: (path: string) => WirePathShape<TParams> | null;
   /** Extract query params from a URL */
-  extractQuery: (path: string) => Partial<TQuery>;
-  /** Type markers for extraction */
-  readonly _params: TParams;
-  readonly _query: TQuery;
-  readonly _capabilities: TCapabilities;
-  readonly _virtualOutlets: TVirtualOutlets;
+  extractQuery: (path: string) => Partial<WireQueryShape<TQuery>>;
 };
 
 /**
@@ -229,7 +248,10 @@ function createAppPathInternal<
       >(childPattern, appPath as AnyAppPath, childConfig);
     },
 
-    makeLink: (params: TParams, query?: Partial<TQuery>): string => {
+    makeLink: (
+      params: WirePathShape<TParams>,
+      query?: Partial<WireQueryShape<TQuery>>,
+    ): RouterHref => {
       let url = pattern;
 
       // Replace path params (URLPattern doesn't have a built-in way to construct URLs)
@@ -244,13 +266,13 @@ function createAppPathInternal<
         );
         if (queryEntries.length > 0) {
           const queryString = new URLSearchParams(
-            queryEntries as [string, string][],
+            queryEntries.map(([key, value]) => [key, value ?? '']),
           ).toString();
           url += `?${queryString}`;
         }
       }
 
-      return url;
+      return brandRouterHref(url);
     },
 
     match: (inputPath: string) => {
@@ -267,14 +289,14 @@ function createAppPathInternal<
       if (!result) return null;
 
       // Extract named groups from pathname
-      const params = (result.pathname.groups ?? {}) as TParams;
+      const params = normalizeWireParams<TParams>(result.pathname.groups ?? {});
 
       // Parse query string separately
       const query = queryPart
-        ? (Object.fromEntries(
-            new URLSearchParams(queryPart),
-          ) as Partial<TQuery>)
-        : ({} as Partial<TQuery>);
+        ? normalizeWireQuery<TQuery>(
+            Object.fromEntries(new URLSearchParams(queryPart)),
+          )
+        : {};
 
       return { params, query };
     },
@@ -291,24 +313,39 @@ function createAppPathInternal<
       const result = urlPattern.exec({ pathname: normalizedPath ?? '' });
       if (!result) return null;
 
-      return (result.pathname.groups ?? {}) as TParams;
+      return normalizeWireParams<TParams>(result.pathname.groups ?? {});
     },
 
     extractQuery: (inputPath: string) => {
       const [, queryPart] = inputPath.split('?');
-      if (!queryPart) return {} as Partial<TQuery>;
-      return Object.fromEntries(
-        new URLSearchParams(queryPart),
-      ) as Partial<TQuery>;
+      if (!queryPart) return {};
+      return normalizeWireQuery<TQuery>(
+        Object.fromEntries(new URLSearchParams(queryPart)),
+      );
     },
-
-    _params: undefined as unknown as TParams,
-    _query: undefined as unknown as TQuery,
-    _capabilities: undefined as unknown as TCapabilities,
-    _virtualOutlets: undefined as unknown as TVirtualOutlets,
   };
 
   return appPath;
+}
+
+function normalizeWireParams<TShape extends Record<string, unknown>>(
+  groups: Record<string, string | undefined>,
+): WirePathShape<TShape> {
+  const params: Record<string, string> = {};
+  for (const [key, value] of Object.entries(groups)) {
+    if (value !== undefined) params[key] = value;
+  }
+  return params as WirePathShape<TShape>;
+}
+
+function normalizeWireQuery<TShape extends Record<string, string | undefined>>(
+  query: Record<string, string>,
+): Partial<WireQueryShape<TShape>> {
+  const normalized: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(query)) {
+    normalized[key] = value;
+  }
+  return normalized as Partial<WireQueryShape<TShape>>;
 }
 
 /**
@@ -407,7 +444,7 @@ export function definePathParamsSchema<TParam>(
 ): PathParamsSchema<TParam> {
   if (!schema) {
     throw new Error(
-      'definePathParamsSchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'definePathParamsSchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 
@@ -453,13 +490,21 @@ export type OutletDefinitionMap = Record<
  * Extract capabilities from an outlet config
  */
 type OutletCapabilities<T extends OutletConfig<CapabilityDefinitionMap>> =
-  T extends { capabilities: infer C extends CapabilityDefinitionMap }
+  T extends {
+    capabilities: infer C extends CapabilityDefinitionMap;
+  }
     ? C
     : Record<string, never>;
 
 /**
  * Configuration for adding a segment
  */
+export type StoredPathSegment<TParam> = {
+  readonly pattern: string;
+  readonly paramName: string | undefined;
+  readonly schema: PathParamsSchema<TParam> | undefined;
+};
+
 export type SegmentConfig<TParam> = {
   /** Schema for validating the param (if this is a param segment) */
   schema?: PathParamsSchema<TParam>;
@@ -468,6 +513,35 @@ export type SegmentConfig<TParam> = {
   /** Named outlets available at this segment */
   outlets?: OutletDefinitionMap;
 };
+
+type SegmentConfigParam<TConfig> = TConfig extends {
+  readonly schema: PathParamsSchema<infer TParam>;
+}
+  ? TParam
+  : string;
+
+type SegmentConfigCapabilities<TConfig> = TConfig extends {
+  readonly capabilities: infer TCapabilities extends CapabilityDefinitionMap;
+}
+  ? TCapabilities
+  : Record<string, never>;
+
+type SegmentConfigOutlets<TConfig> = TConfig extends {
+  readonly outlets: infer TOutlets extends OutletDefinitionMap;
+}
+  ? TOutlets
+  : Record<string, never>;
+
+type SegmentNodeParams<
+  TParams extends Record<string, unknown>,
+  TSegment extends string,
+  TConfig,
+> =
+  IsParamSegment<TSegment> extends true
+    ? TParams & {
+        [K in ExtractParamName<TSegment>]: SegmentConfigParam<TConfig>;
+      }
+    : TParams;
 
 /**
  * Path tree node - represents a node in the path hierarchy
@@ -497,10 +571,8 @@ export type PathTreeNode<
   readonly outlets: TOutlets;
   /** Which outlet routes on this node target (null = main/replacement) */
   readonly targetOutlet: TTargetOutlet;
-  /** Type marker for params */
-  readonly _params: TParams;
-  /** Type marker for capabilities */
-  readonly _capabilities: TCapabilities;
+  /** Segment metadata used to parse this node's own path param, if any. */
+  readonly segment: StoredPathSegment<unknown> | undefined;
 
   /**
    * Add a child segment to this node
@@ -513,51 +585,20 @@ export type PathTreeNode<
    * @param config - Optional segment configuration with schema, capabilities, and outlets
    * @returns A new node with updated params and capabilities
    */
-  addSegment: {
-    // Overload without config - preserves parent capabilities exactly
-    <TSegment extends string>(
-      segment: TSegment,
-    ): PathTreeNode<
-      IsParamSegment<TSegment> extends true
-        ? TParams & { [K in ExtractParamName<TSegment>]: string }
-        : TParams,
-      TCapabilities,
-      Record<string, never>,
-      TTargetOutlet
-    >;
-    // Overload with outlets only (no capabilities) - preserves capabilities, defines outlets
-    <TSegment extends string, TNewOutlets extends OutletDefinitionMap>(
-      segment: TSegment,
-      config: { outlets: TNewOutlets },
-    ): PathTreeNode<
-      IsParamSegment<TSegment> extends true
-        ? TParams & { [K in ExtractParamName<TSegment>]: string }
-        : TParams,
-      TCapabilities,
-      TNewOutlets,
-      TTargetOutlet
-    >;
-    // Overload with full config - merges capabilities, can define outlets
-    <
-      TSegment extends string,
-      TParamType,
-      TNewCaps extends CapabilityDefinitionMap,
-      TNewOutlets extends OutletDefinitionMap,
-    >(
-      segment: TSegment,
-      config: SegmentConfig<TParamType> & {
-        capabilities: TNewCaps;
-        outlets?: TNewOutlets;
-      },
-    ): PathTreeNode<
-      IsParamSegment<TSegment> extends true
-        ? TParams & { [K in ExtractParamName<TSegment>]: TParamType }
-        : TParams,
-      TCapabilities & TNewCaps,
-      TNewOutlets,
-      TTargetOutlet
-    >;
-  };
+  addSegment: <
+    TSegment extends string,
+    TConfig extends SegmentConfig<unknown> | undefined = undefined,
+  >(
+    segment: TSegment,
+    config?: TConfig,
+  ) => PathTreeNode<
+    SegmentNodeParams<TParams, TSegment, TConfig>,
+    TConfig extends { readonly capabilities: CapabilityDefinitionMap }
+      ? TCapabilities & SegmentConfigCapabilities<TConfig>
+      : TCapabilities,
+    SegmentConfigOutlets<TConfig>,
+    TTargetOutlet
+  >;
 
   /**
    * Enter an outlet context. Routes created from this path will render
@@ -596,7 +637,7 @@ export type PathTreeNode<
   makeLink: (
     params: TParams,
     query?: Record<string, string | undefined>,
-  ) => string;
+  ) => RouterHref;
 
   /**
    * Check if a path matches this pattern and extract params
@@ -662,7 +703,14 @@ export function createPathTree<
   const capabilities = (config?.capabilities ?? {}) as TCapabilities;
   const outlets = (config?.outlets ?? {}) as TOutlets;
 
-  return createPathTreeNode('', undefined, capabilities, outlets, null);
+  return createPathTreeNode(
+    '',
+    undefined,
+    capabilities,
+    outlets,
+    null,
+    undefined,
+  );
 }
 
 /**
@@ -679,6 +727,7 @@ function createPathTreeNode<
   capabilities: TCapabilities,
   outlets: TOutlets,
   targetOutlet: TTargetOutlet,
+  segment: StoredPathSegment<unknown> | undefined,
 ): PathTreeNode<TParams, TCapabilities, TOutlets, TTargetOutlet> {
   // Create URLPattern for matching
   // Use root pattern '/' for empty pattern, otherwise use the pattern
@@ -692,67 +741,95 @@ function createPathTreeNode<
     capabilities,
     outlets,
     targetOutlet,
-    _params: undefined as unknown as TParams,
-    _capabilities: undefined as unknown as TCapabilities,
+    segment,
 
-    // Implementation handles both overloads
-    addSegment: ((
-      segment: string,
-      config?: SegmentConfig<unknown> & {
-        capabilities?: CapabilityDefinitionMap;
-        outlets?: OutletDefinitionMap;
-      },
+    addSegment: <
+      TSegment extends string,
+      TConfig extends SegmentConfig<unknown> | undefined = undefined,
+    >(
+      segment: TSegment,
+      config?: TConfig,
     ) => {
       // Build new path pattern
       const newPattern = pattern ? `${pattern}/${segment}` : `/${segment}`;
 
       // Merge capabilities (or preserve parent if no new ones)
-      const newCapabilities = config?.capabilities
-        ? { ...capabilities, ...config.capabilities }
-        : capabilities;
+      type ChildCapabilities = TConfig extends {
+        readonly capabilities: CapabilityDefinitionMap;
+      }
+        ? TCapabilities & SegmentConfigCapabilities<TConfig>
+        : TCapabilities;
+      type ChildOutlets = SegmentConfigOutlets<TConfig>;
+
+      const newCapabilities = (
+        config?.capabilities
+          ? { ...capabilities, ...config.capabilities }
+          : capabilities
+      ) as ChildCapabilities;
 
       // Get outlets for new segment (defaults to empty)
-      const newOutlets = config?.outlets ?? {};
+      const newOutlets = (config?.outlets ?? {}) as ChildOutlets;
+
+      const segmentConfig: StoredPathSegment<unknown> = {
+        pattern: segment,
+        paramName: segment.startsWith(':') ? segment.slice(1) : undefined,
+        schema: config?.schema,
+      };
 
       // Create child node - preserves targetOutlet context, sets parent to current node
-      return createPathTreeNode(
+      return createPathTreeNode<
+        SegmentNodeParams<TParams, TSegment, TConfig>,
+        ChildCapabilities,
+        ChildOutlets,
+        TTargetOutlet
+      >(
         newPattern,
         node, // Current node becomes parent
         newCapabilities,
         newOutlets,
         targetOutlet,
+        segmentConfig,
       );
-      // biome-ignore lint/suspicious/noExplicitAny: Implementation covers both overloads
-    }) as any,
+    },
 
     // Enter an outlet context
-    outlet: ((name: string) => {
+    outlet: (name) => {
       // Get outlet config
-      const outletConfig = outlets[name] ?? {};
+      const outletConfig = outlets[name];
 
       // Merge outlet's capabilities with current capabilities
-      const outletCapabilities = outletConfig.capabilities ?? {};
-      const mergedCapabilities = { ...capabilities, ...outletCapabilities };
+      type OutletNodeCapabilities = TCapabilities &
+        OutletCapabilities<TOutlets[typeof name]>;
+      const outletCapabilities = (outletConfig?.capabilities ??
+        {}) as OutletCapabilities<TOutlets[typeof name]>;
+      const mergedCapabilities = {
+        ...capabilities,
+        ...outletCapabilities,
+      } as OutletNodeCapabilities;
 
       // Create node scoped to this outlet
       // Pattern stays the same (we're not adding a segment)
       // Outlets reset (can't nest outlets directly)
       // Target outlet is now set
       // Parent is THIS node (the one defining outlets) - so router can find it
-      return createPathTreeNode(
+      return createPathTreeNode<
+        TParams,
+        OutletNodeCapabilities,
+        Record<string, never>,
+        typeof name
+      >(
         pattern,
         node, // Current node becomes parent (was: parent)
         mergedCapabilities,
         {}, // Reset outlets
         name, // Set target outlet
+        undefined,
       );
-      // biome-ignore lint/suspicious/noExplicitAny: Implementation type is more specific
-    }) as any,
-
+    },
     makeLink: (
       params: TParams,
       query?: Record<string, string | undefined>,
-    ): string => {
+    ): RouterHref => {
       let url = pattern || '/';
 
       // Replace path params
@@ -767,13 +844,13 @@ function createPathTreeNode<
         );
         if (queryEntries.length > 0) {
           const queryString = new URLSearchParams(
-            queryEntries as [string, string][],
+            queryEntries.map(([key, value]) => [key, value ?? '']),
           ).toString();
           url += `?${queryString}`;
         }
       }
 
-      return url;
+      return brandRouterHref(url);
     },
 
     match: (inputPath: string) => {
@@ -789,8 +866,8 @@ function createPathTreeNode<
       const result = urlPattern.exec({ pathname: normalizedPath ?? '' });
       if (!result) return null;
 
-      // Extract named groups from pathname
-      const params = (result.pathname.groups ?? {}) as TParams;
+      const params = parsePathTreeParams(node, result.pathname.groups ?? {});
+      if (!params) return null;
 
       // Parse query string separately
       const query = queryPart
@@ -807,59 +884,68 @@ function createPathTreeNode<
   return node;
 }
 
+function parsePathTreeParams<TParams extends Record<string, unknown>>(
+  node: PathTreeNode<
+    TParams,
+    CapabilityDefinitionMap,
+    OutletDefinitionMap,
+    string | null
+  >,
+  groups: Record<string, string | undefined>,
+): TParams | null {
+  const chain: StoredPathSegment<unknown>[] = [];
+  let current: AnyPathTreeNode | undefined = node;
+  while (current) {
+    if (current.segment) chain.unshift(current.segment);
+    current = current.parent;
+  }
+
+  const params: Record<string, unknown> = {};
+  for (const segment of chain) {
+    if (!segment.paramName) continue;
+    const wireValue = groups[segment.paramName];
+    if (wireValue === undefined) continue;
+    const validation = segment.schema?.param(wireValue);
+    if (validation && validation.success === false) return null;
+    params[segment.paramName] = validation ? validation.data : wireValue;
+  }
+
+  return params as TParams;
+}
+
 /**
  * Any path tree node type - use for generic constraints
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for base type constraint
+// eslint-disable-next-line typescript/no-explicit-any -- Required for base type constraint
 export type AnyPathTreeNode = PathTreeNode<any, any, any, any>;
 
 /**
  * Extract params type from a PathTreeNode
  */
-export type PathTreeParams<T> = T extends PathTreeNode<
-  infer P,
-  infer _C,
-  infer _O,
-  infer _T
->
-  ? P
-  : never;
+export type PathTreeParams<T> =
+  T extends PathTreeNode<infer P, infer _C, infer _O, infer _T> ? P : never;
 
 /**
  * Extract capabilities type from a PathTreeNode
  */
-export type PathTreeCapabilities<T> = T extends PathTreeNode<
-  infer _P,
-  infer C,
-  infer _O,
-  infer _T
->
-  ? C
-  : CapabilityDefinitionMap;
+export type PathTreeCapabilities<T> =
+  T extends PathTreeNode<infer _P, infer C, infer _O, infer _T>
+    ? C
+    : CapabilityDefinitionMap;
 
 /**
  * Extract outlets type from a PathTreeNode
  */
-export type PathTreeOutlets<T> = T extends PathTreeNode<
-  infer _P,
-  infer _C,
-  infer O,
-  infer _T
->
-  ? O
-  : Record<string, never>;
+export type PathTreeOutlets<T> =
+  T extends PathTreeNode<infer _P, infer _C, infer O, infer _T>
+    ? O
+    : Record<string, never>;
 
 /**
  * Extract target outlet from a PathTreeNode
  */
-export type PathTreeTargetOutlet<T> = T extends PathTreeNode<
-  infer _P,
-  infer _C,
-  infer _O,
-  infer TO
->
-  ? TO
-  : null;
+export type PathTreeTargetOutlet<T> =
+  T extends PathTreeNode<infer _P, infer _C, infer _O, infer TO> ? TO : null;
 
 // ============================================================================
 // Route Map Types with Name Constraints
@@ -910,31 +996,122 @@ export type EventStreamRouteMap = Record<string, AnyEventStreamRoute>;
  *
  * @template TApiRoutes - The API routes map
  */
-/**
- * API route implementations map - provides ApiRouteHandler objects to loaders
- *
- * Loaders receive full ApiRouteHandler objects with:
- * - route: The route definition (for metadata access)
- * - execute: (args, ctx) => Promise<Result> - the handler function
- *
- * @example
- * ```typescript
- * // In a loader:
- * const result = await api.listBoards.execute(
- *   { pathParams: {}, pathQuery: {}, body: {} },
- *   { session: ctx.session.value }
- * );
- * ```
- */
-export type ApiRouteImplementations<TApiRoutes extends ApiRouteMap> = {
-  [K in keyof TApiRoutes]: TApiRoutes[K] extends AnyApiRoute
-    ? ApiRouteHandler<
-        TApiRoutes[K],
-        RouteContextType<TApiRoutes[K]>,
-        RouteContextResultType<TApiRoutes[K]>
-      >
-    : never;
+export type ServerApiRouteImplementations<
+  TApiRoutes extends ApiRouteMap,
+  TRun,
+> = {
+  [K in keyof TApiRoutes]: ApiRouteHandler<
+    TApiRoutes[K],
+    ApiRouteExecuteContext<TApiRoutes[K], TRun>,
+    ApiRouteHandlerContext<TApiRoutes[K], TRun>
+  >;
 };
+
+export type ClientApiRouteImplementations<TApiRoutes extends ApiRouteMap> = {
+  [K in keyof TApiRoutes]: ClientApiRouteHandler<
+    TApiRoutes[K],
+    RouteClientContextType<TApiRoutes[K]>,
+    RouteContextResultType<TApiRoutes[K]>
+  >;
+};
+
+/**
+ * Context accepted by app-level route dispatch. Loaders hand routes the
+ * merged tree context, so routes accept their declared context plus any
+ * extra keys; codec-free routes accept any bag and read nothing from it.
+ */
+export type ApplicationRouteContextInput<R extends AnyApiRoute> =
+  RouteContextCodecMap<R> extends ContextCodecMap
+    ? RouteClientContextType<R> & Record<string, unknown>
+    : Record<string, unknown>;
+
+export type ApplicationApiRouteHandler<R extends AnyApiRoute> = {
+  readonly route: R;
+  execute(
+    args: RouteHandlerArgs<R>,
+    ctx: ApplicationRouteContextInput<R>,
+    options?: Parameters<
+      ClientApiRouteHandler<
+        R,
+        ApplicationRouteContextInput<R>,
+        RouteContextResultType<R>
+      >['execute']
+    >[2],
+  ): Promise<ClientApiExecutionResult<R> | RouteResponse<R>>;
+};
+export type ApplicationApiRouteImplementations<TApiRoutes extends ApiRouteMap> =
+  {
+    [K in keyof TApiRoutes]: ApplicationApiRouteHandler<TApiRoutes[K]>;
+  };
+
+export type ApiRouteImplementations<TApiRoutes extends ApiRouteMap> =
+  ApplicationApiRouteImplementations<TApiRoutes>;
+
+export function selectApiRouteImplementations<
+  TSelected extends ApiRouteMap,
+  TAll extends TSelected,
+>(
+  routes: TSelected,
+  implementations: ApiRouteImplementations<TAll>,
+): ApiRouteImplementations<TSelected> {
+  const selected: Partial<ApiRouteImplementations<TSelected>> = {};
+  for (const routeName of Object.keys(routes) as Array<keyof TSelected>) {
+    selected[routeName] = implementations[routeName];
+  }
+  return selected as ApiRouteImplementations<TSelected>;
+}
+
+function isApplicationApiRouteHandler<R extends AnyApiRoute>(
+  value: unknown,
+  route: R,
+): value is ApplicationApiRouteHandler<R> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'route' in value &&
+    value.route === route &&
+    'execute' in value &&
+    typeof value.execute === 'function'
+  );
+}
+
+export function selectAvailableApiRouteImplementations<
+  TSelected extends ApiRouteMap,
+  TAll extends ApiRouteMap,
+>(
+  routes: TSelected,
+  implementations: ApiRouteImplementations<TAll>,
+): ApiRouteImplementations<TSelected> {
+  const selected: Partial<ApiRouteImplementations<TSelected>> = {};
+  for (const routeName of Object.keys(routes) as Array<keyof TSelected>) {
+    const implementation: unknown = Reflect.get(implementations, routeName);
+    const route = routes[routeName]!;
+    if (!isApplicationApiRouteHandler(implementation, route)) {
+      throw new Error(
+        `Missing API implementation for declared route "${String(routeName)}"`,
+      );
+    }
+    selected[routeName] = implementation;
+  }
+  return selected as ApiRouteImplementations<TSelected>;
+}
+
+export function selectPublicApiRouteImplementations<
+  TSelected extends ApiRouteMap,
+  TAll extends ApiRouteMap,
+>(
+  routes: TSelected,
+  implementations: ApiRouteImplementations<TAll>,
+): ApiRouteImplementations<PublicApiRouteMap<TSelected>> {
+  const publicRoutes: PublicApiRouteMap<TSelected> = Object.create(null);
+  for (const routeName of Object.keys(routes) as Array<keyof TSelected>) {
+    if (isPublicApiRoute(routes[routeName])) {
+      const publicRouteName = routeName as keyof PublicApiRouteMap<TSelected>;
+      publicRoutes[publicRouteName] = routes[publicRouteName];
+    }
+  }
+  return selectAvailableApiRouteImplementations(publicRoutes, implementations);
+}
 
 // ============================================================================
 // Simplified Loader System
@@ -947,9 +1124,8 @@ export type ApiRouteImplementations<TApiRoutes extends ApiRouteMap> = {
  * Invalid contexts are replaced with defaultValue.
  * So the type is just the data type, not Result.
  */
-export type RouteContextFromCodecs<TContextCodec extends ContextCodecMap> = {
-  [K in keyof TContextCodec]: ContextCodecDataType<TContextCodec[K]>;
-};
+export type RouteContextFromCodecs<TContextCodec extends ContextCodecMap> =
+  ContextCodecMapNonResponseDataTypes<TContextCodec>;
 
 /**
  * Extract context result types from a context codec map.
@@ -965,9 +1141,7 @@ export type RouteContextResultFromCodecs<
  * { a: 1 } | { b: 2 } → { a: 1 } & { b: 2 }
  */
 export type UnionToIntersection<U> = (
-  U extends unknown
-    ? (k: U) => void
-    : never
+  U extends unknown ? (k: U) => void : never
 ) extends (k: infer I) => void
   ? I
   : never;
@@ -1021,7 +1195,7 @@ export type CombinedLoaderContextResult<
  * Each value is the data type, not Result - proves errors were handled
  */
 export type UnwrappedContextData<TContextCodec extends ContextCodecMap> =
-  ContextCodecMapDataTypes<TContextCodec>;
+  ContextCodecMapNonResponseDataTypes<TContextCodec>;
 
 /**
  * Loader schema - defines the shape of loader results with validators
@@ -1038,21 +1212,19 @@ export type LoaderSchema<TData, TError> = {
 /**
  * Extract data type from a LoaderSchema
  */
-export type LoaderSchemaData<T> = T extends LoaderSchema<infer D, infer _E>
-  ? D
-  : never;
+export type LoaderSchemaData<T> =
+  T extends LoaderSchema<infer D, infer _E> ? D : never;
 
 /**
  * Extract error type from a LoaderSchema
  */
-export type LoaderSchemaError<T> = T extends LoaderSchema<infer _D, infer E>
-  ? E
-  : never;
+export type LoaderSchemaError<T> =
+  T extends LoaderSchema<infer _D, infer E> ? E : never;
 
 /**
  * Any loader schema - for constraints
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for base type
+// eslint-disable-next-line typescript/no-explicit-any -- Required for base type
 export type AnyLoaderSchema = LoaderSchema<any, any>;
 
 /**
@@ -1060,7 +1232,7 @@ export type AnyLoaderSchema = LoaderSchema<any, any>;
  *
  * @example
  * ```typescript
- * import typia from 'typia';
+ * import typia from 'typia/lib/module';
  *
  * const boardLoaderSchema = defineLoaderSchema({
  *   response: typia.createValidate<Board>(),
@@ -1102,7 +1274,7 @@ export function defineLoaderSchema<TData, TError>(schema?: {
 }): LoaderSchema<TData, TError> {
   if (!schema) {
     throw new Error(
-      'defineLoaderSchema<T>() is a compile-time marker. Enable build-pack type-macro + typia transforms.',
+      'defineLoaderSchema<T>() is a compile-time marker. Run `bun run prepare:schemas` and load the module through the build-pack schema loader.',
     );
   }
 
@@ -1241,18 +1413,17 @@ export type RouteContextNew<
   TLoaderResult,
   TCapabilities extends CapabilityDefinitionMap = CapabilityDefinitionMap,
   TVirtualOutlets extends VirtualOutletMap = VirtualOutletMap,
-  TRequestedCapabilities extends
-    readonly CapabilityDefinition[] = readonly CapabilityDefinition[],
+  TRequestedCapabilities extends readonly CapabilityDefinition[] =
+    readonly CapabilityDefinition[],
   THasSkeleton extends boolean = false,
 > = {
   /** Typed API route implementations (keyed by route name from config) */
   apiRoutes: {
-    [K in keyof TApiRoutes]: TApiRoutes[K] extends ApiRoute<
-      infer _Path,
-      infer Types extends RouteNamedTypes<string>
-    >
-      ? HandlerObject<string, Types, void>
-      : never;
+    [K in keyof TApiRoutes]: ApiRouteHandler<
+      TApiRoutes[K],
+      ApiRouteExecuteContext<TApiRoutes[K]>,
+      ApiRouteHandlerContext<TApiRoutes[K]>
+    >;
   };
   /** Typed EventStream route factories (keyed by route name from config) */
   eventStreams: {
@@ -1292,13 +1463,13 @@ export type RouteContextNew<
 /**
  * Any app path type
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for base type
+// eslint-disable-next-line typescript/no-explicit-any -- Required for base type
 export type AnyAppPath = AppPath<any, any, any, any>;
 
 /**
  * React component type (for skeleton and error boundary)
  */
-// biome-ignore lint/suspicious/noExplicitAny: React component type
+// eslint-disable-next-line typescript/no-explicit-any -- React component type
 export type ReactComponent<TProps = any> = (props: TProps) => React.ReactNode;
 
 /**
@@ -1311,8 +1482,8 @@ export type AppRouteOptions<
   TEventStreams extends EventStreamRouteMap,
   TAdditionalContextCodecs extends ContextCodecMap,
   TLoaderSchema extends AnyLoaderSchema,
-  TRequestsCapabilities extends
-    readonly CapabilityDefinition[] = readonly CapabilityDefinition[],
+  TRequestsCapabilities extends readonly CapabilityDefinition[] =
+    readonly CapabilityDefinition[],
 > = {
   /** Route name for identification (literal type preserved) */
   name: TName;
@@ -1382,7 +1553,7 @@ export type AppRouteOptions<
    * component: strategy.static(() => import('./my-component')),
    * ```
    */
-  // biome-ignore lint/suspicious/noExplicitAny: Component props vary by route
+  // eslint-disable-next-line typescript/no-explicit-any -- Component props vary by route
   component?: RouteComponent<any>;
 };
 
@@ -1396,8 +1567,8 @@ export type AppRouteConfig<
   TEventStreams extends EventStreamRouteMap,
   TAdditionalContextCodecs extends ContextCodecMap,
   TLoaderSchema extends AnyLoaderSchema | undefined,
-  TRequestsCapabilities extends
-    readonly CapabilityDefinition[] = readonly CapabilityDefinition[],
+  TRequestsCapabilities extends readonly CapabilityDefinition[] =
+    readonly CapabilityDefinition[],
 > = {
   /** Route name (literal type preserved) */
   name: TName;
@@ -1411,16 +1582,15 @@ export type AppRouteConfig<
   additionalContextCodecs: TAdditionalContextCodecs;
   /** Loader configuration - schema and load function/marker */
   loader: TLoaderSchema extends AnyLoaderSchema
-    ?
-        | LoaderConfig<
-            TApiRoutes,
-            PathTreeParams<TPath>,
-            Record<string, string | undefined>, // Query params - will be schema-based later
-            CombinedLoaderContext<TApiRoutes, TAdditionalContextCodecs>,
-            CombinedLoaderContextResult<TApiRoutes, TAdditionalContextCodecs>,
-            TLoaderSchema
-          >
-        | undefined
+    ? | LoaderConfig<
+          TApiRoutes,
+          PathTreeParams<TPath>,
+          Record<string, string | undefined>, // Query params - will be schema-based later
+          CombinedLoaderContext<TApiRoutes, TAdditionalContextCodecs>,
+          CombinedLoaderContextResult<TApiRoutes, TAdditionalContextCodecs>,
+          TLoaderSchema
+        >
+      | undefined
     : undefined;
   /** Capabilities this route requests from parent */
   requestsCapabilities: TRequestsCapabilities;
@@ -1428,8 +1598,7 @@ export type AppRouteConfig<
   skeleton: ReactComponent | undefined;
   /** Error boundary component */
   errorBoundary:
-    | ReactComponent<{ error: unknown; reset: () => void }>
-    | undefined;
+    ReactComponent<{ error: unknown; reset: () => void }> | undefined;
   /** Loading delay in ms */
   loadingDelay: number;
   /** Whether this is an index route */
@@ -1440,7 +1609,7 @@ export type AppRouteConfig<
    * The component to render for this route.
    * Can be a sync component, lazy component ref, or static component ref.
    */
-  // biome-ignore lint/suspicious/noExplicitAny: Component props vary by route
+  // eslint-disable-next-line typescript/no-explicit-any -- Component props vary by route
   component: RouteComponent<any> | undefined;
   /** Get the path pattern */
   getPath: () => string;
@@ -1493,8 +1662,8 @@ export function createAppRoute<
   TEventStreams extends EventStreamRouteMap = Record<string, never>,
   TAdditionalContextCodecs extends ContextCodecMap = Record<string, never>,
   TLoaderSchema extends AnyLoaderSchema | undefined = undefined,
-  TRequestsCapabilities extends
-    readonly CapabilityDefinition[] = readonly CapabilityDefinition[],
+  TRequestsCapabilities extends readonly CapabilityDefinition[] =
+    readonly CapabilityDefinition[],
 >(
   options: AppRouteOptions<
     TName,
@@ -1535,7 +1704,7 @@ export function createAppRoute<
     apiRoutes,
     eventStreams,
     additionalContextCodecs,
-    // biome-ignore lint/suspicious/noExplicitAny: Type narrowing handled by generics
+    // eslint-disable-next-line typescript/no-explicit-any -- Type narrowing handled by generics
     loader: loader as any,
     requestsCapabilities,
     skeleton,
@@ -1557,28 +1726,42 @@ export function createAppRoute<
 /**
  * Extract path params type from an AppPath
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-export type PathParams<T> = T extends AppPath<infer P, any> ? P : never;
+export type PathParams<T> = T extends {
+  makeLink: (
+    params: infer P,
+    query?: Partial<WireQueryShape<Record<string, string | undefined>>>,
+  ) => string;
+}
+  ? P
+  : never;
 
 /**
  * Extract query params type from an AppPath
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-export type PathQuery<T> = T extends AppPath<any, infer Q> ? Q : never;
+export type PathQuery<T> = T extends {
+  makeLink: (
+    params: WirePathShape<Record<string, unknown>>,
+    query?: infer Q,
+  ) => string;
+}
+  ? Q extends Partial<infer Query>
+    ? Query
+    : never
+  : never;
 
 /**
  * Extract capabilities from an AppPath
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-export type PathCapabilities<T> = T extends AppPath<any, any, infer C>
+export type PathCapabilities<T> = T extends { readonly capabilities: infer C }
   ? C
   : CapabilityDefinitionMap;
 
 /**
  * Extract virtual outlets from an AppPath
  */
-// biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-export type PathVirtualOutlets<T> = T extends AppPath<any, any, any, infer V>
+export type PathVirtualOutlets<T> = T extends {
+  readonly virtualOutlets: infer V;
+}
   ? V
   : VirtualOutletMap;
 
@@ -1586,7 +1769,7 @@ export type PathVirtualOutlets<T> = T extends AppPath<any, any, any, infer V>
  * Extract path params from an AppRouteConfig
  */
 export type RouteParams<T> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
   T extends AppRouteConfig<any, infer P, any, any, any, any>
     ? PathTreeParams<P>
     : never;
@@ -1596,7 +1779,7 @@ export type RouteParams<T> =
  * Note: Currently returns generic type, will be schema-based later
  */
 export type RouteQueryParams<T> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
   T extends AppRouteConfig<any, any, any, any, any, any>
     ? Record<string, string | undefined>
     : never;
@@ -1605,7 +1788,7 @@ export type RouteQueryParams<T> =
  * Extract API routes map from an AppRouteConfig
  */
 export type RouteApiRoutes<T> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
   T extends AppRouteConfig<any, any, infer A extends ApiRouteMap, any, any, any>
     ? A
     : never;
@@ -1613,19 +1796,9 @@ export type RouteApiRoutes<T> =
 /**
  * Extract EventStream routes map from an AppRouteConfig
  */
-export type RouteEventStreams<T> = T extends AppRouteConfig<
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  infer S extends EventStreamRouteMap,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any
->
+export type RouteEventStreams<T> = T extends {
+  eventStreams: infer S extends EventStreamRouteMap;
+}
   ? S
   : never;
 
@@ -1633,7 +1806,7 @@ export type RouteEventStreams<T> = T extends AppRouteConfig<
  * Extract capabilities from an AppRouteConfig's path tree node
  */
 export type RouteCapabilities<T> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
   T extends AppRouteConfig<any, infer P, any, any, any, any>
     ? PathTreeCapabilities<P>
     : CapabilityDefinitionMap;
@@ -1643,7 +1816,7 @@ export type RouteCapabilities<T> =
  * Note: PathTreeNode doesn't support virtual outlets yet, returns empty map
  */
 export type RouteVirtualOutlets<T> =
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
+  // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
   T extends AppRouteConfig<any, any, any, any, any, any>
     ? VirtualOutletMap // PathTreeNode doesn't have virtual outlets yet
     : VirtualOutletMap;
@@ -1651,64 +1824,58 @@ export type RouteVirtualOutlets<T> =
 /**
  * Extract additional context codec map from an AppRouteConfig
  */
-export type RouteAdditionalContextCodecs<T> = T extends AppRouteConfig<
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  infer C extends ContextCodecMap,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any
->
-  ? C
-  : never;
+export type RouteAdditionalContextCodecs<T> =
+  T extends AppRouteConfig<
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    infer C extends ContextCodecMap,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any
+  >
+    ? C
+    : never;
 
 /**
  * Extract loader schema from an AppRouteConfig
  */
-export type RouteLoaderSchema<T> = T extends AppRouteConfig<
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any,
-  infer S extends AnyLoaderSchema | undefined,
-  // biome-ignore lint/suspicious/noExplicitAny: Required for extraction
-  any
->
-  ? S
-  : never;
+export type RouteLoaderSchema<T> =
+  T extends AppRouteConfig<
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any,
+    infer S extends AnyLoaderSchema | undefined,
+    // eslint-disable-next-line typescript/no-explicit-any -- Required for extraction
+    any
+  >
+    ? S
+    : never;
 
 /**
  * Extract loader data type from an AppRouteConfig
  */
-export type RouteLoaderData<T> = RouteLoaderSchema<T> extends LoaderSchema<
-  infer D,
-  infer _E
->
-  ? D
-  : unknown;
+export type RouteLoaderData<T> =
+  RouteLoaderSchema<T> extends LoaderSchema<infer D, infer _E> ? D : unknown;
 
 /**
  * Extract loader error type from an AppRouteConfig
  */
-export type RouteLoaderError<T> = RouteLoaderSchema<T> extends LoaderSchema<
-  infer _D,
-  infer E
->
-  ? E
-  : unknown;
+export type RouteLoaderError<T> =
+  RouteLoaderSchema<T> extends LoaderSchema<infer _D, infer E> ? E : unknown;
 
 /**
  * Extract full loader result type (SerializableResult) from an AppRouteConfig
@@ -1732,13 +1899,8 @@ export type RouteHasSkeleton<T> = T extends { skeleton: ReactComponent }
 export type EventStreamImplementations<
   TEventStreams extends EventStreamRouteMap,
 > = {
-  [K in keyof TEventStreams]: TEventStreams[K] extends EventStreamRoute<
-    infer Path,
-    infer Types
-  >
-    ? Types extends EventStreamRouteNamedTypes<Path>
-      ? EventStreamHandler<Path, Types>
-      : never
+  [K in keyof TEventStreams]: TEventStreams[K] extends AnyEventStreamRoute
+    ? EventStreamHandler<TEventStreams[K]>
     : never;
 };
 
@@ -1763,7 +1925,7 @@ export type EventStreamImplementations<
  * ```
  */
 export type RoutePageProps<
-  // biome-ignore lint/suspicious/noExplicitAny: Permissive constraint for page props extraction
+  // eslint-disable-next-line typescript/no-explicit-any -- Permissive constraint for page props extraction
   T extends AppRouteConfig<any, any, any, any, any, any, any>,
 > = {
   /** Typed API route implementations for mutations */

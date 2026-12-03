@@ -1,0 +1,9 @@
+import { createAppPath } from '../../../lib/app-route';
+import { Link, type NavigateFn, Redirect } from '../../../lib/router';
+
+const href = createAppPath('/destination').makeLink({});
+const navigate = null as unknown as NavigateFn;
+
+Link({ to: href });
+Redirect({ to: href });
+navigate(href);

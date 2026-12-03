@@ -5,8 +5,9 @@
  */
 
 declare module 'virtual:storybook' {
-  import type { StoryManifest } from './types';
+  type Module = import('@inkibra/storybook/types').VirtualStorybookModule;
 
-  export const manifest: StoryManifest;
-  export const importModuleByFileId: Record<string, () => Promise<unknown>>;
+  export const storybookConfig: Module['storybookConfig'];
+  export const manifest: Module['manifest'];
+  export const importModuleByFilePath: Module['importModuleByFilePath'];
 }

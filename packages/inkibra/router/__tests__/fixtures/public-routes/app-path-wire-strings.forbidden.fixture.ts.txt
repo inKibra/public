@@ -1,0 +1,24 @@
+import { createAppPath } from '../../../lib/app-route';
+
+type MemberId = { readonly type: 'MemberId'; readonly value: string };
+
+type MemberQuery = { readonly filter: 'open' | 'closed' };
+
+const memberPath = createAppPath<{ memberId: MemberId }, MemberQuery>('/members/:memberId');
+
+const memberUrl = memberPath.makeLink({ memberId: 'm_123' }, { filter: 'open' });
+const broadQueryUrl = memberPath.makeLink({ memberId: 'm_123' }, { filter: 'archived' });
+const matched = memberPath.match('/members/m_123?filter=open');
+
+if (matched) {
+  const memberId: string = matched.params.memberId;
+  const filter: string | undefined = matched.query.filter;
+  const domainMemberId: MemberId = matched.params.memberId; // forbidden-addition
+  const exactFilter: 'open' = matched.query.filter; // forbidden-addition
+  void memberId;
+  void filter;
+}
+
+memberPath.makeLink({ memberId: { type: 'MemberId', value: 'm_123' } }, { filter: 'open' }); // forbidden-addition
+void memberUrl;
+void broadQueryUrl;

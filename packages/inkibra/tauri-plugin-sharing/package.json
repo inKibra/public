@@ -1,22 +1,28 @@
 {
   "name": "@inkibra/tauri-plugin-sharing",
-  "version": "0.2.5",
+  "version": "0.4.0",
   "author": "You",
-  "description": "",
+  "description": "Native iOS sharing (UIActivityViewController) for Tauri apps",
   "license": "MIT",
   "type": "module",
-  "main": "./build/index.js",
-  "types": "./index.ts",
+  "main": "index.ts",
+  "types": "index.ts",
   "scripts": {
-    "build": "npx tsc",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "test": "bun test",
+    "test:swift": "cd ios/SharingCore && swift test",
+    "build": "bun build ./index.ts --outdir build --target browser --packages external",
     "clean": "rm -rf build",
-    "prepublishOnly": "npm run clean && npx tsc"
+    "prepublishOnly": "npm run clean && bun run build"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.5.0"
+    "@tauri-apps/api": "catalog:"
   },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/inkibra/tauri-plugins.git"
+  "exports": {
+    ".": "./index.ts",
+    "./share-item": "./share-item.ts"
+  },
+  "devDependencies": {
+    "@happy-dom/global-registrator": "catalog:"
   }
 }

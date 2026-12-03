@@ -6,6 +6,7 @@
  * so the HMR server can find and rebuild them when files change.
  */
 
+import * as path from 'node:path';
 import type { ClientBundleInfo } from '../client-stub';
 
 /**
@@ -41,6 +42,19 @@ interface RegistryEntry extends RegisteredFrontend {
  */
 class HmrFrontendRegistry {
   private frontends = new Map<string, RegistryEntry>();
+  private registrationListeners = new Set<
+    (frontend: RegisteredFrontend) => void
+  >();
+
+  onRegister(listener: (frontend: RegisteredFrontend) => void): () => void {
+    this.registrationListeners.add(listener);
+    for (const frontend of this.frontends.values()) {
+      listener(frontend);
+    }
+    return () => {
+      this.registrationListeners.delete(listener);
+    };
+  }
 
   /**
    * Register a frontend for HMR.
@@ -51,6 +65,9 @@ class HmrFrontendRegistry {
     this.frontends.set(frontend.entryPoint, {
       ...frontend,
     });
+    for (const listener of this.registrationListeners) {
+      listener(frontend);
+    }
   }
 
   /**
@@ -95,13 +112,15 @@ class HmrFrontendRegistry {
 
     for (const frontend of this.frontends.values()) {
       for (const watchDir of frontend.watchDirs) {
-        // Normalize paths for comparison
-        const normalizedWatch = watchDir.replace(/\\/g, '/');
-        const normalizedChanged = changedPath.replace(/\\/g, '/');
-
+        const relative = path.relative(
+          path.resolve(watchDir),
+          path.resolve(changedPath),
+        );
         if (
-          normalizedChanged.includes(normalizedWatch) ||
-          normalizedChanged.startsWith(normalizedWatch)
+          relative === '' ||
+          (!relative.startsWith(`..${path.sep}`) &&
+            relative !== '..' &&
+            !path.isAbsolute(relative))
         ) {
           affected.push(frontend);
           break;
@@ -124,6 +143,7 @@ class HmrFrontendRegistry {
 
     console.log(`[HMR Registry] Rebuilding: ${frontend.name}`);
     const startTime = Date.now();
+    delete frontend.cachedBundleInfo;
 
     try {
       const bundleInfo = await frontend.rebuild();

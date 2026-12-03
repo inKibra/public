@@ -1,13 +1,21 @@
-import type { RunQueryFn } from '@inkibra/router';
-import { AwaitResult } from '@inkibra/router';
+import {
+  type QueryApiRoutes,
+  type QueryContext,
+  type RunQueryFn,
+} from '@inkibra/router';
 import type React from 'react';
 import { useMemo, useState } from 'react';
 import type { Task } from '../shared/types';
 import { activityQuery, getTaskQuery } from './queries/task-queries';
+import { AwaitResult } from '@inkibra/router/react';
+
+type TaskPanelRoutes = QueryApiRoutes<typeof getTaskQuery> &
+  QueryApiRoutes<typeof activityQuery>;
+type TaskPanelCtx = QueryContext<typeof getTaskQuery>;
 
 type TaskPanelProps = {
   query: { taskPanel?: { taskId?: string } };
-  runQuery: RunQueryFn<any, any>;
+  runQuery: RunQueryFn<TaskPanelCtx, TaskPanelRoutes>;
   navigate: (path: string) => void;
 };
 
@@ -17,13 +25,11 @@ export function TaskPanel({ query, runQuery, navigate }: TaskPanelProps) {
 
   const [taskPromise] = useMemo(() => {
     if (!selectedTaskId) return [null] as const;
-    // biome-ignore lint/suspicious/noExplicitAny: Query args type inference is complex
     return [runQuery(getTaskQuery, { taskId: selectedTaskId })[0]] as const;
   }, [runQuery, selectedTaskId]);
 
   const [recentPromise] = useMemo(() => {
     if (selectedTaskId) return [null] as const;
-    // biome-ignore lint/suspicious/noExplicitAny: Query args type inference is complex
     return [runQuery(activityQuery, { limit: 10 })[0]] as const;
   }, [runQuery, selectedTaskId]);
 

@@ -28,7 +28,7 @@ export interface DevServer {
   port: number;
 
   /** Stop the server and HMR watchers */
-  stop: () => void;
+  stop: (closeActiveConnections?: boolean) => Promise<void>;
 }
 
 /**
@@ -63,6 +63,7 @@ export function createDevServer(options: DevServerOptions): DevServer {
   const server = Bun.serve({
     port,
     hostname,
+    idleTimeout: options.idleTimeout,
     development: true, // Enable Bun's dev mode features
 
     fetch(req, server) {
@@ -97,9 +98,9 @@ export function createDevServer(options: DevServerOptions): DevServer {
     url,
     port: server.port ?? port,
 
-    stop() {
+    async stop(closeActiveConnections?: boolean) {
       hmrServer?.stop();
-      server.stop();
+      await server.stop(closeActiveConnections);
     },
   };
 }

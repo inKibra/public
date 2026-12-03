@@ -18,9 +18,18 @@ export type ClientBuildCliArgs = {
   inlineCss: boolean;
   /** Generate OTA manifest with hash, url, version fields */
   otaManifest: boolean;
+  invalidSplitEsmPolicy?: 'warn-and-rebuild-without-splitting' | 'fail';
+  /**
+   * Module specifiers of directories that mirror the published `/dist/` URL
+   * space. When present, extracted CSS references to `/dist/...` are bundled:
+   * rewritten relative to the CSS file and listed as hashed manifest outputs.
+   */
+  cssAssetRoots?: string[];
   /** Package version (for OTA manifest) */
   version: string;
 };
+
+export type BunOutputKind = 'entry-point' | 'chunk' | 'asset';
 
 /**
  * Information about a single output chunk (for bundle splitting)
@@ -37,7 +46,7 @@ export type ChunkOutput = {
   /** Original import path that created this chunk (e.g., './routes/layout') */
   importPath: string;
   /** Output kind */
-  kind: 'entry-point' | 'chunk';
+  kind: BunOutputKind;
 };
 
 /**
@@ -61,6 +70,10 @@ export type ClientBuildResultWithChunks = {
   entryHash: string;
   /** Entry point full SHA256 hash (64 chars) for integrity verification */
   entryFullHash: string;
+  /** Full SHA256 over the complete externally-loaded asset inventory */
+  bundleFullHash?: string;
+  /** Short hash derived from bundleFullHash */
+  bundleHash?: string;
   /** All outputs (entry + chunks) */
   outputs: ChunkOutput[];
   /** Map from import path to chunk URL */
@@ -71,6 +84,8 @@ export type ClientBuildResultWithChunks = {
   cssUrl?: string;
   /** CSS content hash (when cssOutput is 'external') */
   cssHash?: string;
+  /** Full CSS content SHA256 (when cssOutput is 'external') */
+  cssFullHash?: string;
 };
 
 export function parseClientBuildArgs(args: string[]): ClientBuildCliArgs {
@@ -109,6 +124,13 @@ export function parseClientBuildArgs(args: string[]): ClientBuildCliArgs {
     format: (parsed.format as 'esm' | 'cjs' | 'iife') || 'esm',
     inlineCss: parsed['inline-css'] === 'true',
     otaManifest: parsed['ota-manifest'] === 'true',
+    invalidSplitEsmPolicy:
+      parsed['invalid-split-esm-policy'] === 'fail'
+        ? 'fail'
+        : 'warn-and-rebuild-without-splitting',
+    cssAssetRoots: parsed['css-asset-roots']
+      ? parsed['css-asset-roots'].split(',').filter(Boolean)
+      : undefined,
     version: parsed.version || '0.0.0',
   };
 }

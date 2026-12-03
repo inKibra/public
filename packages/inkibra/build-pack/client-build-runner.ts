@@ -27,7 +27,12 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { BunPlugin } from 'bun';
-import { isHmrEnabled } from './client-config';
+import {
+  getAssetBuildMode,
+  type InvalidSplitEsmPolicy,
+  isHmrEnabled,
+} from './client-config';
+import { removeLegacySelectorFallbacks } from './css-selector-fallbacks';
 import { createReactRefreshPlugin } from './hmr';
 import { assetsPathPlugin } from './plugins/assets-path-plugin';
 import type {
@@ -38,7 +43,7 @@ import type {
 } from './plugins/client-build-cli-args';
 import { parseClientBuildArgs } from './plugins/client-build-cli-args';
 import { loadSchemasPlugin } from './plugins/load-schemas-plugin';
-import { vanillaBuildPlugin } from './plugins/vanilla-extract-plugin';
+import { validateSplitEsmOutput } from './split-esm-validator';
 
 // ============================================================================
 // Types
@@ -54,8 +59,6 @@ export type ClientBuildPlugins = {
   assetsPath?: boolean;
   /** Enable React Refresh for HMR (default: NODE_ENV !== 'production') */
   reactRefresh?: boolean;
-  /** Enable vanilla-extract CSS processing (default: true) */
-  vanillaExtract?: boolean;
 };
 
 /**
@@ -96,6 +99,9 @@ export type ClientBuildRunnerConfig = {
 
   /** Override Bun.build options directly */
   buildOptions?: Partial<Parameters<typeof Bun.build>[0]>;
+
+  /** Policy when split-ESM output is invalid (consumed via the client manifest path). */
+  invalidSplitEsmPolicy?: InvalidSplitEsmPolicy;
 };
 
 // ============================================================================
@@ -112,19 +118,11 @@ function createFileTrackingPlugin(resolvedDirs: Set<string>): BunPlugin {
   return {
     name: 'file-tracker',
     setup(build) {
-      build.onResolve({ filter: /.*/ }, (args) => {
-        // Only track relative and absolute paths (not bare imports like 'react')
-        if (args.path.startsWith('.') || args.path.startsWith('/')) {
-          const resolved = args.path.startsWith('/')
-            ? args.path
-            : path.resolve(args.resolveDir, args.path);
-
-          // Exclude node_modules
-          if (!resolved.includes('node_modules')) {
-            resolvedDirs.add(path.dirname(resolved));
-          }
+      build.onLoad({ filter: /.*/ }, (args) => {
+        // Observe resolved files without intercepting dependency resolution.
+        if (!args.path.includes('node_modules')) {
+          resolvedDirs.add(path.dirname(args.path));
         }
-        // Return undefined to let Bun handle the actual resolution
         return undefined;
       });
     },
@@ -159,56 +157,77 @@ function getRelativeWatchDirs(
 }
 
 function getWorkspaceDependencyWatchDirs(packageDir: string): string[] {
-  const pkgPath = path.join(packageDir, 'package.json');
-  if (!fs.existsSync(pkgPath)) {
-    return [];
-  }
-
-  let pkg: {
-    dependencies?: Record<string, string>;
-    devDependencies?: Record<string, string>;
-    peerDependencies?: Record<string, string>;
-  };
-
-  try {
-    pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as typeof pkg;
-  } catch {
-    return [];
-  }
-
-  const deps = {
-    ...pkg.dependencies,
-    ...pkg.devDependencies,
-    ...pkg.peerDependencies,
-  };
-
-  const workspaceRoot = path.dirname(packageDir);
+  const sourcePackageDir = path.resolve(packageDir);
+  const pendingDirs = [sourcePackageDir];
+  const visitedDirs = new Set<string>(pendingDirs);
   const watchDirs = new Set<string>();
 
-  for (const [name, version] of Object.entries(deps)) {
-    if (!name.startsWith('@inkibra/')) continue;
-    if (typeof version === 'string' && !version.startsWith('workspace:')) {
+  for (const currentPackageDir of pendingDirs) {
+    const pkgPath = path.join(currentPackageDir, 'package.json');
+    if (!fs.existsSync(pkgPath)) continue;
+
+    let pkg: {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+      peerDependencies?: Record<string, string>;
+    };
+
+    try {
+      pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+    } catch {
       continue;
     }
 
-    const packageName = name.replace('@inkibra/', '');
-    const depDir = path.join(workspaceRoot, packageName);
-    if (!fs.existsSync(depDir)) {
-      continue;
-    }
+    const deps = {
+      ...pkg.dependencies,
+      ...pkg.devDependencies,
+      ...pkg.peerDependencies,
+    };
+    const workspaceRoot = path.dirname(currentPackageDir);
 
-    const relative = path.relative(packageDir, depDir);
-    if (relative && relative !== '.') {
-      watchDirs.add(relative);
+    for (const [name, version] of Object.entries(deps)) {
+      if (!name.startsWith('@inkibra/')) continue;
+      if (typeof version === 'string' && !version.startsWith('workspace:')) {
+        continue;
+      }
+
+      const packageName = name.replace('@inkibra/', '');
+      const depDir = path.join(workspaceRoot, packageName);
+      if (visitedDirs.has(depDir) || !fs.existsSync(depDir)) continue;
+
+      visitedDirs.add(depDir);
+      pendingDirs.push(depDir);
+      watchDirs.add(path.relative(sourcePackageDir, depDir));
     }
   }
 
   return [...watchDirs].sort();
 }
 
+/**
+ * The build's result as one short line: whether it built, its entry, and how
+ * much it emitted. The whole result (every output and chunk) is the manifest
+ * on disk, never a log line: pulumi's `local.Command` stops reading a
+ * command's output at a line over 64 KiB, the build then blocks on its full
+ * pipe, and `pulumi up` hangs without a word (a frontend with about a hundred
+ * outputs crossed it; CI runs 43549760724 and 43553299490).
+ */
+export function buildResultLine(
+  result: ClientBuildResult | ClientBuildResultWithChunks,
+): string {
+  if (!('outputs' in result)) return JSON.stringify(result);
+  return JSON.stringify({
+    success: result.success,
+    entryUrl: result.entryUrl,
+    entryHash: result.entryHash,
+    outputs: result.outputs.length,
+    chunks: Object.keys(result.chunkMap).length,
+  });
+}
+
 function outputResult(result: ClientBuildResult | ClientBuildResultWithChunks) {
   console.log('>>>BUILD_RESULT_START>>>');
-  console.log(JSON.stringify(result));
+  console.log(buildResultLine(result));
   console.log('>>>BUILD_RESULT_END>>>');
 }
 
@@ -231,6 +250,65 @@ function computeHash(content: string): { short: string; full: string } {
     short: fullHash.slice(0, 8),
     full: fullHash,
   };
+}
+
+function computeBytesHash(bytes: Uint8Array): { short: string; full: string } {
+  const fullHash = createHash('sha256').update(bytes).digest('hex');
+  return { short: fullHash.slice(0, 8), full: fullHash };
+}
+
+const PUBLISHED_CSS_URL =
+  /url\(\s*(['"]?)(\/dist\/[^'")\s?#]+)([?#][^'")\s]*)?\1\s*\)/g;
+
+/**
+ * Bundle the published files an extracted stylesheet references.
+ *
+ * Root-relative `/dist/...` references resolve against the publishing host,
+ * which a mirrored copy (the native OTA cache, served from its own scheme)
+ * does not have. Rewriting them relative to the stylesheet keeps one
+ * stylesheet valid on the web and in the mirror, provided the referenced
+ * files ship with it — so each one becomes a hashed manifest output.
+ */
+async function bundleCssPublishedAssets(
+  css: string,
+  cssPublicUrl: string,
+  roots: readonly string[],
+  packageDir: string,
+): Promise<{ css: string; assets: ChunkOutput[] }> {
+  const assets = new Map<string, ChunkOutput>();
+  const cssDir = path.posix.dirname(cssPublicUrl);
+  for (const match of css.matchAll(PUBLISHED_CSS_URL)) {
+    const url = match[2];
+    if (!url || assets.has(url)) continue;
+    const published = url.slice('/dist/'.length);
+    let sourcePath: string | undefined;
+    for (const root of roots) {
+      try {
+        sourcePath = Bun.resolveSync(`${root}/${published}`, packageDir);
+        break;
+      } catch {}
+    }
+    if (!sourcePath) {
+      throw new Error(
+        `[Build] Stylesheet references ${url}, which no cssAssetRoots entry (${roots.join(', ')}) provides`,
+      );
+    }
+    const hash = computeBytesHash(await Bun.file(sourcePath).bytes());
+    assets.set(url, {
+      path: path.posix.relative(cssDir, url),
+      url,
+      hash: hash.short,
+      fullHash: hash.full,
+      importPath: url,
+      kind: 'asset',
+    });
+  }
+  const rewritten = css.replace(
+    PUBLISHED_CSS_URL,
+    (_whole, _quote: string, url: string, suffix: string | undefined) =>
+      `url("${path.posix.relative(cssDir, url)}${suffix ?? ''}")`,
+  );
+  return { css: rewritten, assets: [...assets.values()] };
 }
 
 function createInlineCssInjection(cssContent: string, hash: string): string {
@@ -324,7 +402,6 @@ function resolveConfig(config: ClientBuildRunnerConfig) {
     loadSchemas: plugins.loadSchemas ?? true,
     assetsPath: plugins.assetsPath ?? true,
     reactRefresh: plugins.reactRefresh ?? isHmrEnabled(),
-    vanillaExtract: plugins.vanillaExtract ?? true,
   };
 
   // Path defaults
@@ -343,6 +420,7 @@ function resolveConfig(config: ClientBuildRunnerConfig) {
     envDefines,
     additionalPlugins,
     buildOptions,
+    invalidSplitEsmPolicy: config.invalidSplitEsmPolicy,
   };
 }
 
@@ -354,12 +432,6 @@ function buildPluginsArray(
   cliArgs: ClientBuildCliArgs,
 ): BunPlugin[] {
   const plugins: BunPlugin[] = [];
-
-  // Vanilla-extract should be first to process .css.ts files before other plugins
-  if (config.plugins.vanillaExtract) {
-    plugins.push(vanillaBuildPlugin);
-    console.log('[Build] Vanilla-extract plugin enabled for CSS processing');
-  }
 
   if (config.plugins.loadSchemas) {
     plugins.push(loadSchemasPlugin);
@@ -405,18 +477,28 @@ function buildBunConfig(
     sourcemap: cliArgs.sourcemap,
     target: 'browser',
     format: cliArgs.format,
-    minify: cliArgs.minify,
+    // Keep whitespace/syntax minification but never rename identifiers:
+    // Bun 1.3.x code splitting can emit chunks whose `export { X as Y }`
+    // clause references a minified local that was renamed away, producing
+    // "SyntaxError: Export 'X' is not defined in module" at link time in the
+    // browser (observed on the admin client in CI linux builds).
+    minify: cliArgs.minify
+      ? { whitespace: true, syntax: true, identifiers: false }
+      : false,
     define: {
       global: 'globalThis',
       'process.env': JSON.stringify(envDefines),
       'import.meta.env': JSON.stringify({
         DEV: !isProduction,
         PROD: isProduction,
+        ASSET_BUILD_MODE: getAssetBuildMode(),
       }),
     },
     plugins,
     // Apply any direct overrides
     ...config.buildOptions,
+    // /dist URLs refer to published host assets, not absolute filesystem paths.
+    external: ['/dist/*', ...(config.buildOptions.external ?? [])],
   };
 
   // Configure output directory and splitting
@@ -452,11 +534,57 @@ async function buildClient(
   const resolvedDirs = new Set<string>();
 
   const plugins = buildPluginsArray(config, cliArgs);
-  // Add file tracking plugin at the start so it sees all resolutions
+  // Observe loaded files before other plugins handle their contents.
   plugins.unshift(createFileTrackingPlugin(resolvedDirs));
 
   const bunConfig = buildBunConfig(config, cliArgs, plugins);
-  const bundle = await Bun.build(bunConfig);
+  let bundle = await Bun.build(bunConfig);
+
+  // Validate before publishing assets or a manifest. A compiler regression can
+  // report success while exporting locals that do not exist in a split chunk.
+  async function findInvalidExport(outputs: Bun.BuildArtifact[]) {
+    for (const output of outputs) {
+      if (output.kind !== 'entry-point' && output.kind !== 'chunk') continue;
+      if (output.loader !== 'js' && output.loader !== 'jsx') continue;
+      const validation = validateSplitEsmOutput({
+        path: output.path,
+        text: await output.text(),
+      });
+      if (!validation.valid) return validation;
+    }
+    return undefined;
+  }
+
+  if (bundle.success && (bunConfig.format ?? 'esm') === 'esm') {
+    const invalid = await findInvalidExport(bundle.outputs);
+    if (invalid) {
+      const diagnostic = `entry=${cliArgs.entryPoint} output=${invalid.path} missingBinding=${invalid.missingBinding} exportName=${invalid.exportName} exportClause=${invalid.exportClauseExcerpt}`;
+      const policy =
+        cliArgs.invalidSplitEsmPolicy ??
+        config.invalidSplitEsmPolicy ??
+        'warn-and-rebuild-without-splitting';
+      if (!bunConfig.splitting || policy === 'fail') {
+        throw new Error(`[Build] ${invalid.message} ${diagnostic} action=fail`);
+      }
+      console.warn(
+        `[Build] Bun emitted invalid split ESM output; rebuilding without splitting. ${diagnostic} action=rebuild-with-splitting-false`,
+      );
+      // Bun may have written these artifacts already. Do not leave invalid
+      // chunks available for a later asset-directory upload.
+      for (const output of bundle.outputs) {
+        await fs.promises.rm(output.path, { force: true });
+      }
+      bundle = await Bun.build({ ...bunConfig, splitting: false });
+      if (bundle.success) {
+        const fallbackInvalid = await findInvalidExport(bundle.outputs);
+        if (fallbackInvalid) {
+          throw new Error(
+            `[Build] ${fallbackInvalid.message} action=fail-after-rebuild`,
+          );
+        }
+      }
+    }
+  }
 
   if (!bundle.success) {
     console.error('[Build] Build failed:', bundle.logs);
@@ -474,8 +602,8 @@ async function buildClient(
     process.exit(1);
   }
 
-  // Extract CSS output from vanilla-extract (if any)
-  // In outdir mode, vanilla-extract may output CSS as .js assets.
+  // Collect CSS emitted by the bundle (plain .css outputs plus CSS payloads
+  // that Bun emits as non-.css assets, e.g. imported stylesheet files).
   const cssOutputs = new Set<(typeof bundle.outputs)[number]>();
   const cssContents: string[] = [];
 
@@ -488,35 +616,48 @@ async function buildClient(
   }
 
   for (const output of bundle.outputs) {
-    if (output.kind !== 'asset' || output.path.endsWith('.css')) {
+    if (
+      output.kind !== 'asset' ||
+      output.path.endsWith('.css') ||
+      !output.path.endsWith('.js')
+    ) {
       continue;
     }
 
-    const content = await output.text();
-    const trimmedContent = content.trim();
-
-    // Detect CSS-like asset payloads while excluding real JavaScript.
-    const looksLikeCss =
-      /^(\/\*|html|body|\.|#|:root|@media|@keyframes|@font-face|@layer)/.test(
-        trimmedContent,
-      );
-    const looksLikeJs =
-      /^(import |export |function |const |var |let |"use strict")/.test(
-        trimmedContent,
-      );
-
-    if (!looksLikeCss || looksLikeJs) {
-      continue;
-    }
-
+    // With chunk naming configured, Bun 1.3 emits imported CSS side outputs
+    // as `asset` artifacts carrying the `.js` chunk suffix. JavaScript
+    // outputs remain `entry-point` or `chunk`, so artifact kind is the stable
+    // discriminator; inspecting the first CSS token drops minified outputs
+    // that begin in the middle of a declaration.
     cssOutputs.add(output);
-    cssContents.push(content);
+    cssContents.push(await output.text());
     console.log('[Build] Found CSS in asset file:', output.path);
   }
 
-  let cssContent = cssContents.join('\n\n');
+  let cssContent = removeLegacySelectorFallbacks(cssContents.join('\n\n'));
 
   const entryDir = path.dirname(cliArgs.entryPoint);
+  const cssEntryName = path
+    .basename(cliArgs.entryPoint, '.tsx')
+    .replace('.client', '');
+  let cssAssets: ChunkOutput[] = [];
+  if (cliArgs.cssAssetRoots && cliArgs.cssAssetRoots.length > 0) {
+    if (cliArgs.inlineCss) {
+      throw new Error('[Build] cssAssetRoots requires extracted CSS');
+    }
+    if (cssContent) {
+      // The final name carries the content hash, but the directory is fixed,
+      // and relative references depend only on the directory.
+      const bundled = await bundleCssPublishedAssets(
+        cssContent,
+        `${cliArgs.publicPath}/${cssEntryName}.client.css`,
+        cliArgs.cssAssetRoots,
+        config.packageDir,
+      );
+      cssContent = bundled.css;
+      cssAssets = bundled.assets;
+    }
+  }
   const outputs: ChunkOutput[] = [];
   let entryUrl = '';
   let entryHash = '';
@@ -524,27 +665,6 @@ async function buildClient(
   const chunkMap: Record<string, string> = {};
   let cssUrl: string | undefined;
   let cssHash: string | undefined;
-
-  // Scan all JS outputs for embedded CSS if we haven't found a CSS file yet
-  if (!cssContent) {
-    const extractedCss: string[] = [];
-    for (const output of bundle.outputs) {
-      if (output.kind === 'chunk' || output.kind === 'entry-point') {
-        const text = await output.text();
-        // Look for vanilla-extract CSS strings in the JS
-        const matches = text.match(/\/\* vanilla-extract-css-ns:[\s\S]*?\*\//g);
-        if (matches) {
-          extractedCss.push(...matches);
-          console.log(
-            `[Build] Extracted ${matches.length} CSS blocks from ${path.basename(output.path)}`,
-          );
-        }
-      }
-    }
-    if (extractedCss.length > 0) {
-      cssContent = extractedCss.join('\n\n');
-    }
-  }
 
   const cssContentHash = cssContent ? computeHash(cssContent) : null;
   const inlineCssInjection =
@@ -557,11 +677,8 @@ async function buildClient(
     if (!cssContentHash) {
       throw new Error('[Build] Missing CSS hash for external CSS output');
     }
-    const entryName = path
-      .basename(cliArgs.entryPoint, '.tsx')
-      .replace('.client', '');
     cssHash = cssContentHash.short;
-    const cssFileName = `${entryName}.client.${cssHash}.css`;
+    const cssFileName = `${cssEntryName}.client.${cssHash}.css`;
     const cssOutputPath = path.join(cliArgs.outputDir, cssFileName);
     await Bun.write(cssOutputPath, cssContent);
     cssUrl = `${cliArgs.publicPath}/${cssFileName}`;
@@ -622,6 +739,23 @@ async function buildClient(
     console.log(`  ${output.kind}: ${relativePath} -> ${url}`);
   }
 
+  outputs.push(...cssAssets);
+
+  // One identity for everything a client loads: a stylesheet- or font-only
+  // change must still produce a new bundle (the entry hash alone would not).
+  const bundleFullHash = createHash('sha256')
+    .update(
+      [
+        ...outputs.map((output) => `${output.url}\n${output.fullHash}`),
+        ...(cssUrl && cssContentHash
+          ? [`${cssUrl}\n${cssContentHash.full}`]
+          : []),
+      ]
+        .sort()
+        .join('\n'),
+    )
+    .digest('hex');
+
   // Compute watch directories from tracked paths and workspace deps
   const watchDirs = Array.from(
     new Set([
@@ -653,6 +787,9 @@ async function buildClient(
     watchDirs,
     cssUrl,
     cssHash,
+    cssFullHash: cssUrl ? cssContentHash?.full : undefined,
+    bundleFullHash,
+    bundleHash: bundleFullHash.slice(0, 8),
   };
 
   // Add OTA-specific fields when generating OTA manifest
@@ -729,7 +866,8 @@ export function createClientBuildRunner(config: ClientBuildRunnerConfig) {
       const cliArgs = parseClientBuildArgs(process.argv.slice(2));
 
       try {
-        await runWithArgs(cliArgs);
+        // Build scripts spawned by clientBuildPlugin serve assets from this manifest.
+        await runWithArgs(cliArgs, { writeManifest: true });
       } catch (error) {
         console.error('[Build] Build failed with error:', error);
         process.exit(1);

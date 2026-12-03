@@ -61,6 +61,7 @@ struct WatchNotificationResult: Encodable {
 class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     private var registrationInvoke: Invoke?
     private var notificationChannels: [Channel] = []
+    private var pendingNotificationTap: NotificationEvent?
     private var originalDelegate: UIApplicationDelegate?
     
     override init() {
@@ -291,11 +292,7 @@ class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
             payload: userInfo
         ))
         
-        if #available(iOS 14.0, *) {
-            completionHandler([.banner, .sound, .badge, .list])
-        } else {
-            completionHandler([.alert, .sound, .badge])
-        }
+        completionHandler([.banner, .sound, .badge, .list])
     }
     
     // Called when user taps on a notification
@@ -340,12 +337,44 @@ class NotificationsPlugin: Plugin, UNUserNotificationCenterDelegate {
     // Add method to watch for notifications
     @objc public func watchNotifications(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(WatchNotificationsArgs.self)
-        notificationChannels.append(args.channel)
-        invoke.resolve(WatchNotificationResult(success: true))
+        let subscribe = {
+            self.notificationChannels.append(args.channel)
+            if let event = self.pendingNotificationTap {
+                try? args.channel.send(event)
+                self.pendingNotificationTap = nil
+            }
+            invoke.resolve(WatchNotificationResult(success: true))
+        }
+
+        if Thread.isMainThread {
+            subscribe()
+        } else {
+            DispatchQueue.main.async(execute: subscribe)
+        }
     }
     
     // Helper method to emit events
     private func emitNotificationEvent(_ event: NotificationEvent) {
+        if Thread.isMainThread {
+            deliverNotificationEvent(event)
+        } else {
+            DispatchQueue.main.async {
+                self.deliverNotificationEvent(event)
+            }
+        }
+    }
+
+    private func deliverNotificationEvent(_ event: NotificationEvent) {
+        if notificationChannels.isEmpty {
+            switch event.type {
+            case .backgroundTap, .foregroundTap:
+                pendingNotificationTap = event
+            case .backgroundDelivery, .foregroundDelivery:
+                break
+            }
+            return
+        }
+
         notificationChannels.forEach { channel in
             try? channel.send(event)
         }

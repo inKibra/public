@@ -1,0 +1,39 @@
+{
+  "name": "@inkibra/site-driver-react",
+  "version": "0.2.19",
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "description": "React SSR primitives for Site Driver",
+  "main": "./index.tsx",
+  "types": "./index.tsx",
+  "exports": {
+    ".": "./index.tsx"
+  },
+  "license": "MIT",
+  "scripts": {
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write",
+    "test": "bun test",
+    "clean": "rm -rf build"
+  },
+  "dependencies": {
+    "@inkibra/site-driver-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:"
+  },
+  "devDependencies": {
+    "@inkibra/build-pack": "workspace:*",
+    "@inkibra/og": "workspace:*",
+    "react": "catalog:",
+    "react-dom": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/core.git"
+  }
+}

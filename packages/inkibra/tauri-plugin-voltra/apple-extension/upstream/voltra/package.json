@@ -1,0 +1,131 @@
+{
+  "name": "@use-voltra/ios-client",
+  "version": "2.1.1",
+  "description": "Client-only Voltra APIs for iOS",
+  "main": "./build/commonjs/index.js",
+  "module": "./build/module/index.js",
+  "types": "./build/typescript/module/index.d.ts",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "import": {
+        "types": "./build/typescript/module/index.d.ts",
+        "default": "./build/module/index.js"
+      },
+      "require": {
+        "types": "./build/typescript/commonjs/index.d.ts",
+        "default": "./build/commonjs/index.js"
+      },
+      "default": "./build/module/index.js"
+    },
+    "./package.json": "./package.json",
+    "./app.plugin": "./expo-plugin/app.plugin.js",
+    "./app.plugin.js": "./expo-plugin/app.plugin.js"
+  },
+  "files": [
+    "app.plugin.js",
+    "build",
+    "expo-plugin/app.plugin.js",
+    "expo-plugin/build",
+    "expo-plugin/src",
+    "ios",
+    "src",
+    "*.podspec",
+    "README.md"
+  ],
+  "dependencies": {
+    "@babel/core": "^7.27.4",
+    "@expo/config-plugins": "~10.1.2",
+    "@expo/plist": "^0.3.5",
+    "dedent": "^1.7.1",
+    "xcode": "^3.0.1",
+    "@use-voltra/expo-plugin": "^2.1.1",
+    "@use-voltra/ios": "^2.1.1",
+    "@use-voltra/compiler": "^2.1.1"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.14",
+    "@types/node": "^20.19.25",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.3.4"
+  },
+  "keywords": [
+    "react-native",
+    "expo",
+    "voltra",
+    "ios",
+    "live-activity"
+  ],
+  "author": "Saúl Sharma (https://x.com/saul_sharma), Szymon Chmal (https://x.com/chmalszymon)",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/callstackincubator/voltra.git",
+    "directory": "packages/ios-client"
+  },
+  "bugs": {
+    "url": "https://github.com/callstackincubator/voltra/issues"
+  },
+  "license": "MIT",
+  "homepage": "https://use-voltra.dev",
+  "react-native-builder-bob": {
+    "source": "src",
+    "output": "build",
+    "exclude": "**/{__tests__,__fixtures__,__mocks__,__rsc_tests__}/**",
+    "targets": [
+      [
+        "module",
+        {
+          "esm": true,
+          "sourceMaps": true
+        }
+      ],
+      [
+        "commonjs",
+        {
+          "esm": true,
+          "sourceMaps": true
+        }
+      ],
+      [
+        "typescript",
+        {
+          "project": "tsconfig.build.json"
+        }
+      ]
+    ]
+  },
+  "codegenConfig": {
+    "name": "VoltraSpec",
+    "type": "all",
+    "jsSrcsDir": "src",
+    "ios": {
+      "modulesProvider": {
+        "NativeVoltra": "NativeVoltra"
+      },
+      "components": {
+        "VoltraView": {
+          "className": "VoltraViewComponentView"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "pnpm run clean && pnpm run build:expo-plugin && bob build",
+    "build:expo-plugin": "node ../../scripts/build-package.mjs packages/ios-client/expo-plugin",
+    "clean": "rm -rf build && pnpm run clean:expo-plugin",
+    "clean:expo-plugin": "rm -rf expo-plugin/build",
+    "format:check": "pnpm run format:swift:check",
+    "format:fix": "pnpm run format:swift:fix",
+    "format:swift:check": "swiftformat --lint ios",
+    "format:swift:fix": "swiftformat ios",
+    "lint": "oxlint src expo-plugin/src",
+    "typecheck": "tsc -p tsconfig.typecheck.json --noEmit && tsc -p expo-plugin/tsconfig.typecheck.json --noEmit",
+    "test": "jest --config expo-plugin/jest.config.js",
+    "test:swift": "cd ios && swift test"
+  }
+}

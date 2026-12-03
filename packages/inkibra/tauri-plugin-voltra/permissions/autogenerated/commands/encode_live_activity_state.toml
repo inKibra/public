@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-encode-live-activity-state"
+description = "Enables the encode_live_activity_state command without any pre-configured scope."
+commands.allow = ["encode_live_activity_state"]
+
+[[permission]]
+identifier = "deny-encode-live-activity-state"
+description = "Denies the encode_live_activity_state command without any pre-configured scope."
+commands.deny = ["encode_live_activity_state"]

@@ -2,17 +2,11 @@ import SwiftRs
 import Tauri
 import UIKit
 
-struct CustomPattern: Decodable {
-    let durations: [Double]
-    let intensities: [Double]
-}
-
-struct VibratePayload: Decodable {
-    let pattern: String
-    let customPattern: CustomPattern?
-}
-
 struct ImpactFeedbackPayload: Decodable {
+    let style: String
+}
+
+struct NotificationFeedbackPayload: Decodable {
     let style: String
 }
 
@@ -21,6 +15,16 @@ struct HapticResponse: Encodable {
 }
 
 class HapticFeedbackPlugin: Plugin {
+    // Retained, prepare()d generators: creating a fresh generator per call
+    // (the prior implementation's pattern) discards the latency benefit
+    // `prepare()` exists for and was the "throwaway generator" defect this
+    // cutover removes.
+    private let lightImpactGenerator = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpactGenerator = UIImpactFeedbackGenerator(style: .medium)
+    private let heavyImpactGenerator = UIImpactFeedbackGenerator(style: .heavy)
+    private let selectionGenerator = UISelectionFeedbackGenerator()
+    private let notificationGenerator = UINotificationFeedbackGenerator()
+
     private func log(_ message: Any) {
         if let error = message as? Error {
             NSLog("HapticFeedbackPlugin Error: \(error.localizedDescription)")
@@ -28,48 +32,11 @@ class HapticFeedbackPlugin: Plugin {
             NSLog("HapticFeedbackPlugin: \(message)")
         }
     }
-    
-    @objc public func vibrate(_ invoke: Invoke) throws {
-        log("vibrate called")
-        let payload = try invoke.parseArgs(VibratePayload.self)
-        
-        DispatchQueue.main.async {
-            do {
-                try self.performVibration(with: payload)
-                invoke.resolve(HapticResponse(success: true))
-            } catch {
-                self.log(error)
-                invoke.reject(error.localizedDescription)
-            }
-        }
-    }
-    
-    private func performVibration(with payload: VibratePayload) throws {
-        switch payload.pattern {
-        case "short":
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case "medium":
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        case "long":
-            UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
-        case "custom":
-            if let customPattern = payload.customPattern {
-                let generator = UISelectionFeedbackGenerator()
-                generator.prepare()
-                for (duration, intensity) in zip(customPattern.durations, customPattern.intensities) {
-                    generator.selectionChanged()
-                    Thread.sleep(forTimeInterval: duration / 1000.0)
-                }
-            }
-        default:
-            throw NSError(domain: "HapticFeedbackPlugin", code: 1, userInfo: [NSLocalizedDescriptionKey: "Invalid pattern"])
-        }
-    }
-    
+
     @objc public func impactFeedback(_ invoke: Invoke) throws {
         log("impactFeedback called")
         let payload = try invoke.parseArgs(ImpactFeedbackPayload.self)
-        
+
         DispatchQueue.main.async {
             do {
                 try self.performImpactFeedback(with: payload.style)
@@ -80,29 +47,63 @@ class HapticFeedbackPlugin: Plugin {
             }
         }
     }
-    
+
     private func performImpactFeedback(with style: String) throws {
-        let feedbackStyle: UIImpactFeedbackGenerator.FeedbackStyle
+        let generator: UIImpactFeedbackGenerator
         switch style {
         case "light":
-            feedbackStyle = .light
+            generator = lightImpactGenerator
         case "medium":
-            feedbackStyle = .medium
+            generator = mediumImpactGenerator
         case "heavy":
-            feedbackStyle = .heavy
+            generator = heavyImpactGenerator
         default:
             throw NSError(domain: "HapticFeedbackPlugin", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid impact style"])
         }
-        
-        UIImpactFeedbackGenerator(style: feedbackStyle).impactOccurred()
+
+        generator.prepare()
+        generator.impactOccurred()
     }
-    
+
     @objc public func selectionFeedback(_ invoke: Invoke) throws {
         log("selectionFeedback called")
         DispatchQueue.main.async {
-            UISelectionFeedbackGenerator().selectionChanged()
+            self.selectionGenerator.prepare()
+            self.selectionGenerator.selectionChanged()
             invoke.resolve(HapticResponse(success: true))
         }
+    }
+
+    @objc public func notificationFeedback(_ invoke: Invoke) throws {
+        log("notificationFeedback called")
+        let payload = try invoke.parseArgs(NotificationFeedbackPayload.self)
+
+        DispatchQueue.main.async {
+            do {
+                try self.performNotificationFeedback(with: payload.style)
+                invoke.resolve(HapticResponse(success: true))
+            } catch {
+                self.log(error)
+                invoke.reject(error.localizedDescription)
+            }
+        }
+    }
+
+    private func performNotificationFeedback(with style: String) throws {
+        let feedbackType: UINotificationFeedbackGenerator.FeedbackType
+        switch style {
+        case "success":
+            feedbackType = .success
+        case "warning":
+            feedbackType = .warning
+        case "error":
+            feedbackType = .error
+        default:
+            throw NSError(domain: "HapticFeedbackPlugin", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid notification style"])
+        }
+
+        notificationGenerator.prepare()
+        notificationGenerator.notificationOccurred(feedbackType)
     }
 }
 

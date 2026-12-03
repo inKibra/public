@@ -1,0 +1,8 @@
+{
+  // The deployment celld's node starts from. It names no cell class: the
+  // node runs each cell in a Bun executor, from the release its environment
+  // is on, and a cell's class is one that release declares.
+  "name": "celld-node-spike",
+  "main": "index.js",
+  "compatibility_date": "2026-01-01"
+}

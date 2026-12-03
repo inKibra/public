@@ -316,6 +316,7 @@ export async function waitForStoryReady(
     '[data-storybook-root][data-storybook-ready="true"]',
     {
       timeout,
+      state: 'attached',
     },
   );
 }
@@ -349,13 +350,13 @@ export async function installStoryOutputCapture(
 }
 
 /**
- * Read captured output events from a page.
+ * Read captured output events from a page or Storybook frame.
  */
 export async function getCapturedStoryOutputs(
-  page: Page,
+  target: Pick<Page, 'evaluate'>,
   globalKey = '__SB_OUTPUTS__',
 ): Promise<unknown[]> {
-  return page.evaluate((key) => {
+  return target.evaluate((key) => {
     const win = window as unknown as {
       [k: string]: Array<unknown> | undefined;
     };

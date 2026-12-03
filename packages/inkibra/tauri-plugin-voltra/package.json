@@ -1,0 +1,33 @@
+{
+  "name": "@inkibra/tauri-plugin-voltra",
+  "version": "0.4.0",
+  "author": "InKibra",
+  "description": "Native Voltra integration for Tauri applications",
+  "license": "MIT",
+  "type": "module",
+  "main": "./build/index.js",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts",
+    "./alarm-presentation-core": "./alarm-presentation-core.ts"
+  },
+  "scripts": {
+    "test": "bun test --isolate",
+    "build": "bun build ./index.ts --outdir build --target browser --packages external",
+    "clean": "rm -rf build",
+    "prepublishOnly": "npm run clean && bun run build",
+    "sync:apple": "bun generator/sync-apple.ts",
+    "check:voltra-source": "bun generator/check-voltra-source.ts",
+    "check:voltra-generated": "bun generator/check-voltra-generated.ts",
+    "check:voltra-ios-regen": "bun generator/check-voltra-ios-regen.ts",
+    "check:voltra-ios-build": "bun generator/check-voltra-ios-build.ts"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "catalog:",
+    "yaml": "catalog:"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/inkibra/tauri-plugins.git"
+  }
+}

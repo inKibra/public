@@ -1,0 +1,180 @@
+{
+ "recorded": "2026-11-25",
+ "from": "Cloudflare Containers, Worker cell-conf-containers (deleted after)",
+ "results": {
+  "refusals": {
+   "value": {
+    "instance": "TypeError: Invalid container instance type.",
+    "custom": "RangeError: Container resource memoryMib must be an integer.",
+    "both": "TypeError: `image` and `containerSnapshot` are mutually exclusive.",
+    "labels": "Error: Cannot specify more than 10 container labels",
+    "labelName": "Error: Label names cannot exceed 16 bytes (index 0)"
+   }
+  },
+  "start": {
+   "value": {
+    "before": null,
+    "info": {
+     "labels": {
+      "app": "drill"
+     },
+     "image": "registry.cloudflare.com/2ed07d2f77ecb2aa43ca99a9c970597c/cell-conf-containers-box@sha256:417932f1622e2d65703c6d129d4fe5ae047e606160170ca2e7afc5114a090cd9"
+    },
+    "images": {}
+   }
+  },
+  "memory": {
+   "value": {
+    "ok": false,
+    "error": "Error: ENOENT: no such file or directory, open '/sys/fs/cgroup/memory.max'"
+   }
+  },
+  "inactivity": {
+   "value": {
+    "zero": "rejects TypeError: setInactivityTimeout() cannot be called with a durationMs <= 0",
+    "over": "rejects Error: The maximum amount of time that a container can stay disconnected from a Durable Object is 6 hours",
+    "bigint": "ok"
+   }
+  },
+  "exec.basic": {
+   "value": {
+    "pid": true,
+    "isPty": false,
+    "stdout": "out\n",
+    "stderr": "err\n",
+    "exitCode": 3,
+    "again": "TypeError: output() can only be called once."
+   }
+  },
+  "exec.env": {
+   "value": "[][y][path]\n"
+  },
+  "exec.stdin": {
+   "value": "piped in"
+  },
+  "exec.stdinStream": {
+   "value": "streamed in"
+  },
+  "exec.combined": {
+   "value": {
+    "stderr": true,
+    "stdout": "a\nb\n"
+   }
+  },
+  "exec.ignore": {
+   "value": {
+    "stdout": true,
+    "bytes": 0,
+    "stderr": "done\n"
+   }
+  },
+  "exec.pty": {
+   "value": {
+    "isPty": true,
+    "stdout": "stty: standard input\r\n"
+   }
+  },
+  "exec.resize": {
+   "value": "40 120\r\n"
+  },
+  "exec.kill": {
+   "value": 137
+  },
+  "exec.abort": {
+   "value": 137
+  },
+  "exec.preAborted": {
+   "value": "AbortError: The operation was aborted"
+  },
+  "exec.cwdUser": {
+   "value": "/tmp\n1000\n"
+  },
+  "exec.refusals": {
+   "value": {
+    "empty": "TypeError: exec() requires a non-empty command array.",
+    "combinedIgnored": "TypeError: stderr: \"combined\" requires stdout to be \"pipe\".",
+    "ptyStderr": "TypeError: stderr must be \"combined\" when PTY is enabled.",
+    "mode": "TypeError: Invalid stdout option: file",
+    "resize": "TypeError: resize() can only be called on a process that was started with a PTY.",
+    "kill": "RangeError: Invalid signal number."
+   }
+  },
+  "destroy": {
+   "value": {
+    "after": null
+   }
+  },
+  "i_lookupBefore": {
+   "value": {
+    "error": "Error: timed out"
+   }
+  },
+  "i_reg": {
+   "value": null
+  },
+  "i_lookup": {
+   "value": {
+    "address": "11.9.0.1"
+   }
+  },
+  "i_repo": {
+   "value": {
+    "status": 200,
+    "text": "{\"by\":\"repo\",\"url\":\"http://repo.internal/info/refs?service=git-upload-pack\",\"method\":\"POST\",\"body\":\"payload\"}"
+   }
+  },
+  "i_offline": {
+   "value": {
+    "error": "TypeError: getaddrinfo EAI_AGAIN example.com"
+   }
+  },
+  "i_https": {
+   "value": null
+  },
+  "i_secure": {
+   "value": {
+    "status": 200,
+    "text": "{\"by\":\"secure\",\"url\":\"https://secure.internal/x\",\"method\":\"GET\",\"body\":\"\"}"
+   }
+  },
+  "i_all": {
+   "value": null
+  },
+  "i_any": {
+   "value": {
+    "status": 200,
+    "text": "{\"by\":\"all\",\"url\":\"http://anything.example/y\",\"method\":\"GET\",\"body\":\"\"}"
+   }
+  },
+  "i_still": {
+   "value": {
+    "status": 200,
+    "text": "{\"by\":\"repo\",\"url\":\"http://repo.internal/z\",\"method\":\"GET\",\"body\":\"\"}"
+   }
+  },
+  "i_rereg": {
+   "value": null
+  },
+  "i_replaced": {
+   "value": {
+    "status": 200,
+    "text": "{\"by\":\"repo2\",\"url\":\"http://repo.internal\",\"method\":\"GET\",\"body\":\"\"}"
+   }
+  },
+  "i_fits": {
+   "first61null": true,
+   "last": "Error: You can't configure more than 128 egress interceptors, consider using a CIDR or filtering ports in the WorkerEntrypoint",
+   "again": null
+  },
+  "i_destroy": {
+   "value": {
+    "after": null
+   }
+  },
+  "i_gone": {
+   "value": {
+    "error": "TypeError: getaddrinfo EAI_AGAIN repo.internal"
+   }
+  }
+ }
+}

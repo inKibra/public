@@ -1,0 +1,73 @@
+diff --git a/dist/api/syncChannel.js b/dist/api/syncChannel.js
+index 471aeb5d2321a31ece6ad46cbae31a73cad84ed9..591d68061852913e35c0b5a42ff48ba108f8e254 100644
+--- a/dist/api/syncChannel.js
++++ b/dist/api/syncChannel.js
+@@ -11,7 +11,8 @@
+  */
+ import { spawn, } from "node:child_process";
+ import { randomBytes } from "node:crypto";
+-import { closeSync, openSync, readSync, writeSync, } from "node:fs";
++import { closeSync, openSync, readSync, unlinkSync, writeSync, } from "node:fs";
++import { tmpdir } from "node:os";
+ import { binHeaderSize, MSGPACK_BIN16, MSGPACK_BIN32, MSGPACK_BIN8, MSGPACK_FIXARRAY3, MSGPACK_UINT8, writeBinHeader, } from "./node/msgpack.js";
+ // ── MessageType constants ────────────────────────────────────────────
+ // Sent by channel (parent → child)
+@@ -36,7 +37,7 @@ const liveChildren = new Set();
+ process.on("exit", () => {
+     for (const child of liveChildren) {
+         try {
+-            child.kill();
++            child.kill(process.versions.bun ? 9 : undefined);
+         }
+         catch {
+             // swallow – process may already be dead
+@@ -126,6 +127,27 @@ export class SyncRpcChannel {
+             this.writeFd = fd;
+             this.pipeFd = fd;
+         }
++        else if (process.versions.bun) {
++            // Bun's child_process streams expose no file descriptor, so the POSIX
++            // branch below cannot read them synchronously. Use two FIFOs instead:
++            // each side opens them read-write, so neither open blocks.
++            const base = `${tmpdir()}/tsrs-sync-${process.pid}-${randomBytes(8).toString("hex")}`;
++            const toChild = `${base}.in`;
++            const fromChild = `${base}.out`;
++            const made = Bun.spawnSync(["mkfifo", toChild, fromChild]);
++            if (made.exitCode !== 0) {
++                throw new Error(`SyncRpcChannel: mkfifo failed: ${made.stderr.toString()}`);
++            }
++            const childIn = openSync(toChild, "r+");
++            const childOut = openSync(fromChild, "r+");
++            this.child = Bun.spawn([exe, ...args], { stdin: childIn, stdout: childOut, stderr: "inherit" });
++            this.writeFd = openSync(toChild, "r+");
++            this.readFd = openSync(fromChild, "r+");
++            closeSync(childIn);
++            closeSync(childOut);
++            unlinkSync(toChild);
++            unlinkSync(fromChild);
++        }
+         else {
+             // POSIX: use stdio pipe file descriptors directly.
+             this.child = spawn(exe, args, {
+@@ -194,9 +216,18 @@ export class SyncRpcChannel {
+             }
+             // Destroy the stdio streams so that their pipe handles are closed
+             // and no longer prevent the event loop from draining.
+-            this.child.stdout?.destroy();
+-            this.child.stdin?.destroy();
+-            this.child.kill();
++            if (process.versions.bun) {
++                // The child holds its FIFO ends read-write and never sees EOF:
++                // kill it before releasing ours.
++                this.child.kill(9);
++                closeSync(this.readFd);
++                closeSync(this.writeFd);
++            }
++            else {
++                this.child.stdout?.destroy();
++                this.child.stdin?.destroy();
++                this.child.kill();
++            }
+             this.readFd = -1;
+             this.writeFd = -1;
+         }

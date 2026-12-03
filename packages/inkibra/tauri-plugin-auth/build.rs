@@ -1,4 +1,4 @@
-const COMMANDS: &[&str] = &["authenticate"];
+const COMMANDS: &[&str] = &["authenticate", "sign_in_with_apple"];
 
 fn main() {
   tauri_plugin::Builder::new(COMMANDS)

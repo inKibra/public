@@ -68,7 +68,9 @@ export type BoardsDal = {
   deleteTask: (taskId: string) => Promise<boolean>;
 };
 
-export function createBoardsDal(redis: RedisClient): BoardsDal {
+export function createBoardsDal(
+  redis: Pick<RedisClient, 'get' | 'set' | 'del' | 'send'>,
+): BoardsDal {
   return {
     // ========================================================================
     // Boards

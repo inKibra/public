@@ -1,0 +1,117 @@
+{
+  "recorded": "2026-11-25T09:19:22.694Z",
+  "node": {
+    "status": 200,
+    "body": {
+      "fs": "function",
+      "join": "a/b",
+      "kept": "kept",
+      "heard": 3,
+      "b64": "Y2VsbA==",
+      "sha": "39d02b42938b",
+      "uuid": 36,
+      "promisify": "function",
+      "readable": "function",
+      "gzip": "function"
+    }
+  },
+  "noNode": {
+    "status": 200,
+    "body": {
+      "error": true
+    }
+  },
+  "outbound": {
+    "status": 200,
+    "body": {
+      "said": "This worker is not permitted to access the internet via global functions like fetch(). It must use capabilities (such as bindings in 'env') to talk to the outside world."
+    }
+  },
+  "network": {
+    "status": 200,
+    "body": {
+      "open": {
+        "status": 200,
+        "title": "Example Domain",
+        "sum": 5
+      },
+      "bound": {
+        "status": 200,
+        "title": "helper example.com/",
+        "sum": 5
+      }
+    }
+  },
+  "rpc": {
+    "status": 200,
+    "body": {
+      "tool": {
+        "ok": true,
+        "value": {
+          "name": "search",
+          "input": {
+            "q": 1
+          }
+        }
+      },
+      "greeting": "hello loaded from {\"who\":\"probe\"}",
+      "fetched": "<title>helper helper/path</title>"
+    }
+  },
+  "ws": {
+    "status": 200,
+    "body": {
+      "status": 101,
+      "heard": [
+        "welcome",
+        "echo:ping"
+      ],
+      "closed": {
+        "code": 4001,
+        "reason": "asked to"
+      }
+    }
+  },
+  "stream": {
+    "status": 200,
+    "body": {
+      "text": "part1;part2;part3;"
+    }
+  },
+  "error": {
+    "status": 200,
+    "body": {
+      "name": "TypeError",
+      "message": "no such attempt"
+    }
+  },
+  "values": {
+    "status": 200,
+    "body": {
+      "date": 42,
+      "bytes": [
+        1,
+        2,
+        3
+      ],
+      "map": [
+        [
+          "k",
+          1
+        ]
+      ],
+      "set": [
+        "s"
+      ],
+      "big": "12",
+      "nan": true,
+      "undef": true,
+      "back": {
+        "date": 5,
+        "bytes": [
+          9
+        ]
+      }
+    }
+  }
+}

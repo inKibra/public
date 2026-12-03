@@ -1,0 +1,35 @@
+{
+  "name": "@inkibra/schema-runtime",
+  "version": "0.1.1",
+  "description": "Runtime for prepared JSON Schema validators: lazy pi-schema compilation, Typia-shaped results and a schema walker for clone, prune and equality.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/inkibra/public.git"
+  },
+  "type": "module",
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "scripts": {
+    "test": "bun test --isolate",
+    "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
+    "format": "bun ../../../scripts/format-changed.ts --write"
+  },
+  "dependencies": {
+    "@earendil-works/pi-schema": "1.5.0",
+    "typia": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "@inkibra/build-pack": "workspace:*",
+    "miniflare": "catalog:",
+    "randexp": "^0.5.3",
+    "@inkibra/router": "workspace:*"
+  }
+}

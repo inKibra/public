@@ -130,12 +130,8 @@ export async function loadConfig(
   for (const configPath of configPaths) {
     const file = Bun.file(configPath);
     if (await file.exists()) {
-      try {
-        const mod = await import(configPath);
-        return mod.default ?? mod;
-      } catch (e) {
-        console.error(`Failed to load storybook config from ${configPath}:`, e);
-      }
+      const mod = await import(configPath);
+      return mod.default ?? mod;
     }
   }
 
