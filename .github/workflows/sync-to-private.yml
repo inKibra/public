@@ -185,7 +185,7 @@ jobs:
             echo ""
             echo "This PR syncs a community contribution from the public OSS repo."
             echo ""
-            echo "**Original commit:** inkibra/public@${COMMIT_SHA}"
+            echo "**Original commit:** inKibra/public@${COMMIT_SHA}"
             echo "**Original author:** ${COMMIT_AUTHOR}"
             echo ""
             echo "### Changed files"

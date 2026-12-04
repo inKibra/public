@@ -839,7 +839,9 @@ fleet's catalog of providers:
 ```
 
 A Worker's wrangler `ai` binding is the deployment's to give
-(`fromWrangler`), as `send_email` is.
+(`fromWrangler`), as `send_email` is. Configuring the providers (their
+fields, credentials and permissions, alias rows, outbound hosts,
+verifying) is in [ai-providers.md](ai-providers.md).
 
 - **`run(model, inputs, options)`.** A model the catalog names runs on its
   provider, for its task; any other id goes to the Cloudflare provider if

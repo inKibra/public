@@ -98,6 +98,16 @@ file; the fleet's **profile** says what Cloudflare would have provided:
 | `containers: [{ class_name }]` | the class's container, its image `profile.containers[class_name]`                                                                 |
 | anything else                  | refused                                                                                                                           |
 
+`profile.r2` (and `profile.artifacts.packs`) is one store. On AWS its
+`endpoint` is the region's S3 endpoint, and `buckets` maps each
+`bucket_name` to an S3 bucket, because S3's bucket names are global and
+R2's are the account's; the key should reach only those buckets. On GCP
+the `endpoint` is `gs://`: the node reaches Cloud Storage as its own
+service account, which needs access to the buckets, and the named key
+secrets must still exist though their values aren't used. Make the
+buckets beforehand: the deploy doesn't create them. A profile's AI
+catalog is configured as [ai-providers.md](ai-providers.md) describes.
+
 `migrations` is Cloudflare's record of classes; on Cell a class is hosted
 while a binding names it. `compatibility_date` and `compatibility_flags`
 are not read: the adapter is one behaviour (docs/environments.md).
