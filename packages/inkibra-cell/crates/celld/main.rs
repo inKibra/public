@@ -1951,8 +1951,13 @@ async fn dispatch_cell_fetch(
     headers: Vec<(String, String)>,
 ) -> HttpReply {
     // inKibra Cell: a cell that may not run is answered here, with why.
-    if let Some(refusal) = celld::bun_engine::engine().and_then(|engine| engine.refusal_error(&cell)) {
-        return response(StatusCode::OK, serde_json::json!({ "ok": false, "error": refusal }).to_string());
+    if let Some(refusal) =
+        celld::bun_engine::engine().and_then(|engine| engine.refusal_error(&cell))
+    {
+        return response(
+            StatusCode::OK,
+            serde_json::json!({ "ok": false, "error": refusal }).to_string(),
+        );
     }
     let preserve_representation_length = method.eq_ignore_ascii_case("HEAD");
     let (reply, receive) = oneshot::channel();
@@ -2050,7 +2055,9 @@ pub(crate) async fn dispatch_forwarded_fetch(
     // inKibra Cell: a cell that may not run (its environment is not one this
     // fleet runs, or its storage is behind) is answered here, with why,
     // before anything is claimed for it.
-    if let Some(refusal) = celld::bun_engine::engine().and_then(|engine| engine.refusal_error(&scope)) {
+    if let Some(refusal) =
+        celld::bun_engine::engine().and_then(|engine| engine.refusal_error(&scope))
+    {
         return ForwardedFetchOutcome::Reply(response(
             StatusCode::OK,
             serde_json::json!({ "ok": false, "error": refusal }).to_string(),
@@ -2650,12 +2657,24 @@ async fn internal_release_nudge(request: Request<Incoming>, app: AppHandle) -> H
         Ok(body) => body,
         Err(error) => return peer_response(body_read_error("release nudge", error)),
     };
-    let path_and_query = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), ToString::to_string);
-    if let Err(error) = app.peer_auth.verify(&parts.method, &path_and_query, &parts.headers, &body, app.peer_auth.source()) {
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map_or_else(|| parts.uri.path().to_string(), ToString::to_string);
+    if let Err(error) = app.peer_auth.verify(
+        &parts.method,
+        &path_and_query,
+        &parts.headers,
+        &body,
+        app.peer_auth.source(),
+    ) {
         return peer_response(response(error.status(), error.message()));
     }
     if parts.method != hyper::Method::POST {
-        return peer_response(response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"));
+        return peer_response(response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method not allowed",
+        ));
     }
     #[derive(serde::Deserialize)]
     struct Nudge {
@@ -2665,8 +2684,12 @@ async fn internal_release_nudge(request: Request<Incoming>, app: AppHandle) -> H
     let Ok(nudge) = serde_json::from_slice::<Nudge>(&body) else {
         return peer_response(response(StatusCode::BAD_REQUEST, "invalid release nudge"));
     };
-    let nudged = celld::bun_engine::engine().is_some_and(|engine| engine.nudge_environment(&nudge.deployment, &nudge.environment));
-    peer_response(response(StatusCode::OK, serde_json::json!({ "nudged": nudged }).to_string()))
+    let nudged = celld::bun_engine::engine()
+        .is_some_and(|engine| engine.nudge_environment(&nudge.deployment, &nudge.environment));
+    peer_response(response(
+        StatusCode::OK,
+        serde_json::json!({ "nudged": nudged }).to_string(),
+    ))
 }
 
 /// A debugger's connection that the node it reached passed on to this one
@@ -2674,45 +2697,104 @@ async fn internal_release_nudge(request: Request<Incoming>, app: AppHandle) -> H
 /// a debugging session, to one of this node's processes (or the list of
 /// them).
 async fn internal_debug(request: Request<Incoming>, app: AppHandle) -> HttpReply {
-    let path_and_query = request.uri().path_and_query().map_or_else(|| request.uri().path().to_string(), ToString::to_string);
-    if let Err(error) = app.peer_auth.verify(request.method(), &path_and_query, request.headers(), &[], app.peer_auth.source()) {
+    let path_and_query = request
+        .uri()
+        .path_and_query()
+        .map_or_else(|| request.uri().path().to_string(), ToString::to_string);
+    if let Err(error) = app.peer_auth.verify(
+        request.method(),
+        &path_and_query,
+        request.headers(),
+        &[],
+        app.peer_auth.source(),
+    ) {
         return peer_response(response(error.status(), error.message()));
     }
     let Some(engine) = celld::bun_engine::engine() else {
-        return peer_response(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no engine\"}"));
+        return peer_response(response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{\"error\":\"no engine\"}",
+        ));
     };
-    let parts: Vec<String> = request.uri().path().trim_start_matches("/peer/debug/").split('/').map(str::to_string).collect();
-    let Some(env) = parts.first().zip(parts.get(1)).and_then(|(deployment, environment)| engine.debug_env(deployment, environment)) else {
-        return peer_response(response(StatusCode::NOT_FOUND, "{\"error\":\"no debugging session\"}"));
+    let parts: Vec<String> = request
+        .uri()
+        .path()
+        .trim_start_matches("/peer/debug/")
+        .split('/')
+        .map(str::to_string)
+        .collect();
+    let Some(env) = parts
+        .first()
+        .zip(parts.get(1))
+        .and_then(|(deployment, environment)| engine.debug_env(deployment, environment))
+    else {
+        return peer_response(response(
+            StatusCode::NOT_FOUND,
+            "{\"error\":\"no debugging session\"}",
+        ));
     };
-    match parts[2..].iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["targets"] => peer_response(response(StatusCode::OK, serde_json::Value::Array(engine.debug_targets_here(&env)).to_string())),
+    match parts[2..]
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["targets"] => peer_response(response(
+            StatusCode::OK,
+            serde_json::Value::Array(engine.debug_targets_here(&env)).to_string(),
+        )),
         [_, kind, n] => match engine.debug_socket(&env, kind, n) {
-            Some(socket) => match inkibra_cell_executor::proxy::forward_inspector(request, socket).await {
+            Some(socket) => match inkibra_cell_executor::proxy::forward_inspector(request, socket)
+                .await
+            {
                 Ok(answer) => answer.map(|body| body.map_err(std::io::Error::other).boxed_unsync()),
-                Err(error) => response(StatusCode::BAD_GATEWAY, format!("{{\"error\":\"{error}\"}}")),
+                Err(error) => response(
+                    StatusCode::BAD_GATEWAY,
+                    format!("{{\"error\":\"{error}\"}}"),
+                ),
             },
-            None => peer_response(response(StatusCode::NOT_FOUND, "{\"error\":\"no such process\"}")),
+            None => peer_response(response(
+                StatusCode::NOT_FOUND,
+                "{\"error\":\"no such process\"}",
+            )),
         },
-        _ => peer_response(response(StatusCode::NOT_FOUND, "{\"error\":\"not a debugging path\"}")),
+        _ => peer_response(response(
+            StatusCode::NOT_FOUND,
+            "{\"error\":\"not a debugging path\"}",
+        )),
     }
 }
 
 async fn internal_prewarm(request: Request<Incoming>, app: AppHandle) -> HttpReply {
     if app.is_draining() {
-        return peer_response(response(StatusCode::SERVICE_UNAVAILABLE, "{\"ok\":false,\"draining\":true}"));
+        return peer_response(response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{\"ok\":false,\"draining\":true}",
+        ));
     }
     let (parts, body) = request.into_parts();
     let body = match collect_limited_body(body, MAX_PEER_CONTROL_BODY_BYTES).await {
         Ok(body) => body,
         Err(error) => return peer_response(body_read_error("prewarm", error)),
     };
-    let path_and_query = parts.uri.path_and_query().map_or_else(|| parts.uri.path().to_string(), ToString::to_string);
-    if let Err(error) = app.peer_auth.verify(&parts.method, &path_and_query, &parts.headers, &body, app.peer_auth.source()) {
+    let path_and_query = parts
+        .uri
+        .path_and_query()
+        .map_or_else(|| parts.uri.path().to_string(), ToString::to_string);
+    if let Err(error) = app.peer_auth.verify(
+        &parts.method,
+        &path_and_query,
+        &parts.headers,
+        &body,
+        app.peer_auth.source(),
+    ) {
         return peer_response(response(error.status(), error.message()));
     }
     if parts.method != hyper::Method::POST {
-        return peer_response(response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"));
+        return peer_response(response(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "method not allowed",
+        ));
     }
     let request = match serde_json::from_slice::<celld::warm::PrewarmRequest>(&body) {
         Ok(request) if !request.cell.is_empty() && request.epoch > 0 => request,
@@ -2957,7 +3039,11 @@ async fn handle_public(
     // inKibra Cell spike 13: the autohealer's check, node-local only.
     if path == "/healthz" {
         let (healthy, body) = celld::healthz::check(app.healthy().await, app.is_draining()).await;
-        let status = if healthy { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+        let status = if healthy {
+            StatusCode::OK
+        } else {
+            StatusCode::SERVICE_UNAVAILABLE
+        };
         return Ok(response(status, body.to_string()));
     }
     let _public_admission = if path == "/.well-known/celld/health" {
@@ -3152,10 +3238,16 @@ async fn handle_internal(
         // cell's database as one SQLite file (the published epoch of a cell
         // running here, else its newest replica). Internal listener only,
         // like `/do/`: the fleet's private network is its authentication.
-        _ if path.starts_with("/cell-export/") && celld::bun_engine::enabled() && app.runtime.is_some() => {
+        _ if path.starts_with("/cell-export/")
+            && celld::bun_engine::enabled()
+            && app.runtime.is_some() =>
+        {
             let scope = path.trim_start_matches("/cell-export/").to_string();
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
             let runtime = app.runtime.as_ref().expect("checked runtime");
             match engine.export_cell(runtime, &scope).await {
@@ -3164,10 +3256,19 @@ async fn handle_internal(
                     .header("content-type", "application/vnd.sqlite3")
                     .header("x-cell-export-source", source)
                     .header("x-cell-export-epoch", epoch.to_string())
-                    .body(Full::new(bytes::Bytes::from(bytes)).map_err(|never| match never {}).boxed_unsync())
-                    .unwrap_or_else(|_| response(StatusCode::INTERNAL_SERVER_ERROR, "{\"error\":\"reply\"}")),
+                    .body(
+                        Full::new(bytes::Bytes::from(bytes))
+                            .map_err(|never| match never {})
+                            .boxed_unsync(),
+                    )
+                    .unwrap_or_else(|_| {
+                        response(StatusCode::INTERNAL_SERVER_ERROR, "{\"error\":\"reply\"}")
+                    }),
                 Ok(None) => response(StatusCode::NOT_FOUND, "{\"error\":\"no such cell\"}"),
-                Err(error) => response(StatusCode::INTERNAL_SERVER_ERROR, format!("{{\"error\":{}}}", serde_json::json!(format!("{error:#}")))),
+                Err(error) => response(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("{{\"error\":{}}}", serde_json::json!(format!("{error:#}"))),
+                ),
             }
         }
         // inKibra Cell: `cell migrations run` and `cell restore` wake a cell so
@@ -3176,60 +3277,109 @@ async fn handle_internal(
         _ if path.starts_with("/cell-wake/") && celld::bun_engine::enabled() => {
             let scope = path.trim_start_matches("/cell-wake/").to_string();
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
             response(StatusCode::OK, engine.wake_cell(&scope).await.to_string())
         }
         // inKibra Cell: `cell retire` has the cell drop its alarms before
         // the retirement is recorded.
         _ if path.starts_with("/cell-retire/") && celld::bun_engine::enabled() => {
-            let scope = percent_encoding::percent_decode_str(path.trim_start_matches("/cell-retire/")).decode_utf8_lossy().into_owned();
+            let scope =
+                percent_encoding::percent_decode_str(path.trim_start_matches("/cell-retire/"))
+                    .decode_utf8_lossy()
+                    .into_owned();
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
             response(StatusCode::OK, engine.retire_cell(&scope).await.to_string())
         }
         // inKibra Cell: one cell as this node sees it (`cell inspect`);
         // `?store` adds what the bucket holds of it.
         _ if path.starts_with("/cell-inspect/") && celld::bun_engine::enabled() => {
-            let scope = percent_encoding::percent_decode_str(path.trim_start_matches("/cell-inspect/")).decode_utf8_lossy().into_owned();
+            let scope =
+                percent_encoding::percent_decode_str(path.trim_start_matches("/cell-inspect/"))
+                    .decode_utf8_lossy()
+                    .into_owned();
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
-            let store = request.uri().query().is_some_and(|query| query.split('&').any(|part| part == "store"));
-            response(StatusCode::OK, engine.inspect(&scope, store).await.to_string())
+            let store = request
+                .uri()
+                .query()
+                .is_some_and(|query| query.split('&').any(|part| part == "store"));
+            response(
+                StatusCode::OK,
+                engine.inspect(&scope, store).await.to_string(),
+            )
         }
         // inKibra Cell: what an environment's processes printed on this node (`cell tail`).
         _ if path == "/cell-logs" && celld::bun_engine::enabled() => {
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
             let query = request.uri().query().unwrap_or_default().to_string();
             let value = |name: &str| {
                 query
                     .split('&')
-                    .find_map(|pair| pair.strip_prefix(name).and_then(|rest| rest.strip_prefix('=')))
-                    .map(|raw| percent_encoding::percent_decode_str(raw).decode_utf8_lossy().into_owned())
+                    .find_map(|pair| {
+                        pair.strip_prefix(name)
+                            .and_then(|rest| rest.strip_prefix('='))
+                    })
+                    .map(|raw| {
+                        percent_encoding::percent_decode_str(raw)
+                            .decode_utf8_lossy()
+                            .into_owned()
+                    })
             };
             let after = value("after").and_then(|n| n.parse().ok()).unwrap_or(0);
-            response(StatusCode::OK, engine.logs(&value("environment").unwrap_or_default(), after).to_string())
+            response(
+                StatusCode::OK,
+                engine
+                    .logs(&value("environment").unwrap_or_default(), after)
+                    .to_string(),
+            )
         }
         // inKibra Cell: a frame from a cell on another node, for a client's
         // WebSocket an app process on this node holds.
         _ if path == "/cell-ws-out" && celld::bun_engine::enabled() => {
-            let body = match collect_limited_body(request.into_body(), MAX_PEER_PROTOCOL_BODY_BYTES).await {
+            let body = match collect_limited_body(request.into_body(), MAX_PEER_PROTOCOL_BODY_BYTES)
+                .await
+            {
                 Ok(body) => body,
-                Err(_) => return Ok(response(StatusCode::PAYLOAD_TOO_LARGE, "{\"error\":\"body\"}")),
+                Err(_) => {
+                    return Ok(response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "{\"error\":\"body\"}",
+                    ))
+                }
             };
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
             response(StatusCode::OK, engine.socket_out(&body).to_string())
         }
         _ if path.starts_with("/cell-restore/") && celld::bun_engine::enabled() => {
             let scope = path.trim_start_matches("/cell-restore/").to_string();
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
             response(StatusCode::OK, engine.restore_now(&scope).await.to_string())
         }
@@ -3244,22 +3394,40 @@ async fn handle_internal(
                 .iter()
                 .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_string())))
                 .collect();
-            let body = match collect_limited_body(request.into_body(), MAX_PEER_PROTOCOL_BODY_BYTES).await {
+            let body = match collect_limited_body(request.into_body(), MAX_PEER_PROTOCOL_BODY_BYTES)
+                .await
+            {
                 Ok(body) => body,
-                Err(_) => return Ok(response(StatusCode::PAYLOAD_TOO_LARGE, "{\"error\":\"body\"}")),
+                Err(_) => {
+                    return Ok(response(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "{\"error\":\"body\"}",
+                    ))
+                }
             };
             let Some(engine) = celld::bun_engine::engine() else {
-                return Ok(response(StatusCode::SERVICE_UNAVAILABLE, "{\"error\":\"no Bun engine\"}"));
+                return Ok(response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{\"error\":\"no Bun engine\"}",
+                ));
             };
-            let (status, reply_headers, reply) = engine.service_entry(&method, &target, &headers, body).await;
+            let (status, reply_headers, reply) =
+                engine.service_entry(&method, &target, &headers, body).await;
             let mut builder = Response::builder().status(status);
             for (name, value) in reply_headers {
-                if !matches!(name.to_ascii_lowercase().as_str(), "content-length" | "transfer-encoding" | "connection") {
+                if !matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "content-length" | "transfer-encoding" | "connection"
+                ) {
                     builder = builder.header(name, value);
                 }
             }
             builder
-                .body(Full::new(reply).map_err(|never| match never {}).boxed_unsync())
+                .body(
+                    Full::new(reply)
+                        .map_err(|never| match never {})
+                        .boxed_unsync(),
+                )
                 .unwrap_or_else(|_| response(StatusCode::BAD_GATEWAY, "{\"error\":\"reply\"}"))
         }
         _ if do_scope.is_some() && app.runtime.is_some() => {
@@ -5097,7 +5265,9 @@ async fn async_main(telemetry_config: Option<celld::telemetry::Config>) -> anyho
     let mut prewarm_began: Option<tokio::time::Instant> = None;
     let mut prewarm_for: Option<ShutdownMode> = None;
     let mut begin_prewarm = |mode: ShutdownMode| -> bool {
-        let Some(ownership) = ready_ownership.clone().filter(|_| mode == ShutdownMode::Handoff && prewarm_began.is_none() && celld::warm::enabled()) else {
+        let Some(ownership) = ready_ownership.clone().filter(|_| {
+            mode == ShutdownMode::Handoff && prewarm_began.is_none() && celld::warm::enabled()
+        }) else {
             return false;
         };
         let began = tokio::time::Instant::now();
@@ -5108,10 +5278,14 @@ async fn async_main(telemetry_config: Option<celld::telemetry::Config>) -> anyho
         let done = prewarmed_tx.clone();
         let budget = celld::warm::prewarm_budget(shutdown_total_ms);
         tokio::spawn(async move {
-            let (asked, built) = celld::warm::prewarm_resident(&ownership, &auth, &node, budget).await;
+            let (asked, built) =
+                celld::warm::prewarm_resident(&ownership, &auth, &node, budget).await;
             // A drill's aid: keep serving a while longer with the copies
             // built, so it can damage one or kill this node at that point.
-            if let Some(hold) = std::env::var("CELLD_PREWARM_HOLD_MS").ok().and_then(|value| value.parse::<u64>().ok()) {
+            if let Some(hold) = std::env::var("CELLD_PREWARM_HOLD_MS")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+            {
                 tokio::time::sleep(std::time::Duration::from_millis(hold)).await;
             }
             if asked > 0 {

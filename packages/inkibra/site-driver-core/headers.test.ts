@@ -28,6 +28,18 @@ function encodeUntrustedJsonHeader(value: unknown): string {
 }
 
 describe('site-driver-core headers', () => {
+  test('the presentation header leaves page content in the body', () => {
+    const headers = new Headers();
+    applyPagePresentationHeaders(headers, {
+      title: 'Pricing',
+      markdown: '# Pricing',
+      structuredData: { '@context': 'https://schema.org' },
+    });
+    expect(
+      parsePagePresentationHeader(headers.get(PAGE_PRESENTATION_HEADER)),
+    ).toEqual({ title: 'Pricing' });
+  });
+
   test('round-trips page presentation header', () => {
     const headers = new Headers();
     applyPagePresentationHeaders(headers, {

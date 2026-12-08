@@ -16,33 +16,28 @@
 //
 // An upload: the environment is made if new, the metadata's `secret_text`
 // values (and the profile's secrets) are set, the bundle built
-// (build.ts) and deployed, the nodes waited for, and the environment
+// (../cli/upload.ts) and deployed, the nodes waited for, and the environment
 // probed (`healthPath`): a release that does not answer is rolled back to
 // the one before and the upload fails. Answers are Cloudflare's envelope
 // (`{ success, errors, messages, result }`).
 
 import { timingSafeEqual } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import {
-  addDomain,
-  createEnvironment,
   deleteEnvironment,
   readRoutes,
   startEnvironment,
   stopEnvironment,
   waitForGeneration,
 } from '../cli/environments';
-import { deploy, rollback, status, waitForNodes } from '../cli/release';
-import { setSecrets } from '../cli/secrets';
+import type { ContainerImages } from '../cli/containers';
+import { status } from '../cli/release';
 import type { Store } from '../cli/store';
+import type { UploadMetadata, UploadProfile } from '../cloudflare/upload';
 import {
-  type UploadMetadata,
-  type UploadProfile,
-  uploadSecrets,
-} from '../cloudflare/upload';
-import { buildUpload, type UploadModule } from './build';
+  deployUpload,
+  UploadDeployError,
+  type UploadModule,
+} from '../cli/upload';
 
 export type OrgServiceOptions = {
   store: Store;
@@ -64,7 +59,7 @@ export type OrgServiceOptions = {
   /** How long a probe tries (default 60 s). */
   probeMs?: number;
   /** Where the nodes read container images (Artifacts' and browsers' images are built at deploy). */
-  images?: Parameters<typeof deploy>[0]['images'];
+  images?: ContainerImages;
   /** The deployment a dispatch namespace is (default: the namespace's name). */
   deploymentOf?: (namespace: string) => string;
   log?: (line: string) => void;
@@ -236,89 +231,38 @@ export class OrgService {
         bytes: new Uint8Array(await file.arrayBuffer()),
       });
     }
-    const { store, fleet } = this.#options;
-    let route = await this.#environment(deployment, env);
-    if (route === undefined) {
-      const made = await createEnvironment(store, fleet, deployment, env, {
-        switches: { effects: 'on' },
-      });
-      await waitForGeneration(store, fleet, made.generation, {
-        timeoutMs: 60_000,
-        intervalMs: 200,
-      });
-      route = made.route;
-      this.#log(`${deployment}/${env}: environment ${route.id}`);
-    }
     const hostname = this.#options.hostname?.(namespace, script);
-    if (hostname !== undefined && !route.hostnames.includes(hostname)) {
-      const added = await addDomain(store, fleet, deployment, env, hostname);
-      await waitForGeneration(store, fleet, added.generation, {
-        timeoutMs: 60_000,
-        intervalMs: 200,
-      });
-    }
-    const secrets = {
-      ...(this.#options.profileSecrets ?? {}),
-      ...uploadSecrets(metadata),
-    };
-    if (Object.keys(secrets).length > 0)
-      await setSecrets(store, fleet, deployment, route.id, secrets);
-
-    const dir = mkdtempSync(join(tmpdir(), 'cell-upload-'));
+    const healthPath =
+      typeof this.#options.healthPath === 'function'
+        ? this.#options.healthPath(namespace, script)
+        : this.#options.healthPath;
     try {
-      // The profile's `{hostname}` is the script's own (an Artifacts origin is its environment's URL).
-      const host = hostname ?? route.hostnames[0] ?? '';
-      const profile = JSON.parse(
-        JSON.stringify(
+      const deployed = await deployUpload({
+        store: this.#options.store,
+        fleet: this.#options.fleet,
+        deployment,
+        name: env,
+        modules,
+        metadata,
+        profile:
           typeof this.#options.profile === 'function'
             ? this.#options.profile(namespace, script)
             : this.#options.profile,
-        ).replaceAll('{hostname}', host),
-      ) as UploadProfile;
-      const bundle = await buildUpload(dir, modules, metadata, profile);
-      const before = await status(store, deployment, route.id, 1);
-      const deployed = await deploy({
-        store,
-        bundle,
-        app: bundle,
-        deployment,
-        environment: route.id,
-        name: env,
-        vars: {},
+        ...(this.#options.profileSecrets === undefined
+          ? {}
+          : { profileSecrets: this.#options.profileSecrets }),
+        ...(hostname === undefined ? {} : { hostnames: [hostname] }),
         ...(this.#options.images === undefined
           ? {}
           : { images: this.#options.images }),
+        probe: async (host) => {
+          const healthy = await this.#probe(host, healthPath);
+          return healthy.ok
+            ? healthy
+            : { ok: false, reason: `${healthPath}: ${healthy.reason}` };
+        },
+        log: (line) => this.#log(line),
       });
-      if (deployed.seq !== null)
-        await waitForNodes(store, deployment, route.id, deployed.seq, {
-          timeoutMs: 180_000,
-        });
-      const healthPath =
-        typeof this.#options.healthPath === 'function'
-          ? this.#options.healthPath(namespace, script)
-          : this.#options.healthPath;
-      const healthy = await this.#probe(host || undefined, healthPath);
-      if (!healthy.ok) {
-        // A release that does not answer is reverted to the one before, as the platform's own probe reverts.
-        if (before.head === null)
-          return failed(
-            400,
-            10021,
-            `the release did not answer ${healthPath}: ${healthy.reason}; there is no release before it`,
-          );
-        await rollback(store, deployment, route.id, {
-          reason: `health probe: ${healthy.reason}`,
-        });
-        const reverted = await status(store, deployment, route.id, 1);
-        await waitForNodes(store, deployment, route.id, reverted.seq, {
-          timeoutMs: 180_000,
-        });
-        return failed(
-          400,
-          10021,
-          `the release did not answer ${healthPath}: ${healthy.reason}; it was rolled back`,
-        );
-      }
       this.#log(
         `${deployment}/${env}: release ${deployed.seq} live in ${Date.now() - started} ms`,
       );
@@ -333,15 +277,14 @@ export class OrgService {
         compatibility_flags: metadata.compatibility_flags ?? [],
         cell: {
           deployment,
-          environment: route.id,
-          hostnames:
-            hostname === undefined
-              ? route.hostnames
-              : [...route.hostnames, hostname],
+          environment: deployed.environment,
+          hostnames: deployed.hostnames,
         },
       });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+    } catch (error) {
+      if (error instanceof UploadDeployError)
+        return failed(400, 10021, error.message);
+      throw error;
     }
   }
 

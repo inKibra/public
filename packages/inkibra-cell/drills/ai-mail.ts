@@ -1,8 +1,10 @@
 // `env.AI` and `env.EMAIL` on a Cell node, as a Worker uses them: a
-// Worker (fixtures/ai-mail/) whose AI provider is a stand-in for Workers
-// AI's REST API (replaying fixtures/ai/cloudflare.json) and whose mail goes
-// to an SMTP server on this machine, its credentials the environment's
-// secrets, from its handler (the app process) and from a Durable Object.
+// Worker (fixtures/ai-mail/) that binds them by name, on a fleet whose
+// capabilities are a stand-in for Workers AI's REST API (replaying
+// fixtures/ai/cloudflare.json) and an SMTP server on this machine. The node
+// calls them with the credentials it holds (the fleet's, sealed to its
+// key); the Worker has none. From its handler (the app process) and from a
+// Durable Object.
 //
 //   1. Aura-2 raw, Whisper, a Nova-3 WebSocket, toMarkdown, websearch,
 //      models(), an unknown model: each as Workers AI answers it.
@@ -23,7 +25,8 @@ import {
   waitForGeneration,
 } from '../cli/environments';
 import { deploy, waitForNodes } from '../cli/release';
-import { generateFleetKey, putFleetKey, setSecrets } from '../cli/secrets';
+import { setCapabilities } from '../cli/capabilities';
+import { generateFleetKey, putFleetKey } from '../cli/secrets';
 import { cloudflareOnCell } from '../cloudflare/plugin';
 import { Fleet, log, ROOT } from './fleet';
 
@@ -212,20 +215,51 @@ await waitForGeneration(bucket.store, 'dev', made.generation, {
   timeoutMs: 30_000,
   intervalMs: 100,
 });
-await setSecrets(bucket.store, 'dev', 'assistant', made.route.id, {
-  CF_AI_TOKEN: 'cf-token',
-  SMTP_USER: 'mailer',
-  SMTP_PASSWORD: 'smtp-password',
-});
+await setCapabilities(
+  bucket.store,
+  'dev',
+  {
+    ai: {
+      providers: {
+        cloudflare: {
+          kind: 'cloudflare',
+          accountId: 'acct',
+          token: 'CF_AI_TOKEN',
+          baseUrl: `http://127.0.0.1:${rest.port}/client/v4`,
+        },
+      },
+    },
+    mail: {
+      providers: {
+        mailer: {
+          kind: 'smtp',
+          host: '127.0.0.1',
+          port: smtp.port,
+          security: 'none',
+          username: 'SMTP_USER',
+          password: 'SMTP_PASSWORD',
+        },
+        open: {
+          kind: 'smtp',
+          host: '127.0.0.1',
+          port: smtp.port,
+          security: 'none',
+        },
+      },
+      default: 'mailer',
+    },
+  },
+  {
+    CF_AI_TOKEN: 'cf-token',
+    SMTP_USER: 'mailer',
+    SMTP_PASSWORD: 'smtp-password',
+  },
+);
 const built = await Bun.build({
   entrypoints: [join(ROOT, 'drills/fixtures/ai-mail/cell.ts')],
   target: 'bun',
   format: 'esm',
   plugins: [cloudflareOnCell],
-  define: {
-    __CLOUDFLARE_API__: JSON.stringify(`http://127.0.0.1:${rest.port}`),
-    __SMTP_PORT__: String(smtp.port),
-  },
 });
 if (!built.success) throw new Error(built.logs.join('\n'));
 const bundle = join(fleet.dir, 'ai-mail.js');

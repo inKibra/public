@@ -16,8 +16,8 @@
 //! Without a manifest (spikes 2-10) nothing is enforced. A cell whose class
 //! names no namespace is unrestricted.
 
-use crate::protocol::ErrorCode;
 use crate::host::WireError;
+use crate::protocol::ErrorCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -129,9 +129,13 @@ impl Outbound {
             Outbound::Keyword(keyword) if keyword == "any" => Some(false),
             Outbound::Keyword(_) => None,
             Outbound::Hosts { hosts } => {
-                let admitted: Vec<&String> = hosts.iter().filter(|pattern| host_matches(pattern, host, port)).collect();
+                let admitted: Vec<&String> = hosts
+                    .iter()
+                    .filter(|pattern| host_matches(pattern, host, port))
+                    .collect();
                 // A host named as itself is named; `*` and `*.domain` are not (so not a private address).
-                (!admitted.is_empty()).then(|| admitted.iter().any(|pattern| !pattern.starts_with('*')))
+                (!admitted.is_empty())
+                    .then(|| admitted.iter().any(|pattern| !pattern.starts_with('*')))
             }
         }
     }
@@ -226,24 +230,20 @@ pub struct ObjectStoreEntry {
     pub access_key_id: Option<Setting>,
     #[serde(default)]
     pub secret_access_key: Option<Setting>,
-    /// The keys also reach the processes granted the store (`exposeCredentials`);
-    /// otherwise only the node holds them (`objects`).
-    #[serde(default)]
-    pub expose_credentials: bool,
 }
 
 impl ObjectStoreEntry {
-    /// What a process granted the store is given: where it is, and its keys
-    /// only when it exposes them (`exposeCredentials`). Otherwise the node
-    /// keeps them, and does the store's operations itself (`objects`).
-    pub fn for_process(&self, secrets: &Secrets) -> Result<crate::protocol::ResolvedObjectStore, WireError> {
-        let exposed = |setting: &Option<Setting>| setting.as_ref().filter(|_| self.expose_credentials).map(|s| secrets.resolve(s)).transpose();
+    /// What a process granted the store is given: where it is, never its
+    /// keys. The node keeps them, and does the store's operations itself
+    /// (`objects`).
+    pub fn for_process(
+        &self,
+        secrets: &Secrets,
+    ) -> Result<crate::protocol::ResolvedObjectStore, WireError> {
         Ok(crate::protocol::ResolvedObjectStore {
             endpoint: secrets.resolve(&self.endpoint)?,
             bucket: secrets.resolve(&self.bucket)?,
             region: self.region.clone().unwrap_or_else(|| "us-east-1".into()),
-            access_key_id: exposed(&self.access_key_id)?,
-            secret_access_key: exposed(&self.secret_access_key)?,
         })
     }
 }
@@ -258,7 +258,10 @@ pub enum Caller {
     /// The node's internal `/do/` route, with no caller named.
     Ingress,
     /// A cell of this deployment, by its namespace (`None`: none declared).
-    Cell { class: String, namespace: Option<String> },
+    Cell {
+        class: String,
+        namespace: Option<String>,
+    },
     /// Another deployment, verified at its `/svc/` entry.
     Deployment(String),
 }
@@ -286,9 +289,15 @@ impl Caller {
             Some(other) => {
                 if let Some(rest) = other.strip_prefix("namespace:") {
                     let (ns, class) = rest.split_once('/').unwrap_or((rest, ""));
-                    Caller::Cell { class: class.into(), namespace: Some(ns.into()) }
+                    Caller::Cell {
+                        class: class.into(),
+                        namespace: Some(ns.into()),
+                    }
                 } else if let Some(class) = other.strip_prefix("cell:") {
-                    Caller::Cell { class: class.into(), namespace: None }
+                    Caller::Cell {
+                        class: class.into(),
+                        namespace: None,
+                    }
                 } else if let Some(name) = other.strip_prefix("deployment:") {
                     Caller::Deployment(name.into())
                 } else {
@@ -344,7 +353,8 @@ impl Manifest {
     }
 
     pub fn policy(&self, class: &str) -> Option<&NamespacePolicy> {
-        self.namespace_of(class).and_then(|ns| self.namespaces.get(ns))
+        self.namespace_of(class)
+            .and_then(|ns| self.namespaces.get(ns))
     }
 
     /// May a `class` cell send to (or connect to) `address`? `Ok(named)`:
@@ -356,7 +366,10 @@ impl Manifest {
         };
         let (host, port) = split_address(address);
         // (A namespace that says nothing may send anywhere public.)
-        let allowed = policy.outbound.as_ref().map_or(Some(false), |outbound| outbound.admits(&host, port));
+        let allowed = policy
+            .outbound
+            .as_ref()
+            .map_or(Some(false), |outbound| outbound.admits(&host, port));
         if let Some(named) = allowed {
             Ok(named)
         } else {
@@ -384,7 +397,10 @@ impl Manifest {
         if allowed {
             Ok(())
         } else {
-            Err(capability(format!("namespace {ns}: {} may not call {class}", caller.wire())))
+            Err(capability(format!(
+                "namespace {ns}: {} may not call {class}",
+                caller.wire()
+            )))
         }
     }
 
@@ -396,9 +412,14 @@ impl Manifest {
             .ok_or_else(|| capability(format!("no service {name} is declared")))?;
         if let Some(class) = class {
             if let Some(ns) = self.namespace_of(class) {
-                let granted = self.namespaces.get(ns).is_some_and(|p| p.services.iter().any(|s| s == name));
+                let granted = self
+                    .namespaces
+                    .get(ns)
+                    .is_some_and(|p| p.services.iter().any(|s| s == name));
                 if !granted {
-                    return Err(capability(format!("namespace {ns} does not grant service {name}")));
+                    return Err(capability(format!(
+                        "namespace {ns} does not grant service {name}"
+                    )));
                 }
             }
         }
@@ -407,15 +428,21 @@ impl Manifest {
 
     /// The databases a `class` cell may use (a cell with no namespace: none).
     pub fn databases_for(&self, class: &str) -> Vec<String> {
-        self.policy(class).map(|p| p.databases.clone()).unwrap_or_default()
+        self.policy(class)
+            .map(|p| p.databases.clone())
+            .unwrap_or_default()
     }
 
     pub fn object_stores_for(&self, class: &str) -> Vec<String> {
-        self.policy(class).map(|p| p.object_stores.clone()).unwrap_or_default()
+        self.policy(class)
+            .map(|p| p.object_stores.clone())
+            .unwrap_or_default()
     }
 
     pub fn limits(&self, class: &str) -> Limits {
-        self.policy(class).map(|p| p.limits.clone()).unwrap_or_default()
+        self.policy(class)
+            .map(|p| p.limits.clone())
+            .unwrap_or_default()
     }
 
     /// May the app process send to `address`? `Ok(named)` as for a cell. A
@@ -431,23 +458,41 @@ impl Manifest {
     /// How long a release holds a cell of `class` that has an outbound
     /// WebSocket open; `None` when its namespace does not hold.
     pub fn socket_hold(&self, class: &str) -> Option<std::time::Duration> {
-        let policy = self.namespaces.get(self.namespace_of(class)?)?.sockets.as_ref()?;
-        (policy.on_release == "hold").then(|| std::time::Duration::from_millis(policy.hold_ms.unwrap_or(DEFAULT_SOCKET_HOLD_MS)))
+        let policy = self
+            .namespaces
+            .get(self.namespace_of(class)?)?
+            .sockets
+            .as_ref()?;
+        (policy.on_release == "hold").then(|| {
+            std::time::Duration::from_millis(policy.hold_ms.unwrap_or(DEFAULT_SOCKET_HOLD_MS))
+        })
     }
 
     /// A method the cell type restricts is its listed callers' alone (and
     /// the runtime's). The namespace's own check comes first.
-    pub fn check_method(&self, class: &str, method: &str, caller: &Caller) -> Result<(), WireError> {
+    pub fn check_method(
+        &self,
+        class: &str,
+        method: &str,
+        caller: &Caller,
+    ) -> Result<(), WireError> {
         if *caller == Caller::Runtime {
             return Ok(());
         }
-        let Some(allowed) = self.cells.get(class).and_then(|entry| entry.restricted.get(method)) else {
+        let Some(allowed) = self
+            .cells
+            .get(class)
+            .and_then(|entry| entry.restricted.get(method))
+        else {
             return Ok(());
         };
         if allowed.iter().any(|spec| caller_matches(spec, caller)) {
             Ok(())
         } else {
-            Err(capability(format!("{class}.{method} is not {}'s to call", caller.wire())))
+            Err(capability(format!(
+                "{class}.{method} is not {}'s to call",
+                caller.wire()
+            )))
         }
     }
 
@@ -474,7 +519,12 @@ fn caller_matches(spec: &str, caller: &Caller) -> bool {
         ("*", _) => true,
         ("app", Caller::App) => true,
         ("ingress", Caller::Ingress) => true,
-        (spec, Caller::Cell { namespace: Some(n), .. }) => spec.strip_prefix("namespace:") == Some(n.as_str()),
+        (
+            spec,
+            Caller::Cell {
+                namespace: Some(n), ..
+            },
+        ) => spec.strip_prefix("namespace:") == Some(n.as_str()),
         (spec, Caller::Deployment(d)) => spec.strip_prefix("deployment:") == Some(d.as_str()),
         _ => false,
     }
@@ -509,11 +559,12 @@ impl Secrets {
     pub fn resolve(&self, setting: &Setting) -> Result<String, WireError> {
         match setting {
             Setting::Value { value } => Ok(value.clone()),
-            Setting::Secret { secret } => self
-                .0
-                .get(secret)
-                .cloned()
-                .ok_or_else(|| WireError::new(ErrorCode::Capability, format!("secret {secret} is not available on this node"))),
+            Setting::Secret { secret } => self.0.get(secret).cloned().ok_or_else(|| {
+                WireError::new(
+                    ErrorCode::Capability,
+                    format!("secret {secret} is not available on this node"),
+                )
+            }),
         }
     }
 }
@@ -521,22 +572,31 @@ impl Secrets {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_process_gets_a_stores_keys_only_when_the_store_exposes_them() {
-        let secrets = Secrets(HashMap::from([("KEY".to_string(), "AKID".to_string()), ("SECRET".to_string(), "s3cr3t".to_string())]));
-        let mut entry = ObjectStoreEntry {
-            endpoint: Setting::Value { value: "https://s3.example.com".into() },
-            bucket: Setting::Value { value: "blobs".into() },
+    fn a_process_never_gets_a_stores_keys() {
+        let secrets = Secrets(HashMap::from([
+            ("KEY".to_string(), "AKID".to_string()),
+            ("SECRET".to_string(), "s3cr3t".to_string()),
+        ]));
+        let entry = ObjectStoreEntry {
+            endpoint: Setting::Value {
+                value: "https://s3.example.com".into(),
+            },
+            bucket: Setting::Value {
+                value: "blobs".into(),
+            },
             region: None,
-            access_key_id: Some(Setting::Secret { secret: "KEY".into() }),
-            secret_access_key: Some(Setting::Secret { secret: "SECRET".into() }),
-            expose_credentials: false,
+            access_key_id: Some(Setting::Secret {
+                secret: "KEY".into(),
+            }),
+            secret_access_key: Some(Setting::Secret {
+                secret: "SECRET".into(),
+            }),
         };
-        let kept = entry.for_process(&secrets).unwrap();
-        assert_eq!((kept.endpoint.as_str(), kept.bucket.as_str(), kept.region.as_str()), ("https://s3.example.com", "blobs", "us-east-1"));
-        assert_eq!((kept.access_key_id, kept.secret_access_key), (None, None));
-        entry.expose_credentials = true;
-        let exposed = entry.for_process(&secrets).unwrap();
-        assert_eq!((exposed.access_key_id.as_deref(), exposed.secret_access_key.as_deref()), (Some("AKID"), Some("s3cr3t")));
+        let given = serde_json::to_value(entry.for_process(&secrets).unwrap()).unwrap();
+        assert_eq!(
+            given,
+            serde_json::json!({ "endpoint": "https://s3.example.com", "bucket": "blobs", "region": "us-east-1" })
+        );
     }
 
     use super::*;
@@ -573,26 +633,38 @@ mod tests {
     #[test]
     fn any_host_beside_named_ones() {
         // `*` admits any host as `any` does (not named: no private address), and a host named beside it is named.
-        let outbound: Outbound = serde_json::from_value(serde_json::json!({ "hosts": ["*", "127.0.0.1:9000"] })).unwrap();
+        let outbound: Outbound =
+            serde_json::from_value(serde_json::json!({ "hosts": ["*", "127.0.0.1:9000"] }))
+                .unwrap();
         assert_eq!(outbound.admits("api.example.com", Some(443)), Some(false));
         assert_eq!(outbound.admits("127.0.0.1", Some(9000)), Some(true));
         assert_eq!(outbound.admits("127.0.0.1", Some(9001)), Some(false));
-        let wildcard: Outbound = serde_json::from_value(serde_json::json!({ "hosts": ["*.example.com"] })).unwrap();
+        let wildcard: Outbound =
+            serde_json::from_value(serde_json::json!({ "hosts": ["*.example.com"] })).unwrap();
         assert_eq!(wildcard.admits("x.example.com", None), Some(false));
     }
 
     #[test]
     fn callers() {
         let m = manifest();
-        let agent = Caller::Cell { class: "agent".into(), namespace: Some("agents".into()) };
+        let agent = Caller::Cell {
+            class: "agent".into(),
+            namespace: Some("agents".into()),
+        };
         assert!(m.check_caller("ledger", &agent).is_ok());
         assert!(m.check_caller("ledger", &Caller::App).is_err());
-        assert!(m.check_caller("ledger", &Caller::Deployment("shop".into())).is_ok());
-        assert!(m.check_caller("ledger", &Caller::Deployment("evil".into())).is_err());
+        assert!(m
+            .check_caller("ledger", &Caller::Deployment("shop".into()))
+            .is_ok());
+        assert!(m
+            .check_caller("ledger", &Caller::Deployment("evil".into()))
+            .is_err());
         assert!(m.check_caller("ledger", &Caller::Runtime).is_ok());
         // The default: this deployment, never another.
         assert!(m.check_caller("agent", &Caller::App).is_ok());
-        assert!(m.check_caller("agent", &Caller::Deployment("shop".into())).is_err());
+        assert!(m
+            .check_caller("agent", &Caller::Deployment("shop".into()))
+            .is_err());
         assert_eq!(Caller::parse(Some(&agent.wire())), agent);
     }
 
@@ -606,7 +678,10 @@ mod tests {
         assert_eq!(m.limits("agent").cells_per_process, Some(20));
         assert_eq!(m.limits("agent").memory_mi_b, Some(512));
         assert_eq!(m.limits("ledger").memory_mi_b, None);
-        assert_eq!(m.deploy_targets(), vec![("agent".to_string(), "main".to_string())]);
+        assert_eq!(
+            m.deploy_targets(),
+            vec![("agent".to_string(), "main".to_string())]
+        );
     }
 
     #[test]

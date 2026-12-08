@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/site-driver-core",
-  "version": "0.3.19",
+  "version": "0.4.0",
   "engines": {
     "bun": "v1.4.4"
   },

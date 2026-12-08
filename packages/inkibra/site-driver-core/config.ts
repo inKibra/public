@@ -69,6 +69,12 @@ export type SiteDriverConfig = {
    *  listed (or the map is unset) the handler falls back to keying by the full
    *  request hostname, which is the tenant-per-host default (e.g. Zerbly). */
   assetOriginMap?: Record<string, string>;
+  /** Optional map of alias hostname → canonical hostname for the static
+   *  site. A `staticSite` request on an alias host (e.g. `www.tonetempo.com`)
+   *  moves permanently to the canonical host, path and query kept, so the
+   *  marketing site has one URL per page. Router routes on the alias (app
+   *  prefixes) are unaffected. */
+  staticSiteCanonicalHosts?: Record<string, string>;
   /** Optional map of public hostname → Worker service binding used as that
    * host's origin. Hosts not listed continue to use `origin`. */
   originServices?: Record<

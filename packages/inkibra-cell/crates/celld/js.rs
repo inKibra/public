@@ -12204,7 +12204,11 @@ fn op_cron_plan(
     let mut expressions = Vec::with_capacity(list.length() as usize);
     for index in 0..list.length() {
         // A hole in the list keeps its place, as an expression that does not parse.
-        expressions.push(list.get_index(scope, index).map(|value| value.to_rust_string_lossy(scope)).unwrap_or_default());
+        expressions.push(
+            list.get_index(scope, index)
+                .map(|value| value.to_rust_string_lossy(scope))
+                .unwrap_or_default(),
+        );
     }
     let fired_ms = args.get(1).number_value(scope).unwrap_or(-1.0) as i64;
     let now_ms = args.get(2).number_value(scope).unwrap_or(0.0) as i64;

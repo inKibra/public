@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/storybook",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "type": "module",
   "engines": {
     "bun": "v1.4.4"

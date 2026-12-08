@@ -25,6 +25,11 @@ export type SocketOptions = {
    * container (`getTcpPort(port).connect()`); the address only names it.
    */
   container?: number;
+  /**
+   * Cell's own: the connection goes to a service of the node's (`ai`: a
+   * WebSocket run of the fleet's AI); the address only names it.
+   */
+  node?: string;
 };
 
 export type CellSocket = {

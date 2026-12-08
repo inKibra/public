@@ -6,24 +6,18 @@
 //   { "$binding": "durable-object-namespace", "cell": "constructcell", "prefix": "construct/" }
 //       -> native cell handles (workers.ts)
 //   { "$binding": "r2", "objectStore": "attachments" }
-//   { "$binding": "r2", "endpoint": "...", "bucket": "b", "accessKeyId": "...", "secretAccessKey": "...", "region": "..." }
-//       -> the native object-store client (r2.ts)
-//   { "$binding": "s3", "objectStore": "attachments" }   (or the settings inline, as r2's)
-//       -> Bun's own S3 client for the same bucket, in an app process
-//   { "$binding": "send-email", "url": "http://127.0.0.1:19996/send" }
-//       -> a mail provider adapter (email.ts)
-//   { "$binding": "send-email", "provider": "ses", "region": "us-east-1", "accessKeyId": "SES_KEY", "secretAccessKey": "SES_SECRET" }
-//   { "$binding": "send-email", "provider": "smtp", "host": "smtp.example.com", "port": 587, "security": "starttls", "username": "SMTP_USER", "password": "SMTP_PASSWORD" }
-//   { "$binding": "send-email", "provider": "resend", "key": "RESEND_KEY" }
-//       -> the same binding over Amazon SES, an SMTP server or Resend
-//          (mail/providers.ts); credentials are env entries it names. Any
-//          send-email binding takes Wrangler's restrictions
+//       -> the native object-store client (r2.ts): each operation goes to
+//          the node, which holds the store's credentials (or reaches a
+//          `gs://` store with its own identity)
+//   { "$binding": "send-email", "provider": "staging" }   (`provider`: the fleet's default when absent)
+//       -> Cloudflare's send_email binding (email.ts): a message is checked
+//          as Cloudflare checks it, with Wrangler's restrictions
 //          (`allowed_sender_addresses`, `allowed_destination_addresses`,
-//          `destination_address`)
-//   { "$binding": "send-email", "bridge": "https://cell-bridge.example.workers.dev", "secret": "BRIDGE_SECRET" }
-//       -> the Cloudflare bridge (bridge/worker.ts), which sends with
-//          Cloudflare's own binding; `secret` names the env entry holding
-//          the secret the bridge holds too
+//          `destination_address`), and the node sends it with the fleet's
+//          provider of that name (SES, SMTP, Resend, the Cloudflare bridge:
+//          mail/providers.ts), with the credentials the node holds
+//          (cloudflare/capabilities). The binding carries no setting and
+//          no credential of the provider.
 //   { "$binding": "worker-loader", "isolation": "vm" | "thread" | "node", "hostCalls"?, "engine"?: "workerd" | "quickjs" }
 //       -> `ctx.loader` in the cell (loader.ts), or with "node" (and always
 //          in a Worker's app process) the node's loader helper
@@ -59,10 +53,11 @@
 //       -> Bun's `SQL`, connected to the host's database socket (the host
 //          holds the credentials and the connections): opened once for the
 //          app process, once per cell
-//   { "$binding": "ai", "providers": { ... }, "models": { ... } }
-//       -> Cloudflare's `Ai` binding over the fleet's providers: Workers AI
-//          over REST, AWS (Bedrock, Polly, Transcribe, Textract), Deepgram,
-//          Exa, TypeSafe (ai/binding.ts)
+//   { "$binding": "ai" }
+//       -> Cloudflare's `Ai` binding over the fleet's AI (ai/binding.ts):
+//          the node runs the fleet's catalog of providers (Workers AI over
+//          REST, AWS, Deepgram, Exa, TypeSafe: ai/catalog.ts) with the
+//          credentials it holds (cloudflare/capabilities)
 //   { "$binding": "artifacts", "namespace": "default", "origin": "https://…", "objectStore": "artifacts" }
 //       -> Cloudflare's Artifacts binding: the namespace's repositories are
 //          cells of this deployment (artifacts.ts, ../artifacts), or with
@@ -80,15 +75,11 @@
 
 import { rpcStub } from './rpc';
 import { serviceRpcCall } from './service-rpc';
-import { S3Client, SQL } from 'bun';
-import { type AiSpec, aiBinding } from './ai/binding';
+import { SQL } from 'bun';
+import { aiBinding } from './ai/binding';
+import { nodeAiBackend } from './ai/node';
 import { connect } from '../cell/sockets';
 import type { SendRestrictions } from './mail/message';
-import {
-  resendMailProvider,
-  sesMailProvider,
-  smtpMailProvider,
-} from './mail/providers';
 import {
   type CallOptions,
   CapabilityError,
@@ -98,16 +89,9 @@ import {
   resources,
   runtimeCall,
 } from '../cell/cell';
-import {
-  objectStoreClient,
-  type ResolvedObjectStore,
-} from '../cell/object-store';
+import type { ObjectStoreClient } from '../cell/object-store';
 import { D1_CELL, D1Database, type D1CellMethods } from './d1';
-import {
-  bridgeMailProvider,
-  httpMailProvider,
-  sendEmailBinding,
-} from './email';
+import { nodeMailProvider, sendEmailBinding } from './email';
 import { browserBinding } from './browser';
 import { hyperdriveBinding } from './hyperdrive';
 import { nodeLoader } from './node-loader';
@@ -243,41 +227,29 @@ export function createBindings(
         break;
       }
       case 'r2': {
-        // A declared object store (its credentials resolved by the host for
-        // the namespace), or the settings inline (spike 8's configuration).
-        const declared =
-          typeof value.objectStore === 'string' ? value.objectStore : undefined;
-        const client =
-          declared !== undefined
-            ? lazyClient(declared)
-            : objectStoreClient({
-                endpoint: text(value, 'endpoint'),
-                bucket: text(value, 'bucket'),
-                accessKeyId: text(value, 'accessKeyId'),
-                secretAccessKey: text(value, 'secretAccessKey'),
-                region:
-                  typeof value.region === 'string' ? value.region : 'us-east-1',
-              });
-        env[name] = r2Bucket(client);
+        // A declared object store: the node holds its credentials (or, for
+        // `gs://`, reaches it with its own identity) and does each operation.
+        if (typeof value.objectStore !== 'string')
+          throw new CapabilityError(
+            `${name}: an r2 binding names a declared store ({ objectStore: '<name>' }, objectStore() in the deployment); its endpoint and credentials are the node's`,
+          );
+        env[name] = r2Bucket(lazyClient(value.objectStore));
         break;
       }
       case 's3':
-        env[name] = s3Binding(name, value, ctx);
-        break;
+        throw new CapabilityError(
+          `${name}: Bun's S3 client signs with the store's keys, and only the node holds them; bind the store as r2 ({ $binding: 'r2', objectStore: '<name>' })`,
+        );
       case 'send-email': {
-        const secret =
-          (field: string): (() => string) =>
-          () => {
-            const key = value[field];
-            const found = typeof key === 'string' ? raw[key] : undefined;
-            if (typeof found !== 'string' || found === '')
-              throw new Error(
-                `send_email: the secret ${String(key)} (${field}) is not in this env`,
-              );
-            return found;
-          };
-        const optional = (field: string) =>
-          typeof value[field] === 'string' ? secret(field)() : undefined;
+        // The fleet's mail (its capabilities): the node sends with the
+        // provider the binding names, with the credentials it holds.
+        const settings = Object.keys(value).filter((key) =>
+          CREDENTIALED_MAIL.has(key),
+        );
+        if (settings.length > 0)
+          throw new CapabilityError(
+            `${name}: send_email names the fleet's mail provider ({ provider: '<name>' }); its settings (${settings.join(', ')}) and credentials are the fleet's (cell capabilities set)`,
+          );
         const restrictions: SendRestrictions = {
           ...(typeof value.destination_address === 'string'
             ? { destination_address: value.destination_address }
@@ -295,60 +267,13 @@ export function createBindings(
               }
             : {}),
         };
-        const provider =
-          value.provider === 'ses'
-            ? sesMailProvider(() => ({
-                region: text(value, 'region'),
-                accessKeyId: secret('accessKeyId')(),
-                secretAccessKey: secret('secretAccessKey')(),
-                ...(typeof value.sessionToken === 'string'
-                  ? { sessionToken: secret('sessionToken')() }
-                  : {}),
-                ...(typeof value.endpoint === 'string'
-                  ? { endpoint: value.endpoint }
-                  : {}),
-                ...(typeof value.configurationSet === 'string'
-                  ? { configurationSet: value.configurationSet }
-                  : {}),
-              }))
-            : value.provider === 'smtp'
-              ? smtpMailProvider(
-                  () => ({
-                    host: text(value, 'host'),
-                    port: typeof value.port === 'number' ? value.port : 587,
-                    security:
-                      value.security === 'tls' || value.security === 'none'
-                        ? value.security
-                        : 'starttls',
-                    ...(typeof value.username === 'string'
-                      ? { username: optional('username') as string }
-                      : {}),
-                    ...(typeof value.password === 'string'
-                      ? { password: optional('password') as string }
-                      : {}),
-                    ...(typeof value.helo === 'string'
-                      ? { helo: value.helo }
-                      : {}),
-                  }),
-                  connect,
-                )
-              : value.provider === 'resend'
-                ? resendMailProvider(() => ({
-                    key: secret('key')(),
-                    ...(typeof value.baseUrl === 'string'
-                      ? { baseUrl: value.baseUrl }
-                      : {}),
-                  }))
-                : typeof value.bridge === 'string'
-                  ? bridgeMailProvider(
-                      value.bridge,
-                      () =>
-                        raw[
-                          typeof value.secret === 'string' ? value.secret : ''
-                        ],
-                    )
-                  : httpMailProvider(text(value, 'url'));
-        env[name] = sendEmailBinding(provider, restrictions);
+        env[name] = sendEmailBinding(
+          nodeMailProvider(
+            (request) => nodeFetch('mail', request),
+            typeof value.provider === 'string' ? value.provider : undefined,
+          ),
+          restrictions,
+        );
         break;
       }
       case 'worker-loader':
@@ -372,10 +297,23 @@ export function createBindings(
                 value.isolation === 'thread' ? 'thread' : 'vm',
               );
         break;
-      case 'ai':
-        // The fleet's providers, their credentials read from this env when called (ai/binding.ts).
-        env[name] = aiBinding(value as unknown as AiSpec, () => raw);
+      case 'ai': {
+        // The fleet's AI (its capabilities): the node runs the catalog,
+        // with the credentials it holds (ai/node.ts).
+        const settings = Object.keys(value).filter((key) => key !== '$binding');
+        if (settings.length > 0)
+          throw new CapabilityError(
+            `${name}: an ai binding is its name alone; its providers (${settings.join(', ')}) and credentials are the fleet's (cell capabilities set)`,
+          );
+        env[name] = aiBinding(
+          nodeAiBackend({
+            fetch: (request) => nodeFetch('ai', request),
+            connect: (address, options) =>
+              connect(address, { ...options, node: 'ai' }),
+          }),
+        );
         break;
+      }
       case 'artifacts':
         env[name] = artifactsNamespaceBinding(
           text(value, 'namespace'),
@@ -525,64 +463,26 @@ function lazySql(open: () => SQL): SQL {
  * each held behind its storage writes, and Bun's client would send them
  * itself: there the bucket is the `r2` binding, or `objectStore().client()`.
  */
-function s3Binding(
-  name: string,
-  spec: Spec,
-  ctx: CellContext | undefined,
-): unknown {
-  if (ctx !== undefined)
-    return new Proxy(
-      {},
-      {
-        get: (_target, property) => {
-          if (property === 'then' || typeof property === 'symbol')
-            return undefined;
-          return () => {
-            throw new CapabilityError(
-              `${name}.${property}: Bun's S3 client is an app process's; in a cell, bind the bucket as r2 (its requests are then the cell's outputs)`,
-            );
-          };
-        },
-      },
-    );
-  const declared =
-    typeof spec.objectStore === 'string' ? spec.objectStore : undefined;
-  const settings = (): ResolvedObjectStore => {
-    if (declared === undefined)
-      return {
-        endpoint: text(spec, 'endpoint'),
-        bucket: text(spec, 'bucket'),
-        accessKeyId: text(spec, 'accessKeyId'),
-        secretAccessKey: text(spec, 'secretAccessKey'),
-        region: typeof spec.region === 'string' ? spec.region : 'us-east-1',
-      };
-    const store = resources().objectStores.get(declared);
-    if (store === undefined)
-      throw new Error(
-        `s3 binding: no objectStore(${JSON.stringify(declared)}) is declared`,
-      );
-    const resolved = store.resolved();
-    // Bun's client signs for itself: it needs the keys, which the node keeps
-    // unless the store exposes them.
-    if (resolved.accessKeyId === undefined)
-      throw new CapabilityError(
-        `${name}: Bun's S3 client signs for itself, and objectStore(${JSON.stringify(declared)}) keeps its keys on the node; bind it as r2, or declare it with exposeCredentials: true`,
-      );
-    return resolved;
-  };
-  // Made at its first use: the store's settings are the process's once it runs.
-  let client: S3Client | undefined;
-  return new Proxy({} as S3Client, {
-    get(_target, property) {
-      if (property === 'then') return undefined;
-      client ??= new S3Client(settings());
-      const value = Reflect.get(client, property, client) as unknown;
-      return typeof value === 'function'
-        ? (value as (...args: unknown[]) => unknown).bind(client)
-        : value;
-    },
-  });
-}
+/** What a send_email binding once carried itself: a provider's settings and credentials, now the fleet's. */
+const CREDENTIALED_MAIL = new Set([
+  'bridge',
+  'secret',
+  'url',
+  'region',
+  'accessKeyId',
+  'secretAccessKey',
+  'sessionToken',
+  'endpoint',
+  'configurationSet',
+  'host',
+  'port',
+  'security',
+  'username',
+  'password',
+  'helo',
+  'key',
+  'baseUrl',
+]);
 
 /** A declared object store's client, resolved on first use (inside the cell). */
 function lazyClient(name: string) {
@@ -591,17 +491,17 @@ function lazyClient(name: string) {
     throw new Error(
       `r2 binding: no objectStore(${JSON.stringify(name)}) is declared`,
     );
-  let client: ReturnType<typeof objectStoreClient> | undefined;
+  let client: ObjectStoreClient | undefined;
   const resolve = () => {
     client ??= store.client();
     return client;
   };
-  return new Proxy({} as ReturnType<typeof objectStoreClient>, {
+  return new Proxy({} as ObjectStoreClient, {
     get:
       (_target, method: string) =>
       (...args: unknown[]) =>
         (
-          resolve()[method as keyof ReturnType<typeof objectStoreClient>] as (
+          resolve()[method as keyof ObjectStoreClient] as (
             ...a: unknown[]
           ) => unknown
         )(...args),

@@ -13,7 +13,13 @@ pub struct CronPlan {
 }
 
 /// `fired_ms` negative means "arming only, nothing fired".
-pub fn plan(expressions: &[String], fired_ms: i64, now_ms: i64, retry: i64, failed: bool) -> CronPlan {
+pub fn plan(
+    expressions: &[String],
+    fired_ms: i64,
+    now_ms: i64,
+    retry: i64,
+    failed: bool,
+) -> CronPlan {
     let mut crons = Vec::with_capacity(expressions.len());
     // Where each parsed expression sits in the list the caller passed. A
     // malformed expression is already refused at deploy, but one can still
@@ -32,7 +38,13 @@ pub fn plan(expressions: &[String], fired_ms: i64, now_ms: i64, retry: i64, fail
         matching,
         arm_at,
         arm_is_retry,
-    } = celld_logic::cron::plan(&crons, (fired_ms >= 0).then_some(fired_ms), now_ms, retry, failed);
+    } = celld_logic::cron::plan(
+        &crons,
+        (fired_ms >= 0).then_some(fired_ms),
+        now_ms,
+        retry,
+        failed,
+    );
     CronPlan {
         matching: matching.into_iter().map(|index| positions[index]).collect(),
         arm_at,
@@ -45,6 +57,10 @@ pub fn check(expressions: &[String]) -> Vec<(usize, String)> {
     expressions
         .iter()
         .enumerate()
-        .filter_map(|(index, expression)| celld_logic::cron::parse(expression).err().map(|error| (index, error.to_string())))
+        .filter_map(|(index, expression)| {
+            celld_logic::cron::parse(expression)
+                .err()
+                .map(|error| (index, error.to_string()))
+        })
         .collect()
 }

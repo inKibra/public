@@ -270,12 +270,19 @@ mod bind_unix_tests {
         std::fs::create_dir_all(&deep).unwrap();
         let file = deep.join("direct-123456.sock");
         assert!(std::os::unix::ffi::OsStrExt::as_bytes(file.as_os_str()).len() > 107);
-        assert!(tokio::net::UnixListener::bind(&file).is_err(), "the plain bind fails at this length");
+        assert!(
+            tokio::net::UnixListener::bind(&file).is_err(),
+            "the plain bind fails at this length"
+        );
         let listener = bind_unix(&file).unwrap();
         assert!(file.exists(), "the socket is at its own path");
         let held = std::fs::File::open(&deep).unwrap();
-        let short = format!("/proc/self/fd/{}/direct-123456.sock", std::os::fd::AsRawFd::as_raw_fd(&held));
-        let (client, accepted) = tokio::join!(tokio::net::UnixStream::connect(&short), listener.accept());
+        let short = format!(
+            "/proc/self/fd/{}/direct-123456.sock",
+            std::os::fd::AsRawFd::as_raw_fd(&held)
+        );
+        let (client, accepted) =
+            tokio::join!(tokio::net::UnixStream::connect(&short), listener.accept());
         client.unwrap();
         accepted.unwrap();
         std::fs::remove_dir_all(&root).unwrap();

@@ -14,7 +14,9 @@ import {
   upgradeFetch,
 } from '../outbound-websocket';
 import { decodeEvent, encodeEvent, signHeaders } from './aws';
-import { aiBinding, type AiSpec } from './binding';
+import { aiBinding, type AiSpec, type CellAi } from './binding';
+import { nodeAiBackend } from './node';
+import { capabilitiesServer } from '../capabilities/handler';
 import { InferenceUpstreamError } from './errors';
 import { installWorkersGlobals } from '../websockets';
 
@@ -43,6 +45,39 @@ const servers: Server<unknown>[] = [];
 afterAll(() => {
   for (const server of servers) server.stop(true);
 });
+
+/**
+ * `env.AI` as an app has it: every call through a node's capabilities
+ * helper (served here as the node serves it), which runs the catalog with
+ * the values the node gave it. The app holds none of them.
+ */
+function onNode(spec: AiSpec, values: Record<string, string>): CellAi {
+  const served = capabilitiesServer(
+    { ai: spec, values },
+    { send, connect: netConnect },
+  );
+  const node = Bun.serve({
+    port: 0,
+    fetch: served.fetch,
+    websocket: served.websocket,
+  });
+  servers.push(node as Server<unknown>);
+  return aiBinding(
+    nodeAiBackend({
+      fetch: (request) => {
+        const url = new URL(request.url);
+        return fetch(
+          new Request(
+            new URL(`${url.pathname}${url.search}`, node.url),
+            request,
+          ),
+        );
+      },
+      connect: (_address, options) =>
+        netConnect(`127.0.0.1:${node.port}`, options),
+    }),
+  );
+}
 
 /** The shape of a value: its keys and the kinds of its leaves, so a provider's answer compares with Cloudflare's. */
 function shape(value: unknown): unknown {
@@ -196,8 +231,7 @@ const cloudflareSpec: AiSpec = {
     },
   },
 };
-const cloudflareAi = () =>
-  aiBinding(cloudflareSpec, () => ({ CF_AI_TOKEN: 'cf-token' }), send);
+const cloudflareAi = () => onNode(cloudflareSpec, { CF_AI_TOKEN: 'cf-token' });
 
 describe('the Cloudflare provider (Workers AI over REST)', () => {
   test('Aura-2 with returnRawResponse is the audio response; without it a ReadableStream', async () => {
@@ -361,10 +395,10 @@ describe('the Cloudflare provider (Workers AI over REST)', () => {
     expect(refused.status).toBe(400);
   });
 
-  test('the token is the env’s, read when called', async () => {
-    const missing = aiBinding(cloudflareSpec, () => ({}), send);
+  test('the token is the node’s, read when called', async () => {
+    const missing = onNode(cloudflareSpec, {});
     await expect(missing.run('@cf/cloudflare/clef-flash', {})).rejects.toThrow(
-      'the secret CF_AI_TOKEN is not in this env',
+      'AI: this fleet has no value for CF_AI_TOKEN',
     );
   });
 });
@@ -620,17 +654,13 @@ const nativeSpec: AiSpec = {
   websearch: 'exa',
 };
 const nativeAi = () =>
-  aiBinding(
-    nativeSpec,
-    () => ({
-      AWS_KEY: 'AKID',
-      AWS_SECRET: 'secret',
-      DG_KEY: 'dg-key',
-      EXA_KEY: 'exa-key',
-      TS_KEY: 'ts-key',
-    }),
-    send,
-  );
+  onNode(nativeSpec, {
+    AWS_KEY: 'AKID',
+    AWS_SECRET: 'secret',
+    DG_KEY: 'dg-key',
+    EXA_KEY: 'exa-key',
+    TS_KEY: 'ts-key',
+  });
 
 describe('AWS request signing', () => {
   test('a path segment is signed encoded twice, as SigV4 asks of every service but S3 (Bedrock’s model ids)', () => {
@@ -793,7 +823,7 @@ describe('native providers answer in Workers AI’s shapes', () => {
   });
 
   test("speech: Aura-2's id served by Polly speaks its speakers in the catalog's voices", async () => {
-    const aliased = aiBinding(
+    const aliased = onNode(
       {
         ...nativeSpec,
         models: {
@@ -805,8 +835,7 @@ describe('native providers answer in Workers AI’s shapes', () => {
           },
         },
       },
-      () => ({ AWS_KEY: 'AKID', AWS_SECRET: 'secret' }),
-      send,
+      { AWS_KEY: 'AKID', AWS_SECRET: 'secret' },
     );
     pollyVoices.length = 0;
     for (const speaker of ['luna', 'apollo'])
@@ -949,11 +978,10 @@ describe('native providers answer in Workers AI’s shapes', () => {
         lastModifiedDate: '2026-01-01',
       },
     ]);
-    const refused = await aiBinding(
-      nativeSpec,
-      () => ({ EXA_KEY: 'wrong' }),
-      send,
-    ).websearch({ gatewayId: 'default', query: 'x' });
+    const refused = await onNode(nativeSpec, { EXA_KEY: 'wrong' }).websearch({
+      gatewayId: 'default',
+      query: 'x',
+    });
     expect(refused.status).toBe(401);
     expect(((await refused.json()) as { ok: boolean }).ok).toBe(false);
   });
@@ -968,11 +996,7 @@ describe('native providers answer in Workers AI’s shapes', () => {
   });
 
   test('a provider’s failure is an InferenceUpstreamError', async () => {
-    const broken = aiBinding(
-      nativeSpec,
-      () => ({ AWS_KEY: 'WRONG', AWS_SECRET: 'x' }),
-      send,
-    );
+    const broken = onNode(nativeSpec, { AWS_KEY: 'WRONG', AWS_SECRET: 'x' });
     const failure = await thrown(() =>
       broken.run('amazon.nova-lite-v1:0', { prompt: 'x' }),
     );

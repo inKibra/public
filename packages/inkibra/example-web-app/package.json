@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/example-web-app",
-  "version": "0.1.28",
+  "version": "0.1.30",
   "license": "MIT",
   "description": "Example web app demonstrating @inkibra/router and @inkibra/denzel-bun",
   "main": "start.ts",

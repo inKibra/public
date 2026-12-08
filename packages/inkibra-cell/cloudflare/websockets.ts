@@ -737,7 +737,8 @@ class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
 
 /**
  * What a Workers bundle expects of its platform and Bun does not have:
- * `WebSocketPair`, `IdentityTransformStream`, `FixedLengthStream`, `caches`, and a
+ * `WebSocketPair`, `IdentityTransformStream`, `FixedLengthStream`, `caches`,
+ * `navigator.language`, and a
  * `Response` that keeps the `webSocket` it was constructed with (as on
  * Workers, `response.webSocket`).
  */
@@ -759,6 +760,13 @@ export function installWorkersGlobals(): void {
   scope.FixedLengthStream ??= FixedLengthStream;
   // Workers' Cache API, kept in this process (cache.ts).
   scope.caches ??= new CellCacheStorage();
+  // Workers answers `navigator.language` with "en" (Bun has none): code that
+  // reads it while rendering on the server sees what it would on Workers.
+  if (typeof navigator !== 'undefined' && navigator.language === undefined)
+    Object.defineProperty(navigator, 'language', {
+      value: 'en',
+      configurable: true,
+    });
   const Native = scope.Response;
   class WorkersResponse extends Native {
     constructor(body?: BodyInit | null, init?: ResponseInit) {

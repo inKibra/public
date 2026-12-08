@@ -582,7 +582,12 @@ impl Bucket {
     /// inKibra Cell: a bucket over a store the caller already holds, for
     /// readers that take a `Bucket` (the asset resolver over a release
     /// source). It serves no paginated listing.
-    pub fn over_store(store: Arc<dyn ObjectStore>, backend: StorageBackend, name: String, prefix: String) -> Self {
+    pub fn over_store(
+        store: Arc<dyn ObjectStore>,
+        backend: StorageBackend,
+        name: String,
+        prefix: String,
+    ) -> Self {
         Self {
             cas_store: store.clone(),
             store,

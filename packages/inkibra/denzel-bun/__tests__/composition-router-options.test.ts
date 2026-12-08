@@ -47,7 +47,6 @@ describe('host router options (ported from the legacy integration suite)', () =>
     expect(await response.text()).toBe('custom-miss');
     // Router-owned misses stay private regardless of the custom body.
     expect(response.headers.get('Cache-Control')).toContain('no-store');
-    await router.shutdown();
   });
 
   test('strips cookies from domain-asset responses and keeps them public', async () => {
@@ -58,7 +57,6 @@ describe('host router options (ported from the legacy integration suite)', () =>
     expect(response.status).toBe(200);
     expect(response.headers.get('Set-Cookie')).toBeNull();
     expect(response.headers.get('Cache-Control')).toContain('public');
-    await router.shutdown();
   });
 
   test('applies router modules to health checks and normal responses', async () => {
@@ -75,7 +73,6 @@ describe('host router options (ported from the legacy integration suite)', () =>
     const doc = await router.fetch(new Request(`https://${HOST}/doc`));
     expect(doc.status).toBe(200);
     expect(doc.headers.get('Strict-Transport-Security')).not.toBeNull();
-    await router.shutdown();
   });
 
   test('applies rootRedirects before mounts and marks them private', async () => {
@@ -89,7 +86,6 @@ describe('host router options (ported from the legacy integration suite)', () =>
     expect(response.status).toBe(302);
     expect(response.headers.get('Location')).toBe('/doc');
     expect(response.headers.get('Cache-Control')).toContain('no-store');
-    await router.shutdown();
   });
   test('authorizes exact resources before resource, asset, and mount dispatch', async () => {
     const authorizedPaths: string[] = [];
@@ -126,6 +122,5 @@ describe('host router options (ported from the legacy integration suite)', () =>
     expect(blockedAsset.status).toBe(403);
     expect(await blockedAsset.text()).toBe('forbidden');
     expect(authorizedPaths).toEqual(['/resource', '/blocked', '/cookie.json']);
-    await router.shutdown();
   });
 });

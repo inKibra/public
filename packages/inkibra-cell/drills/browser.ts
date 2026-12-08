@@ -16,8 +16,8 @@
 //
 // usage: bun drills/browser.ts [--dir DIR] [--out FILE] [--only conformance|faults] [--base PORT]
 //
-// Against a deployed fleet (`--target`: its stack's outputs, as
-// deployments/01-inkibra-cell-aws/gitspace.ts reads them), the conformance
+// Against a deployed fleet (`--target`: its stack's outputs: fleetName,
+// routingDomain, bucket, releaserCredentials), the conformance
 // part (1) runs through the fleet's public hostname for `browse/main`
 // (its DNS record the fleet's own); the faults need the drill's own nodes.
 

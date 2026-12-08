@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-vision",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "license": "MIT",
   "description": "On-device subject segmentation (a cutout and its box) with Apple Vision for Tauri iOS apps",
   "dependencies": {

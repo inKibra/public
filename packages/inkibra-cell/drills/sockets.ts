@@ -27,7 +27,7 @@ import {
   waitForGeneration,
 } from '../cli/environments';
 import { deploy, waitForNodes } from '../cli/release';
-import { generateFleetKey, putFleetKey } from '../cli/secrets';
+import { generateFleetKey, putFleetKey, setSecrets } from '../cli/secrets';
 import { cloudflareOnCell } from '../cloudflare/plugin';
 import { Fleet, log, ROOT } from './fleet';
 
@@ -233,8 +233,6 @@ const built = await Bun.build({
     __BUCKET__: JSON.stringify({
       endpoint: bucket.endpoint,
       bucket: bucket.bucket,
-      accessKeyId: bucket.key,
-      secretAccessKey: bucket.secret,
     }),
   },
   plugins: [
@@ -260,6 +258,11 @@ const made = await createEnvironment(bucket.store, FLEET, 'dialer', 'main', {
 await waitForGeneration(bucket.store, FLEET, made.generation, {
   timeoutMs: 30_000,
   intervalMs: 100,
+});
+// The bucket's keys: the environment's, which only the node reads.
+await setSecrets(bucket.store, FLEET, 'dialer', made.route.id, {
+  FILES_KEY: bucket.key,
+  FILES_SECRET: bucket.secret,
 });
 const deployed = await deploy({
   store: bucket.store,
@@ -440,23 +443,22 @@ try {
     ),
     misnamed,
   );
-  // ---- a bucket, by Bun's S3 client ----------------------------------------------------
+  // ---- a bucket, the node's ------------------------------------------------------------
   const s3 = await dial(0, 'handler', 's3');
   const r2 = await dial(1, 'object', 'r2');
   const back = await dial(2, 'handler', 's3-reads-r2');
-  const inCell = await dial(0, 'object', 's3');
   check(
-    "8 a bucket by Bun's own S3 client in a handler: an object written and read, 12 MiB in parts, deleted; a Durable Object reads it by R2's interface and the handler reads what that wrote; in a cell Bun's client is refused, with the reason",
+    "8 a bucket the node keeps, by R2's interface in a handler: an object written and read, 12 MiB, deleted; a Durable Object reads it and the handler reads what that wrote; neither process holds the bucket's keys",
     same(s3.ok, {
       text: 'hello from s3',
       wrote: 12 * 1024 * 1024,
       size: 12 * 1024 * 1024,
       gone: true,
+      keys: [],
     }) &&
       r2.ok === 'hello from s3' &&
-      back.ok === 'hello from r2' &&
-      String(inCell.refused).includes('bind the bucket as r2'),
-    { s3, r2, back, inCell },
+      back.ok === 'hello from r2',
+    { s3, r2, back },
   );
   const refused = {
     handler: await dial(0, 'handler', 'elsewhere'),

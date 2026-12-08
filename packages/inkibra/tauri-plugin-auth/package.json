@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-auth",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "You",
   "description": "iOS authentication for Tauri apps (ASWebAuthenticationSession with keychain storage)",
   "license": "MIT",

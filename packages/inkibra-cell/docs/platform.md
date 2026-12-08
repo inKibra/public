@@ -3,7 +3,7 @@
 **Status: a test harness. Decided (2026-11-26): Cell does not implement
 Workers for Platforms.** GitSpace on Cell is an enterprise installation for
 one customer: its account Workers are deployed into Cell environments at
-install time (`deployments/01-inkibra-cell-aws/gitspace.ts`), with no
+install time (now as a direct install, below), with no
 dispatch namespace in the request path. A dispatch-namespace binding and
 upload API inside Cell were considered and set aside; they would be the
 fleet's largest attack surface (an upload token runs code on the nodes;
@@ -19,6 +19,35 @@ The harness speaks the REST shapes GitSpace's platform uses and drives
 Cell's own functions (`cli/`: environments, releases, secrets, rollback).
 One dispatch namespace is one deployment of the fleet; one script in it is
 one environment of that deployment (a team account).
+
+## Direct install: Wrangler projects, no platform
+
+GitSpace can now run as a direct install: one account on its operator's own
+Workers, with no platform. Its install kit (GitSpace's
+`packages/deployment/src/install-cli.ts build`) writes the account, sandbox
+and release-channel Workers as Wrangler projects, and runs "Cell's own"
+`wrangler deploy` in each: `cell wrangler deploy`
+(`../cli/wrangler-project.ts`) reads the project's `wrangler.jsonc` into
+Cloudflare's upload shape and deploys it with the same code as the harness
+below (`../cli/upload.ts`), so both meet the same adapter
+(`../cloudflare/upload.ts`). Each script is a deployment; the install's
+scripts share one environment name, so a service binding reaches the other
+script's environment. As on Cloudflare (`workers_dev: false`), a project
+answers at its routes alone: its environment has no name of its own on the
+fleet (`EnvironmentRoute.ownName`), so GitSpace's sandbox and release
+channel, which have no routes, answer nothing outside the fleet, and only the
+account reaches them. Static assets, containers (a Dockerfile built into the
+fleet's bucket), custom domains and `host/*` zone routes are carried; a key it
+does not deploy is refused by name.
+
+`work.recordless.studio` runs so (`deployments/01-inkibra-cell/gitspace.ts`),
+and `drills/gitspace-direct.ts` builds the kit's projects from a GitSpace
+checkout, deploys them on a local fleet and checks the account, its static
+assets, bootstrap, the release channel and a sandbox container.
+
+The sections below are the platform-shaped install, which `drills/gitspace.ts`
+and `drills/gitspace-machine.ts` still use (the AWS trial that also ran it
+was torn down on 2026-12-04).
 
 ## How GitSpace deploys today
 
@@ -85,28 +114,32 @@ file; the fleet's **profile** says what Cloudflare would have provided:
 | Metadata                       | On Cell                                                                                                                           |
 | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | `durable_object_namespace`     | the class hosted as a cell type (`cellTypeOf`), in one `objects` namespace; a call may take 5 minutes (`objectDeadlineMs`)        |
-| `r2_bucket`                    | a declared object store per bucket, on `profile.r2` (credentials named as secrets)                                                |
+| `r2_bucket`                    | a declared object store per bucket, on `profile.r2` (`gs://`: the node's identity; else keys named, read only by the node)        |
 | `artifacts`                    | the deployment's Artifacts namespace; origin, packs store and agent image from `profile.artifacts` (`{hostname}` is the script's) |
 | `worker_loader`                | the node's loader helper                                                                                                          |
 | `browser`                      | Browser Run, its image `profile.browser`                                                                                          |
-| `ai`                           | the fleet's catalog, `profile.ai` (docs/environments.md, "AI")                                                                    |
+| `ai`                           | the fleet's AI, which the node runs with credentials it holds (docs/environments.md, "AI")                                        |
 | `images`                       | the node's Images                                                                                                                 |
 | `plain_text`, `json`           | the value                                                                                                                         |
 | `secret_text`                  | a secret of the environment, set by the service                                                                                   |
 | `service`                      | the fleet deployment `profile.services` maps the script to; a script the fleet does not run is left out of the env                |
-| `send_email`                   | `profile.sendEmail[name]`, with the binding's restrictions                                                                        |
+| `send_email`                   | the fleet's mail provider `profile.sendEmail[name]` names (its default otherwise), with the binding's restrictions                 |
 | `containers: [{ class_name }]` | the class's container, its image `profile.containers[class_name]`                                                                 |
 | anything else                  | refused                                                                                                                           |
 
 `profile.r2` (and `profile.artifacts.packs`) is one store. On AWS its
 `endpoint` is the region's S3 endpoint, and `buckets` maps each
 `bucket_name` to an S3 bucket, because S3's bucket names are global and
-R2's are the account's; the key should reach only those buckets. On GCP
-the `endpoint` is `gs://`: the node reaches Cloud Storage as its own
-service account, which needs access to the buckets, and the named key
-secrets must still exist though their values aren't used. Make the
-buckets beforehand: the deploy doesn't create them. A profile's AI
-catalog is configured as [ai-providers.md](ai-providers.md) describes.
+R2's are the account's; the key should reach only those buckets, and only
+the node reads it. On GCP the `endpoint` is `gs://`: the node reaches
+Cloud Storage as its own service account, which needs access to the
+buckets, and the store names no key. Make the buckets beforehand: the
+deploy doesn't create them.
+
+The profile carries no credential for a process: AI and mail are the
+fleet's capabilities (docs/environments.md, "The node's capabilities";
+the AI catalog is configured as [ai-providers.md](ai-providers.md)
+describes), and a profile with `ai` or `secrets` is refused.
 
 `migrations` is Cloudflare's record of classes; on Cell a class is hosted
 while a binding names it. `compatibility_date` and `compatibility_flags`
@@ -214,8 +247,8 @@ platform relay's compute routes (`/__platform/tenants/<t>/provider/compute/*`,
   tenants' buckets, `gitspace-<tenant>-blobs`, made beforehand: the service
   does not create buckets), `artifacts` (an S3 bucket for packs, the agent
   image), `browser` (its image), `containers.GitSpaceSandbox` (GitSpace's
-  sandbox image), `ai` (the catalog, with Bedrock/Polly/Transcribe/Textract
-  credentials as secrets), and the profile secrets' values.
+  sandbox image), and the profile secrets' values (the stores' keys, read
+  only by the node); the AI catalog is the fleet's capabilities.
 - DNS and TLS: each tenant's hostname (`{tenant}.{domain}`) and the
   sandbox's at the fleet's load balancer over HTTPS; Artifacts remotes are
   `https://{hostname}/git/...` (a Worker's own are reached in-process).

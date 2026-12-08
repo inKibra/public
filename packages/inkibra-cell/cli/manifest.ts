@@ -269,9 +269,6 @@ export async function compileManifest(options: {
       ...(secretAccessKey === undefined
         ? {}
         : { secretAccessKey: setting(secretAccessKey, environment) }),
-      ...(store.settings.exposeCredentials === true
-        ? { exposeCredentials: true }
-        : {}),
     };
   }
   const config: Manifest['config'] = {};

@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/denzel-cli",
-  "version": "0.4.19",
+  "version": "0.4.20",
   "engines": {
     "bun": "v1.4.4"
   },

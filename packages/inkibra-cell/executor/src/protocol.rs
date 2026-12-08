@@ -89,7 +89,10 @@ pub struct CellRef {
 
 impl CellRef {
     pub fn new(cell: &str, key: &str) -> Self {
-        Self { cell: cell.into(), key: key.into() }
+        Self {
+            cell: cell.into(),
+            key: key.into(),
+        }
     }
     pub fn id(&self) -> String {
         format!("{}/{}", self.cell, self.key)
@@ -132,7 +135,9 @@ pub struct Ticket {
 }
 
 /// Why a call, fetch or output failed.
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord,
+)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
     /// A calls B calls A: refused at once rather than deadlocking.
@@ -226,7 +231,10 @@ pub struct WireError {
 
 impl WireError {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
-        Self { code, message: message.into() }
+        Self {
+            code,
+            message: message.into(),
+        }
     }
 }
 
@@ -375,12 +383,6 @@ pub struct ResolvedObjectStore {
     pub endpoint: String,
     pub bucket: String,
     pub region: String,
-    /// Only for a store that exposes its keys (`exposeCredentials`): the
-    /// node keeps them otherwise, and does the store's operations itself.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub access_key_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub secret_access_key: Option<String>,
 }
 
 /// A feature flag's state in the environment's live values.
@@ -477,13 +479,20 @@ pub enum FetchOutcome {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         stream: bool,
     },
-    Err { ok: False, error: WireError },
+    Err {
+        ok: False,
+        error: WireError,
+    },
 }
 
 impl FetchOutcome {
     pub fn from_result(result: Result<WireResponse, WireError>) -> Self {
         match result {
-            Ok(response) => Self::Ok { ok: True, response, stream: false },
+            Ok(response) => Self::Ok {
+                ok: True,
+                response,
+                stream: false,
+            },
             Err(error) => Self::Err { ok: False, error },
         }
     }
@@ -498,7 +507,10 @@ pub enum ValueOutcome {
         #[serde(default)]
         value: Value,
     },
-    Err { ok: False, error: WireError },
+    Err {
+        ok: False,
+        error: WireError,
+    },
 }
 
 impl ValueOutcome {
@@ -532,7 +544,11 @@ pub enum HostMessage {
         key: String,
         db_path: String,
         /// Spike 13: the namespace's per-cell storage quota, in MiB.
-        #[serde(default, rename = "storageMiB", skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            rename = "storageMiB",
+            skip_serializing_if = "Option::is_none"
+        )]
         storage_mib: Option<u64>,
         guard_path: String,
         /// sqlite-vec (libcellvec), for a cell type that asks for it
@@ -575,7 +591,12 @@ pub enum HostMessage {
     /// The cell's directory is detached again (the database stays open).
     Revoked,
     /// Run a method of the cell.
-    Invoke { id: u64, method: String, args: Vec<Value>, chain: Chain },
+    Invoke {
+        id: u64,
+        method: String,
+        args: Vec<Value>,
+        chain: Chain,
+    },
     /// A fetch's outcome.
     FetchResult {
         id: u64,
@@ -698,7 +719,12 @@ pub enum ProcessMessage {
     },
     /// The cell's database is open.
     #[serde(rename_all = "camelCase")]
-    Opened { cell: String, key: String, journal_mode: String, sqlite: String },
+    Opened {
+        cell: String,
+        key: String,
+        journal_mode: String,
+        sqlite: String,
+    },
     /// The cell's factory ran: it serves calls. After a catch-up
     /// (`StorageMode::CatchUp`) the factory did not run, and `storage` says
     /// how the catch-up went.
@@ -767,7 +793,13 @@ pub enum ProcessMessage {
     /// `monitor`, `destroy`, `signal`, `inactivity` or `fetch` (a request
     /// to one of its ports). What changes it or reaches it is an output
     /// the gate releases.
-    Container { id: u64, op: String, #[serde(default)] args: Value, ticket: Ticket },
+    Container {
+        id: u64,
+        op: String,
+        #[serde(default)]
+        args: Value,
+        ticket: Ticket,
+    },
     /// Spike 8: open an outbound TCP connection (`connect()`); an output the gate releases.
     /// The bytes are the cell's: TLS, when it asks for it, is made in its
     /// process over this connection.
@@ -790,10 +822,20 @@ pub enum ProcessMessage {
         /// `address` only names the connection.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         container: Option<u16>,
+        /// A service of the node's (`ai`: a WebSocket run of the fleet's
+        /// AI): the node connects to it, and `address` only names the
+        /// connection.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<String>,
         ticket: Ticket,
     },
     /// Spike 8: a write to a socket (base64); every write is an output the gate releases, in order.
-    SocketWrite { id: u64, sid: u64, data: String, ticket: Ticket },
+    SocketWrite {
+        id: u64,
+        sid: u64,
+        data: String,
+        ticket: Ticket,
+    },
     /// Spike 8: the application closed a socket.
     SocketClose { sid: u64 },
     /// Part of an `upload` fetch's request body (base64), in order.
@@ -809,11 +851,20 @@ pub enum ProcessMessage {
     /// A cell sends on a client's WebSocket that an app process holds
     /// (docs/environments.md, "WebSockets"): an output the gate releases,
     /// in the order the cell sent them.
-    WsSend { socket: String, frame: SocketFrame, ticket: Ticket },
+    WsSend {
+        socket: String,
+        frame: SocketFrame,
+        ticket: Ticket,
+    },
     /// The app process: how many client WebSockets it holds now.
     WsCount { open: u64 },
     /// An invocation's streamed output; every frame passes the gate.
-    Frame { id: u64, seq: u64, data: Value, ticket: Ticket },
+    Frame {
+        id: u64,
+        seq: u64,
+        data: Value,
+        ticket: Ticket,
+    },
     /// An invocation's result; it passes the gate.
     Result {
         id: u64,
@@ -837,7 +888,12 @@ pub enum ProcessMessage {
         gc: Option<bool>,
     },
     /// Spike 10: the objects each cell alone keeps alive, most first.
-    Attribution { at: f64, ms: f64, nodes: u64, cells: Vec<CellAttribution> },
+    Attribution {
+        at: f64,
+        ms: f64,
+        nodes: u64,
+        cells: Vec<CellAttribution>,
+    },
     /// Spike 11: the answer to `ticket`: the cell's write position.
     TicketResult { id: u64, ticket: Ticket },
 }
@@ -856,11 +912,25 @@ impl ProcessEnvelope {
     /// holds its slot): the reply it waits for, failed with `error`.
     pub fn refusal(&self, error: WireError) -> Option<HostMessage> {
         Some(match &self.message {
-            ProcessMessage::Fetch { id, .. } => HostMessage::FetchResult { id: *id, outcome: FetchOutcome::from_result(Err(error)) },
-            ProcessMessage::Call { id, .. } => HostMessage::CallResult { id: *id, outcome: ValueOutcome::from_result(Err(error)) },
-            ProcessMessage::Container { id, .. } => HostMessage::ContainerResult { id: *id, outcome: ValueOutcome::from_result(Err(error)) },
+            ProcessMessage::Fetch { id, .. } => HostMessage::FetchResult {
+                id: *id,
+                outcome: FetchOutcome::from_result(Err(error)),
+            },
+            ProcessMessage::Call { id, .. } => HostMessage::CallResult {
+                id: *id,
+                outcome: ValueOutcome::from_result(Err(error)),
+            },
+            ProcessMessage::Container { id, .. } => HostMessage::ContainerResult {
+                id: *id,
+                outcome: ValueOutcome::from_result(Err(error)),
+            },
             ProcessMessage::SocketOpen { id, .. } | ProcessMessage::SocketWrite { id, .. } => {
-                HostMessage::SocketResult { id: *id, ok: false, sid: None, error: Some(error) }
+                HostMessage::SocketResult {
+                    id: *id,
+                    ok: false,
+                    sid: None,
+                    error: Some(error),
+                }
             }
             _ => return None,
         })
@@ -907,7 +977,10 @@ pub enum TemplateReport {
         #[serde(flatten)]
         ready: BTreeMap<String, Value>,
     },
-    Forked { slot: String, ms: f64 },
+    Forked {
+        slot: String,
+        ms: f64,
+    },
 }
 
 /// The whole protocol, for the generated schema.
@@ -933,13 +1006,18 @@ fn require_marked(value: &mut Value) {
                     properties
                         .iter_mut()
                         .filter_map(|(name, property)| {
-                            property.as_object_mut()?.remove("x-required").map(|_| name.clone())
+                            property
+                                .as_object_mut()?
+                                .remove("x-required")
+                                .map(|_| name.clone())
                         })
                         .collect()
                 })
                 .unwrap_or_default();
             if !marked.is_empty() {
-                let required = object.entry("required").or_insert_with(|| Value::Array(Vec::new()));
+                let required = object
+                    .entry("required")
+                    .or_insert_with(|| Value::Array(Vec::new()));
                 if let Value::Array(required) = required {
                     for name in marked {
                         if !required.iter().any(|r| r == &Value::String(name.clone())) {
@@ -959,7 +1037,8 @@ fn require_marked(value: &mut Value) {
 
 /// The protocol's JSON Schema, as `executor/protocol.schema.json` holds it.
 pub fn schema() -> Value {
-    let mut schema = serde_json::to_value(schemars::schema_for!(Protocol)).expect("the schema serializes");
+    let mut schema =
+        serde_json::to_value(schemars::schema_for!(Protocol)).expect("the schema serializes");
     require_marked(&mut schema);
     if let Some(object) = schema.as_object_mut() {
         object.insert("x-protocol-version".into(), PROTOCOL_VERSION.into());
@@ -985,21 +1064,41 @@ mod tests {
             json!({ "t": "stats", "at": 1.0, "heap": 2.0, "cells": [{ "slot": 1, "cpuMs": 0.5, "allocated": 10.0, "deliveries": 2, "queued": 0, "throttled": null }] }),
             json!({ "t": "call", "id": 1, "target": { "cell": "c", "key": "k" }, "method": "m", "args": [1], "chain": null, "ticket": { "fingerprint": null }, "deadlineMs": 5.0 }),
         ] {
-            let parsed: ProcessEnvelope = serde_json::from_value(line.clone()).unwrap_or_else(|e| panic!("{line}: {e}"));
+            let parsed: ProcessEnvelope =
+                serde_json::from_value(line.clone()).unwrap_or_else(|e| panic!("{line}: {e}"));
             assert_eq!(serde_json::to_value(&parsed).unwrap(), line);
         }
         let fetch = HostEnvelope {
             slot: Some(2),
-            message: HostMessage::FetchResult { id: 5, outcome: FetchOutcome::from_result(Err(WireError::new(ErrorCode::Fenced, "x"))) },
+            message: HostMessage::FetchResult {
+                id: 5,
+                outcome: FetchOutcome::from_result(Err(WireError::new(ErrorCode::Fenced, "x"))),
+            },
         };
         assert_eq!(
             serde_json::to_value(&fetch).unwrap(),
             json!({ "t": "fetch-result", "slot": 2, "id": 5, "ok": false, "error": { "code": "FENCED", "message": "x" } })
         );
-        let end: HostEnvelope = serde_json::from_value(json!({ "t": "socket-end", "sid": 1, "error": null })).unwrap();
-        assert!(matches!(end.message, HostMessage::SocketEnd { sid: 1, error: None }));
-        let ok: HostEnvelope = serde_json::from_value(json!({ "t": "call-result", "id": 1, "ok": true, "value": [1] })).unwrap();
-        assert!(matches!(ok.message, HostMessage::CallResult { outcome: ValueOutcome::Ok { .. }, .. }));
+        let end: HostEnvelope =
+            serde_json::from_value(json!({ "t": "socket-end", "sid": 1, "error": null })).unwrap();
+        assert!(matches!(
+            end.message,
+            HostMessage::SocketEnd {
+                sid: 1,
+                error: None
+            }
+        ));
+        let ok: HostEnvelope = serde_json::from_value(
+            json!({ "t": "call-result", "id": 1, "ok": true, "value": [1] }),
+        )
+        .unwrap();
+        assert!(matches!(
+            ok.message,
+            HostMessage::CallResult {
+                outcome: ValueOutcome::Ok { .. },
+                ..
+            }
+        ));
     }
 
     #[test]
@@ -1012,7 +1111,10 @@ mod tests {
             json!({ "t": "result", "id": 1, "ok": false, "ticket": { "fingerprint": 1 } }),
             json!({ "t": "socket-close" }),
         ] {
-            assert!(serde_json::from_value::<ProcessEnvelope>(bad.clone()).is_err(), "{bad}");
+            assert!(
+                serde_json::from_value::<ProcessEnvelope>(bad.clone()).is_err(),
+                "{bad}"
+            );
         }
     }
 
@@ -1020,7 +1122,10 @@ mod tests {
     fn the_host_serves_this_version_and_the_one_before() {
         assert!(supported(Some(PROTOCOL_VERSION)));
         assert!(supported(Some(PROTOCOL_VERSION - 1)));
-        assert!(supported(None), "a process that names no version is version 1");
+        assert!(
+            supported(None),
+            "a process that names no version is version 1"
+        );
         assert!(!supported(Some(PROTOCOL_VERSION + 1)));
         assert!(!supported(Some(0)));
     }
@@ -1028,7 +1133,10 @@ mod tests {
     #[test]
     fn error_codes_compare_with_their_wire_names() {
         assert!(ErrorCode::DeadlineExceeded == "DEADLINE_EXCEEDED");
-        assert_eq!("STALE_EPOCH".parse::<ErrorCode>(), Ok(ErrorCode::StaleEpoch));
+        assert_eq!(
+            "STALE_EPOCH".parse::<ErrorCode>(),
+            Ok(ErrorCode::StaleEpoch)
+        );
         assert_eq!(ErrorCode::Fenced.to_string(), "FENCED");
     }
 

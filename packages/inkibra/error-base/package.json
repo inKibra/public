@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/error-base",
-  "version": "4.2.1",
+  "version": "4.2.2",
   "engines": {
     "bun": "v1.4.4"
   },

@@ -18,6 +18,8 @@
 //                                           (a release with containers: its images are built or pulled here, and saved where the nodes read them)
 //   cell fleet init --fleet F --routing-domain DOMAIN --key-out FILE --store URL
 //   cell fleet init --fleet F --routing-domain DOMAIN --key-file FILE --store URL   (the operator's key; again: changes nothing)
+//   cell capabilities set --file FILE [--secrets FILE] --fleet F --store URL   (what the fleet's nodes provide bindings, with credentials only they hold: AI, mail)
+//   cell capabilities show --fleet F --store URL
 //   cell secrets set NAME=VALUE|NAME ... --deployment D --fleet F --env E --store URL   (NAME alone: from this process's environment)
 //   cell services bind DEPLOYMENT --to ENVIRONMENT | unbind DEPLOYMENT | list   --deployment D --fleet F --env E --store URL
 //   cell secrets copy NAME ... --from ENV [--from-deployment D2] [--as NAME] --deployment D --fleet F --env E --store URL
@@ -50,6 +52,10 @@
 //   cell logs [--since 15m] [--grep TEXT] [--limit N] ...                  (what the nodes wrote to the store)
 //   cell cells list --type TYPE | cell queue list | cell d1 list | cell kv namespaces   [--cells-store URL] [--cells-prefix P] ...
 //                                           (which cells of a kind the environment has, from the fleet's bucket)
+//   cell wrangler deploy --fleet F --env E --profile FILE [--profile-secrets FILE] [--dir DIR] [--platform P]
+//       [--cells-store URL] [--cells-prefix P] --store URL
+//                                           (a built Wrangler project, as `wrangler deploy` runs in its directory: its
+//                                           script is a deployment and `--env` its environment; wrangler-project.ts)
 //   cell bridge init --fleet-url URL --out DIR [--name WORKER] [--queue QUEUE] [--as SECRET_NAME] --deployment D --fleet F --env E --store URL
 //                                           (the Cloudflare bridge for mail and queues: makes and seals its secret, writes what `wrangler deploy` needs)
 //
@@ -113,6 +119,7 @@ import {
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setCapabilities, showCapabilities } from './capabilities';
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
@@ -186,6 +193,7 @@ import {
 import { devDebug, devPush, type DevPushOptions } from './dev';
 import { inspectIsolated } from './storage';
 import { fleetCellsPrefix } from './containers';
+import { deployWranglerProject } from './wrangler-project';
 import { gcsStore } from './gcs';
 import { bucketStore, directoryStore, type Store } from './store';
 
@@ -346,6 +354,9 @@ export async function main(argv: string[]): Promise<unknown> {
       'older-than-days': { type: 'string' },
       'fleet-url': { type: 'string' },
       platform: { type: 'string' },
+      profile: { type: 'string' },
+      'profile-secrets': { type: 'string' },
+      secrets: { type: 'string' },
       command: { type: 'string' },
       file: { type: 'string' },
       dir: { type: 'string' },
@@ -421,6 +432,45 @@ export async function main(argv: string[]): Promise<unknown> {
     );
   }
   const fleet = values.fleet;
+  if (command === 'wrangler') {
+    if (sub !== 'deploy')
+      throw new Error(
+        `wrangler ${sub ?? ''}: Cell runs \`wrangler deploy\` only`,
+      );
+    if (
+      fleet === undefined ||
+      values.env === undefined ||
+      values.profile === undefined
+    )
+      throw new Error(
+        "wrangler deploy: --fleet, --env and --profile (the fleet's upload profile)",
+      );
+    const deployed = await deployWranglerProject({
+      dir: values.dir ?? process.cwd(),
+      store,
+      fleet,
+      env: values.env,
+      profile: JSON.parse(readFileSync(values.profile, 'utf8')),
+      ...(values['profile-secrets'] === undefined
+        ? {}
+        : {
+            profileSecrets: JSON.parse(
+              readFileSync(values['profile-secrets'], 'utf8'),
+            ),
+          }),
+      // Where the fleet's nodes read images, as `deploy` takes it (`--cells-prefix ''`: nodes at the bucket's root).
+      images: {
+        store:
+          values['cells-store'] === undefined
+            ? store
+            : storeFrom(values['cells-store'], values.endpoint),
+        prefix: values['cells-prefix'] ?? fleetCellsPrefix(fleet),
+        platform: values.platform ?? 'linux/amd64',
+      },
+      log: (line) => console.error(line),
+    });
+    return deployed;
+  }
   if (
     command === 'fleet' &&
     sub === 'init' &&
@@ -444,6 +494,22 @@ export async function main(argv: string[]): Promise<unknown> {
       ...done,
     };
   }
+  if (command === 'capabilities' && fleet !== undefined) {
+    if (sub === 'show') return showCapabilities(store, fleet);
+    if (sub === 'set' && values.file !== undefined)
+      return setCapabilities(
+        store,
+        fleet,
+        JSON.parse(readFileSync(values.file, 'utf8')),
+        values.secrets === undefined
+          ? {}
+          : JSON.parse(readFileSync(values.secrets, 'utf8')),
+      );
+  }
+  if (command === 'capabilities')
+    throw new Error(
+      'capabilities set --file FILE [--secrets FILE] | capabilities show   --fleet F --store URL',
+    );
   if (command === 'fleet' && sub === 'init') {
     if (
       fleet === undefined ||

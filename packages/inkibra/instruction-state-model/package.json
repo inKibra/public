@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/instruction-state-model",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "engines": {
     "bun": "v1.4.4"
   },

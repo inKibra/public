@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-sharing",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "author": "You",
   "description": "Native iOS sharing (UIActivityViewController) for Tauri apps",
   "license": "MIT",

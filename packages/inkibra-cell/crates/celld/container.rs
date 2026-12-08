@@ -1392,7 +1392,12 @@ impl ContainerEngine {
     async fn exposed_ports(&self, image_id: &str) -> anyhow::Result<Vec<u16>> {
         let info = self
             .docker
-            .expect("GET", &format!("/images/{image_id}/json"), None, "inspect the image")
+            .expect(
+                "GET",
+                &format!("/images/{image_id}/json"),
+                None,
+                "inspect the image",
+            )
             .await?
             .json()?;
         Ok(info
@@ -3916,10 +3921,14 @@ mod published_ports_tests {
     #[test]
     fn published_ports_avoid_the_nodes_own() {
         let held: Vec<std::net::TcpListener> = (0..400)
-            .filter_map(|n| std::net::TcpListener::bind(("127.0.0.1", PUBLISHED_PORTS.start + n * 25)).ok())
+            .filter_map(|n| {
+                std::net::TcpListener::bind(("127.0.0.1", PUBLISHED_PORTS.start + n * 25)).ok()
+            })
             .collect();
-        let held_ports: std::collections::HashSet<u16> =
-            held.iter().map(|l| l.local_addr().unwrap().port()).collect();
+        let held_ports: std::collections::HashSet<u16> = held
+            .iter()
+            .map(|l| l.local_addr().unwrap().port())
+            .collect();
         for _ in 0..50 {
             let bindings = published_ports(&[9222, 9223]).unwrap();
             let mut seen = Vec::new();
@@ -3927,7 +3936,10 @@ mod published_ports_tests {
                 let binding = &bindings[key][0];
                 assert_eq!(binding["HostIp"], "127.0.0.1");
                 let port: u16 = binding["HostPort"].as_str().unwrap().parse().unwrap();
-                assert!(PUBLISHED_PORTS.contains(&port), "{port} is below the ephemeral range");
+                assert!(
+                    PUBLISHED_PORTS.contains(&port),
+                    "{port} is below the ephemeral range"
+                );
                 assert!(!held_ports.contains(&port), "{port} is held on the node");
                 seen.push(port);
             }

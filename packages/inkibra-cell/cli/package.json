@@ -14,11 +14,14 @@
     "./gcs": "./gcs.ts",
     "./release": "./release.ts",
     "./secrets": "./secrets.ts",
+    "./capabilities": "./capabilities.ts",
     "./d1": "./d1.ts",
     "./manifest": "./manifest.ts",
     "./queues": "./queues.ts",
     "./store": "./store.ts",
-    "./containers": "./containers.ts"
+    "./containers": "./containers.ts",
+    "./upload": "./upload.ts",
+    "./wrangler-project": "./wrangler-project.ts"
   },
   "scripts": {
     "test": "bun test",

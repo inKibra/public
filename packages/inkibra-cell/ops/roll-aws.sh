@@ -27,26 +27,17 @@
 # log is put in the fleet's bucket under roll-logs/ and fetched to DIR.
 #
 #   ops/roll-aws.sh [--dry-run]
-# env: STACK (aws-trial: GROUP, REGION and BUCKET from its outputs), or
-#      GROUP, REGION, BUCKET themselves; SETTLE_S (60), CALM_S (900),
+# env: GROUP, REGION, BUCKET (the fleet's Auto Scaling group, region and
+#      bucket: packages/inkibra-cell/aws's outputs); SETTLE_S (60), CALM_S (900),
 #      READY_S (900), KEEP_LOGS. The aws CLI's credentials: AWS_PROFILE,
 #      AWS_* or the instance's.
 set -euo pipefail
-HERE=$(cd "$(dirname "$0")" && pwd)
-REPO=$(cd "$HERE/../../.." && pwd)
-# (Appended: an aws or pulumi already on PATH is the one used.)
-export PATH=$PATH:$HOME/.local/bin:$HOME/.pulumi/bin
+# (Appended: an aws already on PATH is the one used.)
+export PATH=$PATH:$HOME/.local/bin
 SETTLE_S=${SETTLE_S:-60} CALM_S=${CALM_S:-900} READY_S=${READY_S:-900} POLL_S=${POLL_S:-15}
 DRY=${1:-}
 
-output() { # NAME -> the stack's output
-  (cd "$REPO" && source scripts/pulumi-backend.sh >/dev/null &&
-    cd deployments/01-inkibra-cell-aws &&
-    pulumi stack output "$1" -s "organization/01-inkibra-cell-aws/${STACK:-aws-trial}")
-}
-GROUP=${GROUP:-$(output groupName)}
-REGION=${REGION:-$(output region)}
-BUCKET=${BUCKET:-$(output bucket)}
+: "${GROUP:?GROUP: the fleet's Auto Scaling group}" "${REGION:?REGION}" "${BUCKET:?BUCKET: the fleet's bucket}"
 export AWS_REGION=$REGION
 log() { echo "$(date -u +%FT%TZ) roll: $*"; }
 

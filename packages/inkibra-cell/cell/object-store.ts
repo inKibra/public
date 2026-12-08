@@ -4,10 +4,10 @@
 // at the gate as an output, signs it with the credentials only it has (or,
 // for `gs://`, reaches Cloud Storage with its own identity) and answers in
 // S3's shape. The Cloudflare adapter's R2 binding is built on this client
-// (cloudflare/r2.ts). A store whose keys a binding gives inline (spike 8's
-// form) is signed here.
+// (cloudflare/r2.ts). An operator's own store (the CLI's: its keys are the
+// operator's) is signed here (`objectStoreClient`); no binding is.
 
-/** A declared object store as the host resolved it for one environment: its keys only when it exposes them (`exposeCredentials`). */
+/** An object store's settings: as the host resolves a declared one for a process, where it is (never its keys); as an operator gives their own, with its keys. */
 export type ResolvedObjectStore = {
   endpoint: string;
   bucket: string;
@@ -198,7 +198,7 @@ async function failed(operation: string, response: Response): Promise<never> {
   );
 }
 
-/** A store whose keys this process holds (a binding's inline settings), signed here. */
+/** A store whose keys this process holds (an operator's, in the CLI), signed here. */
 export function objectStoreClient(
   config: ResolvedObjectStore,
 ): ObjectStoreClient {

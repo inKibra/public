@@ -129,15 +129,15 @@ pub async fn spawn(spec: &Spec) -> Result<Sandboxed> {
         args.extend(["--setenv".into(), key.clone(), value.clone()]);
     }
     args.extend(["--info-fd".into(), info_write.to_string()]);
-    args.extend([
-        spec.launcher.clone(),
-        "launch".into(),
-    ]);
+    args.extend([spec.launcher.clone(), "launch".into()]);
     args.extend(spec.entry.iter().cloned());
 
     let log = std::fs::File::create(&spec.log)?;
     let mut command = Command::new("bwrap");
-    command.args(&args).stderr(log.try_clone()?).kill_on_drop(true);
+    command
+        .args(&args)
+        .stderr(log.try_clone()?)
+        .kill_on_drop(true);
     if spec.slots.is_some() {
         // The template reads fork requests on stdin and reports on stdout,
         // a file (`<log>.out`): Bun writes regular files synchronously, so

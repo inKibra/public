@@ -342,7 +342,6 @@ const profile: UploadProfile = {
     },
   },
   outbound,
-  secrets: ['R2_KEY', 'R2_SECRET', 'PACKS_KEY', 'PACKS_SECRET'],
 };
 const org = startOrg({
   store: bucket.store,

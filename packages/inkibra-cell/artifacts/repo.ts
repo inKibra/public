@@ -27,6 +27,7 @@ import {
   MAX_FOLDER_ENTRIES,
   MAX_OBJECT_BYTES,
   MAX_PUSH_BYTES,
+  PUSH_BYTES_HEADER,
   objectTooLarge,
   repositoryTooLarge,
   tooLargePush,
@@ -1535,8 +1536,15 @@ export class RepoCell {
       });
     }
     // Cloudflare's per-push limit: refused before git, in git's protocol.
-    if (body.length > MAX_PUSH_BYTES)
-      return new Response(tooLargePush(body), {
+    // The front door reads a push first (git-http.ts): one over the limit
+    // arrives as its commands alone, with the bytes it sent.
+    const declared = Number(request.headers.get(PUSH_BYTES_HEADER));
+    const sent =
+      Number.isSafeInteger(declared) && declared > body.length
+        ? declared
+        : body.length;
+    if (sent > MAX_PUSH_BYTES)
+      return new Response(tooLargePush(body, sent), {
         headers: {
           'content-type': 'application/x-git-receive-pack-result',
           'cache-control': 'no-cache',

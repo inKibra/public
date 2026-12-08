@@ -1440,6 +1440,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "node": {
+              "description": "A service of the node's (`ai`: a WebSocket run of the fleet's\nAI): the node connects to it, and `address` only names the\nconnection.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "t": {
               "const": "socket-open",
               "type": "string"
@@ -1859,13 +1866,6 @@
     "ResolvedObjectStore": {
       "description": "Spike 11: an object store the cell's namespace grants, resolved.",
       "properties": {
-        "accessKeyId": {
-          "description": "Only for a store that exposes its keys (`exposeCredentials`): the\nnode keeps them otherwise, and does the store's operations itself.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "bucket": {
           "type": "string"
         },
@@ -1874,12 +1874,6 @@
         },
         "region": {
           "type": "string"
-        },
-        "secretAccessKey": {
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
       "required": [

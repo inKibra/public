@@ -29,6 +29,7 @@ import {
   runtimeCall,
   service,
   CALLER_HEADER,
+  SCHEME_HEADER,
   URL_HEADER,
 } from '../cell/cell';
 import { type BindingSpec, createBindings, declareBindings } from './bindings';
@@ -186,6 +187,8 @@ export type WorkerOptions = {
  * hold whole, and Workers keeps it, so the node sets it back.
  */
 const DECLARED_LENGTH_HEADER = 'x-cell-declared-length';
+/** The largest request body a Worker's server takes: Workers' own largest. */
+export const MAX_REQUEST_BYTES = 500 * 1000 * 1000;
 function withDeclaredLength(response: Response): Response {
   const length = response.headers.get('content-length');
   if (length === null || !/^\d+$/.test(length)) return response;
@@ -450,14 +453,27 @@ export function worker<Env>(
   Bun.serve<{ held: HeldSocket; queue: Promise<unknown> }>({
     // A Worker has no idle limit of its own; long polls and streams decide.
     idleTimeout: 255,
+    // The largest request Workers takes (500 MB, its Enterprise limit). Bun's
+    // own 128 MiB default cut a larger one off before the Worker saw it: a
+    // git push over it got a 502, not Artifacts' refusal (artifacts/git-http.ts).
+    maxRequestBodySize: MAX_REQUEST_BYTES,
     async fetch(arrived, server) {
       try {
-        // A service binding's request keeps the URL its caller named, as on Workers.
-        const named = arrived.headers.get(URL_HEADER);
+        // A service binding's request keeps the URL its caller named, as on
+        // Workers. A request the internet made over TLS names `https:`, as
+        // on Workers: this server sees the node's plain HTTP, and the node
+        // says what the proxy in front of it saw.
+        const named =
+          arrived.headers.get(URL_HEADER) ??
+          (arrived.headers.get(SCHEME_HEADER) === 'https' &&
+          arrived.url.startsWith('http://')
+            ? `https://${arrived.url.slice('http://'.length)}`
+            : null);
         let request: Request = arrived;
         if (named !== null) {
           const headers = new Headers(arrived.headers);
           headers.delete(URL_HEADER);
+          headers.delete(SCHEME_HEADER);
           request = new Request(named, {
             method: arrived.method,
             headers,

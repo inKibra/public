@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/filters",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "engines": {
     "bun": "v1.4.4"
   },

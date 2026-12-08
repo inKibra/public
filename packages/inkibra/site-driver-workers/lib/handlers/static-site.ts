@@ -1,4 +1,9 @@
-import type { SiteDriverConfig } from '@inkibra/site-driver-core';
+import {
+  agentMarkdownHeaders,
+  agentMarkdownPath,
+  prefersAgentMarkdown,
+  type SiteDriverConfig,
+} from '@inkibra/site-driver-core';
 import { matchesPathPattern } from '../config';
 import { getSiteManifest } from '../site-manifest';
 import { handleRouterRequest } from './router';
@@ -16,6 +21,57 @@ import { handleRouterRequest } from './router';
  * observable "miss"). Document navigations (Accept: text/html) and real
  * static assets (non-HTML content types, e.g. favicons) never fall through.
  */
+/**
+ * The static site's own `/sitemap.xml`, when it publishes one (an XML 200);
+ * otherwise undefined and the Site Driver's generated sitemap answers.
+ */
+export async function fetchStaticSiteSitemap(
+  request: Request,
+  config: SiteDriverConfig,
+): Promise<Response | undefined> {
+  if (!config.staticSiteOrigin) return undefined;
+  if (request.method !== 'GET' && request.method !== 'HEAD') return undefined;
+  const response = await fetch(
+    new Request(new URL('/sitemap.xml', config.staticSiteOrigin).toString(), {
+      method: request.method,
+    }),
+  );
+  const contentType = (
+    response.headers.get('content-type') ?? ''
+  ).toLowerCase();
+  return response.ok && contentType.includes('xml') ? response : undefined;
+}
+
+/**
+ * A page's Markdown copy for an agent that sends `Accept: text/markdown`:
+ * the static site publishes it beside the page as `<path>.md` (`/index.md`
+ * for `/`). Undefined when the page has none, so the HTML answers.
+ */
+async function staticMarkdownCopy(
+  request: Request,
+  url: URL,
+  config: SiteDriverConfig & { staticSiteOrigin: string },
+): Promise<Response | undefined> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return undefined;
+  if (/\.[a-z0-9]+$/iu.test(url.pathname)) return undefined;
+  if (!prefersAgentMarkdown(request.headers.get('accept'))) return undefined;
+  const copy = await fetch(
+    new Request(
+      new URL(
+        agentMarkdownPath(url.pathname),
+        config.staticSiteOrigin,
+      ).toString(),
+      { method: request.method },
+    ),
+  );
+  if (!copy.ok) return undefined;
+  const headers = new Headers(copy.headers);
+  agentMarkdownHeaders(`${url.origin}${url.pathname}`, 'accept').forEach(
+    (value, key) => headers.set(key, value),
+  );
+  return new Response(copy.body, { status: 200, headers });
+}
+
 export async function handleStaticSiteRequest(
   request: Request,
   env: Record<string, unknown>,
@@ -29,6 +85,11 @@ export async function handleStaticSiteRequest(
     );
   }
   const url = new URL(request.url);
+  const markdown = await staticMarkdownCopy(request, url, {
+    ...config,
+    staticSiteOrigin: config.staticSiteOrigin,
+  });
+  if (markdown) return markdown;
   const target = new URL(url.pathname + url.search, config.staticSiteOrigin);
   // Reuse the inbound method/headers/body; the static origin serves purely by
   // path, so no tenant-identifying header is forwarded.
@@ -85,7 +146,13 @@ export async function handleStaticSiteRequest(
   // answered with its index shell — returning that would hand `text/html`
   // to a `<script>` tag, which the browser executes as garbage (or worse,
   // silently no-ops). Fail clean and uncacheable instead.
-  if (spaFallbackMismatch && pagesResponse.status !== 404) {
+  // A mismatched shell for a path that names a file (`/app.js`, `/data.json`)
+  // is a missing asset. A path without a file extension (`/`, `/pricing`) is
+  // a page the static site serves: the shell is the right answer to curl,
+  // link unfurlers and agents that send `Accept: */*`.
+  const namesAFile =
+    /\.[a-z0-9]+$/iu.test(url.pathname) && !/\.html?$/iu.test(url.pathname);
+  if (spaFallbackMismatch && pagesResponse.status !== 404 && namesAFile) {
     return new Response('Not Found', {
       status: 404,
       headers: { 'cache-control': 'no-store' },

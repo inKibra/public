@@ -1092,8 +1092,9 @@ impl RuntimeManager {
             bun.restoring(cell, spec.epoch, spec.fresh);
         }
         if let Some(replication) = &self.replication {
-            let (restored_path, restored, vfs) =
-                replication.restore(cell, spec, bun.is_none_or(|bun| bun.pages())).await?;
+            let (restored_path, restored, vfs) = replication
+                .restore(cell, spec, bun.is_none_or(|bun| bun.pages()))
+                .await?;
             if let Some(bun) = bun {
                 bun.restored(cell, spec.epoch, restored);
             }
@@ -1108,7 +1109,13 @@ impl RuntimeManager {
             // moved to it here. The restore is the phase with no operation
             // deadline; the start that follows has one.
             if let Some(bun) = bun {
-                bun.prepare_storage(cell, spec.epoch, &path, restored && !spec.resume_local && !spec.fresh).await;
+                bun.prepare_storage(
+                    cell,
+                    spec.epoch,
+                    &path,
+                    restored && !spec.resume_local && !spec.fresh,
+                )
+                .await;
             }
             return Ok(celld_logic::RestoreOutcome {
                 restored,

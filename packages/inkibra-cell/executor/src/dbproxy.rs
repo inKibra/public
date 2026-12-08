@@ -17,8 +17,10 @@
 //!   unnamed statements (`prepare: false`, which `database().options()`
 //!   sets), so nothing of its session outlives a transaction on the
 //!   connection; a driver's named statements are followed from one
-//!   connection to the next (`Statements`). An idle connection is closed after 30 s without use
-//!   (checked when the pool is next used). Session state (`SET`, `LISTEN`, advisory locks held across
+//!   connection to the next (`Statements`). An idle connection is closed after 30 s without use,
+//!   by a sweep every `SWEEP_EVERY` (`Pool::sweep`): a pool nobody uses
+//!   again must not keep its connections, since every environment on a node
+//!   has pools and the node's address has few ports for one server. Session state (`SET`, `LISTEN`, advisory locks held across
 //!   transactions) is not available. Spike 11's first version pooled per
 //!   session, and 20 cells queued for 8 connections (writes p50 2 s).
 //! - **TLS.** The connection to the server is encrypted as the URL's
@@ -85,7 +87,10 @@ fn host_of(address: &str) -> &str {
 }
 
 fn is_local(host: &str) -> bool {
-    host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn percent_decode(text: &str) -> String {
@@ -113,13 +118,25 @@ pub fn parse_url(url: &str) -> Result<Target> {
         .context("a database URL starts with postgres://")?;
     let (rest, query) = rest.split_once('?').unwrap_or((rest, ""));
     let parameter = |name: &str| {
-        query.split('&').find_map(|pair| pair.split_once('=').filter(|(k, _)| *k == name).map(|(_, v)| percent_decode(v)))
+        query.split('&').find_map(|pair| {
+            pair.split_once('=')
+                .filter(|(k, _)| *k == name)
+                .map(|(_, v)| percent_decode(v))
+        })
     };
-    let (credentials, location) = rest.rsplit_once('@').context("a database URL names its user")?;
+    let (credentials, location) = rest
+        .rsplit_once('@')
+        .context("a database URL names its user")?;
     let (user, password) = credentials.split_once(':').unwrap_or((credentials, ""));
     let (address, database) = location.split_once('/').unwrap_or((location, "postgres"));
-    let has_port = address.rsplit_once(':').is_some_and(|(_, port)| !port.contains(']'));
-    let address = if has_port { address.to_string() } else { format!("{address}:5432") };
+    let has_port = address
+        .rsplit_once(':')
+        .is_some_and(|(_, port)| !port.contains(']'));
+    let address = if has_port {
+        address.to_string()
+    } else {
+        format!("{address}:5432")
+    };
     let tls = match parameter("sslmode").as_deref() {
         Some("disable") => Tls::Disable,
         Some("allow" | "prefer") => Tls::Prefer,
@@ -206,7 +223,10 @@ async fn scram<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, password: &str
     body.extend(initial.as_bytes());
     stream.write_all(&message(b'p', &body)).await?;
     let (kind, reply) = read_message(stream).await?;
-    anyhow::ensure!(kind == b'R' && reply.get(..4) == Some(&11i32.to_be_bytes()), "SCRAM: expected server-first");
+    anyhow::ensure!(
+        kind == b'R' && reply.get(..4) == Some(&11i32.to_be_bytes()),
+        "SCRAM: expected server-first"
+    );
     let server_first = String::from_utf8(reply[4..].to_vec())?;
     let field = |name: &str| {
         server_first
@@ -215,7 +235,10 @@ async fn scram<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, password: &str
             .map(str::to_string)
     };
     let server_nonce = field("r").context("SCRAM: no nonce")?;
-    anyhow::ensure!(server_nonce.starts_with(&nonce), "SCRAM: the server's nonce does not extend ours");
+    anyhow::ensure!(
+        server_nonce.starts_with(&nonce),
+        "SCRAM: the server's nonce does not extend ours"
+    );
     let salt = B64.decode(field("s").context("SCRAM: no salt")?)?;
     let iterations: u32 = field("i").context("SCRAM: no iterations")?.parse()?;
     let mut salted = [0u8; 32];
@@ -225,18 +248,28 @@ async fn scram<S: AsyncRead + AsyncWrite + Unpin>(stream: &mut S, password: &str
     let without_proof = format!("c=biws,r={server_nonce}");
     let auth_message = format!("{first_bare},{server_first},{without_proof}");
     let signature = hmac256(&stored_key, auth_message.as_bytes());
-    let proof: Vec<u8> = client_key.iter().zip(signature.iter()).map(|(a, b)| a ^ b).collect();
+    let proof: Vec<u8> = client_key
+        .iter()
+        .zip(signature.iter())
+        .map(|(a, b)| a ^ b)
+        .collect();
     let last = format!("{without_proof},p={}", B64.encode(proof));
     stream.write_all(&message(b'p', last.as_bytes())).await?;
     let (kind, reply) = read_message(stream).await?;
     if kind == b'E' {
         bail!("SCRAM: {}", String::from_utf8_lossy(&reply));
     }
-    anyhow::ensure!(kind == b'R' && reply.get(..4) == Some(&12i32.to_be_bytes()), "SCRAM: expected server-final");
+    anyhow::ensure!(
+        kind == b'R' && reply.get(..4) == Some(&12i32.to_be_bytes()),
+        "SCRAM: expected server-final"
+    );
     let server_key = hmac256(&salted, b"Server Key");
     let expected = B64.encode(hmac256(&server_key, auth_message.as_bytes()));
     let final_message = String::from_utf8_lossy(&reply[4..]).into_owned();
-    anyhow::ensure!(final_message == format!("v={expected}"), "SCRAM: the server's signature does not verify");
+    anyhow::ensure!(
+        final_message == format!("v={expected}"),
+        "SCRAM: the server's signature does not verify"
+    );
     Ok(())
 }
 
@@ -274,7 +307,12 @@ impl rustls::client::danger::ServerCertVerifier for Unchecked {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
     fn verify_tls13_signature(
         &self,
@@ -282,7 +320,12 @@ impl rustls::client::danger::ServerCertVerifier for Unchecked {
         cert: &rustls::pki_types::CertificateDer<'_>,
         dss: &rustls::DigitallySignedStruct,
     ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.0.signature_verification_algorithms,
+        )
     }
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         self.0.signature_verification_algorithms.supported_schemes()
@@ -291,9 +334,13 @@ impl rustls::client::danger::ServerCertVerifier for Unchecked {
 
 fn tls_config(target: &Target) -> Result<rustls::ClientConfig> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider.clone()).with_safe_default_protocol_versions()?;
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?;
     if target.tls != Tls::Verify {
-        return Ok(builder.dangerous().with_custom_certificate_verifier(Arc::new(Unchecked(provider))).with_no_client_auth());
+        return Ok(builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Unchecked(provider)))
+            .with_no_client_auth());
     }
     let mut roots = rustls::RootCertStore::empty();
     match &target.root_cert {
@@ -305,7 +352,10 @@ fn tls_config(target: &Target) -> Result<rustls::ClientConfig> {
             for cert in certs {
                 roots.add(cert.map_err(|error| anyhow::anyhow!("sslrootcert {path}: {error}"))?)?;
             }
-            anyhow::ensure!(!roots.is_empty(), "sslrootcert {path}: no certificate in it");
+            anyhow::ensure!(
+                !roots.is_empty(),
+                "sslrootcert {path}: no certificate in it"
+            );
         }
     }
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
@@ -314,7 +364,9 @@ fn tls_config(target: &Target) -> Result<rustls::ClientConfig> {
 /// Opens the connection, encrypted as the target says (Postgres's
 /// `SSLRequest`, then TLS before anything else is sent).
 async fn open(target: &Target) -> Result<Box<dyn Io>> {
-    let mut stream = TcpStream::connect(&target.address).await.with_context(|| format!("connect {}", target.address))?;
+    let mut stream = TcpStream::connect(&target.address)
+        .await
+        .with_context(|| format!("connect {}", target.address))?;
     let _ = stream.set_nodelay(true);
     if target.tls == Tls::Disable {
         return Ok(Box::new(stream));
@@ -325,13 +377,19 @@ async fn open(target: &Target) -> Result<Box<dyn Io>> {
     match stream.read_u8().await? {
         b'S' => {}
         b'N' if target.tls == Tls::Prefer => return Ok(Box::new(stream)),
-        b'N' => bail!("the database at {} does not offer TLS, and its URL's sslmode asks for it", target.address),
+        b'N' => bail!(
+            "the database at {} does not offer TLS, and its URL's sslmode asks for it",
+            target.address
+        ),
         other => bail!("the database answered the TLS request with {other:#x}"),
     }
     let host = host_of(&target.address).to_string();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(target)?));
     let name = rustls::pki_types::ServerName::try_from(host.clone())?;
-    let stream = connector.connect(name, stream).await.with_context(|| format!("tls {host}"))?;
+    let stream = connector
+        .connect(name, stream)
+        .await
+        .with_context(|| format!("tls {host}"))?;
     Ok(Box::new(stream))
 }
 
@@ -375,7 +433,13 @@ async fn connect(target: &Target) -> Result<ServerConn> {
                 params.push((k, v));
             }
             b'K' | b'N' => {}
-            b'Z' => return Ok(ServerConn { stream, params, prepared: Default::default() }),
+            b'Z' => {
+                return Ok(ServerConn {
+                    stream,
+                    params,
+                    prepared: Default::default(),
+                })
+            }
             b'E' => bail!("database: {}", String::from_utf8_lossy(&body)),
             other => bail!("unexpected message {} during startup", other as char),
         }
@@ -444,7 +508,13 @@ impl Statements {
 
     fn server_name(rest: &[u8]) -> String {
         let hash = Sha256::digest(rest);
-        format!("cell_{}", hash[..12].iter().map(|b| format!("{b:02x}")).collect::<String>())
+        format!(
+            "cell_{}",
+            hash[..12]
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        )
     }
 
     fn expect(&mut self, expect: Expect, prepared: &mut std::collections::HashSet<String>) {
@@ -465,54 +535,99 @@ impl Statements {
 
     /// The server's name for the session's statement `name`, prepared on
     /// this connection first if it is not there.
-    fn ensure(&mut self, name: &[u8], prepared: &mut std::collections::HashSet<String>, out: &mut Vec<u8>) -> Option<String> {
-        let rest = self.names.get(&String::from_utf8_lossy(name).into_owned())?.clone();
+    fn ensure(
+        &mut self,
+        name: &[u8],
+        prepared: &mut std::collections::HashSet<String>,
+        out: &mut Vec<u8>,
+    ) -> Option<String> {
+        let rest = self
+            .names
+            .get(&String::from_utf8_lossy(name).into_owned())?
+            .clone();
         let server = Self::server_name(&rest);
         if prepared.insert(server.clone()) {
             let mut body = cstr(&server);
             body.extend_from_slice(&rest);
             out.extend(message(b'P', &body));
-            self.expect(Expect::Parse { hidden: true, name: Some(server.clone()) }, prepared);
+            self.expect(
+                Expect::Parse {
+                    hidden: true,
+                    name: Some(server.clone()),
+                },
+                prepared,
+            );
         }
         Some(server)
     }
 
     /// One message from the cell, as it goes to the server connection whose statements are `prepared`.
-    fn client(&mut self, kind: u8, body: &[u8], prepared: &mut std::collections::HashSet<String>, out: &mut Vec<u8>) {
+    fn client(
+        &mut self,
+        kind: u8,
+        body: &[u8],
+        prepared: &mut std::collections::HashSet<String>,
+        out: &mut Vec<u8>,
+    ) {
         self.open = !matches!(kind, b'S' | b'Q' | b'F');
         match kind {
             b'P' => {
-                let Some((name, rest)) = take_cstr(body) else { return out.extend(message(kind, body)) };
+                let Some((name, rest)) = take_cstr(body) else {
+                    return out.extend(message(kind, body));
+                };
                 if name.is_empty() {
                     out.extend(message(kind, body));
-                    return self.expect(Expect::Parse { hidden: false, name: None }, prepared);
+                    return self.expect(
+                        Expect::Parse {
+                            hidden: false,
+                            name: None,
+                        },
+                        prepared,
+                    );
                 }
-                self.names.insert(String::from_utf8_lossy(name).into_owned(), rest.to_vec());
+                self.names
+                    .insert(String::from_utf8_lossy(name).into_owned(), rest.to_vec());
                 let server = Self::server_name(rest);
                 if prepared.insert(server.clone()) {
                     let mut renamed = cstr(&server);
                     renamed.extend_from_slice(rest);
                     out.extend(message(b'P', &renamed));
-                    self.expect(Expect::Parse { hidden: false, name: Some(server) }, prepared);
+                    self.expect(
+                        Expect::Parse {
+                            hidden: false,
+                            name: Some(server),
+                        },
+                        prepared,
+                    );
                 } else {
                     // Already here: the empty statement, for its ParseComplete.
                     out.extend(message(b'P', &[0, 0, 0, 0]));
-                    self.expect(Expect::Parse { hidden: false, name: None }, prepared);
+                    self.expect(
+                        Expect::Parse {
+                            hidden: false,
+                            name: None,
+                        },
+                        prepared,
+                    );
                 }
             }
             b'B' => {
-                let parts = take_cstr(body).and_then(|(portal, after)| take_cstr(after).map(|(statement, rest)| (portal, statement, rest)));
+                let parts = take_cstr(body).and_then(|(portal, after)| {
+                    take_cstr(after).map(|(statement, rest)| (portal, statement, rest))
+                });
                 match parts {
-                    Some((portal, statement, rest)) if !statement.is_empty() => match self.ensure(statement, prepared, out) {
-                        Some(server) => {
-                            let mut renamed = portal.to_vec();
-                            renamed.push(0);
-                            renamed.extend(cstr(&server));
-                            renamed.extend_from_slice(rest);
-                            out.extend(message(b'B', &renamed));
+                    Some((portal, statement, rest)) if !statement.is_empty() => {
+                        match self.ensure(statement, prepared, out) {
+                            Some(server) => {
+                                let mut renamed = portal.to_vec();
+                                renamed.push(0);
+                                renamed.extend(cstr(&server));
+                                renamed.extend_from_slice(rest);
+                                out.extend(message(b'B', &renamed));
+                            }
+                            None => out.extend(message(kind, body)),
                         }
-                        None => out.extend(message(kind, body)),
-                    },
+                    }
                     _ => out.extend(message(kind, body)),
                 }
             }
@@ -520,7 +635,9 @@ impl Statements {
                 let name = &body[1..body.len() - 1];
                 let server = if kind == b'C' {
                     // The session's name goes; the server's statement is other sessions' too.
-                    self.names.remove(&String::from_utf8_lossy(name).into_owned()).map(|_| "cell_closed".to_string())
+                    self.names
+                        .remove(&String::from_utf8_lossy(name).into_owned())
+                        .map(|_| "cell_closed".to_string())
                 } else {
                     self.ensure(name, prepared, out)
                 };
@@ -557,7 +674,10 @@ impl Statements {
                 loop {
                     match self.expected.front() {
                         Some(Expect::Parse { .. }) => {
-                            if let Some(Expect::Parse { name: Some(name), .. }) = self.expected.pop_front() {
+                            if let Some(Expect::Parse {
+                                name: Some(name), ..
+                            }) = self.expected.pop_front()
+                            {
                                 prepared.remove(&name);
                             }
                         }
@@ -585,6 +705,8 @@ impl Statements {
 
 /// How long an idle server connection is kept.
 const IDLE_LIMIT: Duration = Duration::from_secs(30);
+/// How often a pool closes the idle connections it no longer needs.
+pub const SWEEP_EVERY: Duration = Duration::from_secs(10);
 
 pub struct Pool {
     pub name: String,
@@ -611,7 +733,11 @@ pub struct Lent {
 
 impl Pool {
     pub fn new(name: &str, entry: &DatabaseEntry, url: &str) -> Result<Self> {
-        anyhow::ensure!(entry.adapter == "postgres", "database {name}: adapter {} is not available", entry.adapter);
+        anyhow::ensure!(
+            entry.adapter == "postgres",
+            "database {name}: adapter {} is not available",
+            entry.adapter
+        );
         let max = entry.pool.unwrap_or(8).max(1);
         Ok(Pool {
             name: name.to_string(),
@@ -650,7 +776,10 @@ impl Pool {
             }
         };
         self.transactions.fetch_add(1, Ordering::SeqCst);
-        Ok(Lent { conn, _permit: permit })
+        Ok(Lent {
+            conn,
+            _permit: permit,
+        })
     }
 
     /// Returns a connection that is idle (outside a transaction, nothing
@@ -664,6 +793,12 @@ impl Pool {
         } else {
             self.discarded.fetch_add(1, Ordering::SeqCst);
         }
+    }
+
+    /// Closes the idle connections nobody has needed for `IDLE_LIMIT`,
+    /// whether or not the pool is used again (`SWEEP_EVERY`).
+    pub fn sweep(&self) {
+        Self::expire(&mut self.idle.lock().unwrap());
     }
 
     /// Closes connections nobody has needed for `IDLE_LIMIT`: a database
@@ -728,7 +863,10 @@ async fn client_startup(client: &mut UnixStream) -> Result<HashMap<String, Strin
                     if k.is_empty() {
                         break;
                     }
-                    params.insert(String::from_utf8_lossy(k).into_owned(), String::from_utf8_lossy(v).into_owned());
+                    params.insert(
+                        String::from_utf8_lossy(k).into_owned(),
+                        String::from_utf8_lossy(v).into_owned(),
+                    );
                 }
                 return Ok(params);
             }
@@ -743,15 +881,23 @@ async fn session(host: Arc<Host>, mut client: UnixStream) -> Result<()> {
     let grant = host.db_grants.lock().unwrap().get(&token).cloned();
     let refuse = |text: String| error_response("28000", &text);
     let Some((executor, name)) = grant else {
-        client.write_all(&refuse("this socket does not know that cell".into())).await?;
+        client
+            .write_all(&refuse("this socket does not know that cell".into()))
+            .await?;
         return Ok(());
     };
     if params.get("database") != Some(&name) {
-        client.write_all(&refuse(format!("the cell's namespace grants database {name} only"))).await?;
+        client
+            .write_all(&refuse(format!(
+                "the cell's namespace grants database {name} only"
+            )))
+            .await?;
         return Ok(());
     }
     let Some(ex) = executor.upgrade().filter(|ex| ex.is_live()) else {
-        client.write_all(&refuse("the cell was fenced".into())).await?;
+        client
+            .write_all(&refuse("the cell was fenced".into()))
+            .await?;
         return Ok(());
     };
     let pool = match host.db_pool(&name) {
@@ -764,7 +910,12 @@ async fn session(host: Arc<Host>, mut client: UnixStream) -> Result<()> {
     let server_params = match pool.params().await {
         Ok(params) => params,
         Err(error) => {
-            client.write_all(&error_response("08001", &format!("the host could not reach database {name}: {error:#}"))).await?;
+            client
+                .write_all(&error_response(
+                    "08001",
+                    &format!("the host could not reach database {name}: {error:#}"),
+                ))
+                .await?;
             return Ok(());
         }
     };
@@ -793,7 +944,13 @@ async fn session(host: Arc<Host>, mut client: UnixStream) -> Result<()> {
 /// returned once the server is idle again (`ReadyForQuery 'I'`, nothing
 /// outstanding). Named statements are prepared on whichever connection a
 /// transaction gets (`Statements`).
-async fn pump(host: &Arc<Host>, ex: &Arc<Executor>, pool: &Pool, client: &mut UnixStream, fenced: Arc<tokio::sync::Notify>) {
+async fn pump(
+    host: &Arc<Host>,
+    ex: &Arc<Executor>,
+    pool: &Pool,
+    client: &mut UnixStream,
+    fenced: Arc<tokio::sync::Notify>,
+) {
     let (mut client_read, mut client_write) = client.split();
     let mut server: Option<Lent> = None;
     // What the server sent, parsed only enough to know when it is idle.
@@ -847,7 +1004,10 @@ async fn pump(host: &Arc<Host>, ex: &Arc<Executor>, pool: &Pool, client: &mut Un
                 // Whole messages only go on.
                 let mut whole = 0;
                 while pending.len() >= whole + 5 {
-                    let len = i32::from_be_bytes(pending[whole + 1..whole + 5].try_into().unwrap_or([0; 4])).max(4) as usize;
+                    let len = i32::from_be_bytes(
+                        pending[whole + 1..whole + 5].try_into().unwrap_or([0; 4]),
+                    )
+                    .max(4) as usize;
                     if pending.len() < whole + 1 + len {
                         break;
                     }
@@ -869,7 +1029,12 @@ async fn pump(host: &Arc<Host>, ex: &Arc<Executor>, pool: &Pool, client: &mut Un
                 }
                 .await;
                 if let Err(error) = gated {
-                    let _ = client_write.write_all(&error_response("57P01", &format!("{}: {}", error.code, error.message))).await;
+                    let _ = client_write
+                        .write_all(&error_response(
+                            "57P01",
+                            &format!("{}: {}", error.code, error.message),
+                        ))
+                        .await;
                     if let Some(lent) = server.take() {
                         pool.release(lent, false);
                     }
@@ -879,7 +1044,12 @@ async fn pump(host: &Arc<Host>, ex: &Arc<Executor>, pool: &Pool, client: &mut Un
                     match pool.acquire().await {
                         Ok(lent) => server = Some(lent),
                         Err(error) => {
-                            let _ = client_write.write_all(&error_response("08001", &format!("the host could not reach the database: {error:#}"))).await;
+                            let _ = client_write
+                                .write_all(&error_response(
+                                    "08001",
+                                    &format!("the host could not reach the database: {error:#}"),
+                                ))
+                                .await;
                             return;
                         }
                     }
@@ -889,8 +1059,15 @@ async fn pump(host: &Arc<Host>, ex: &Arc<Executor>, pool: &Pool, client: &mut Un
                 let mut chunk = Vec::with_capacity(whole + 64);
                 let mut at = 0;
                 while at < whole {
-                    let len = i32::from_be_bytes(pending[at + 1..at + 5].try_into().unwrap_or([0; 4])).max(4) as usize;
-                    statements.client(pending[at], &pending[at + 5..at + 1 + len], &mut lent.conn.prepared, &mut chunk);
+                    let len =
+                        i32::from_be_bytes(pending[at + 1..at + 5].try_into().unwrap_or([0; 4]))
+                            .max(4) as usize;
+                    statements.client(
+                        pending[at],
+                        &pending[at + 5..at + 1 + len],
+                        &mut lent.conn.prepared,
+                        &mut chunk,
+                    );
                     at += 1 + len;
                 }
                 pending.drain(..whole);
@@ -908,7 +1085,9 @@ async fn pump(host: &Arc<Host>, ex: &Arc<Executor>, pool: &Pool, client: &mut Un
                 let mut at = 0;
                 if let Some(lent) = server.as_mut() {
                     while parse.len() >= at + 5 {
-                        let len = i32::from_be_bytes(parse[at + 1..at + 5].try_into().unwrap_or([0; 4])).max(4) as usize;
+                        let len =
+                            i32::from_be_bytes(parse[at + 1..at + 5].try_into().unwrap_or([0; 4]))
+                                .max(4) as usize;
                         if parse.len() < at + len + 1 {
                             break;
                         }
@@ -978,7 +1157,9 @@ mod tests {
         session.client(b'S', &[], &mut first, &mut out);
         assert_eq!(kinds(&out), "PS");
         let server = Statements::server_name(&parse("", "select 1")[1..]);
-        assert!(first.contains(&server) && out.windows(server.len()).any(|w| w == server.as_bytes()));
+        assert!(
+            first.contains(&server) && out.windows(server.len()).any(|w| w == server.as_bytes())
+        );
         assert!(session.server(b'1', &mut first) && session.server(b'Z', &mut first));
 
         // Bound on a connection that does not have it: prepared there first, that answer withheld.
@@ -988,7 +1169,10 @@ mod tests {
         session.client(b'S', &[], &mut second, &mut out);
         assert_eq!(kinds(&out), "PBES");
         assert!(second.contains(&server));
-        assert!(!session.server(b'1', &mut second), "the host's own Parse is not answered to the cell");
+        assert!(
+            !session.server(b'1', &mut second),
+            "the host's own Parse is not answered to the cell"
+        );
         assert!(session.server(b'2', &mut second) && session.server(b'Z', &mut second));
 
         // Bound again there: nothing added.
@@ -1004,7 +1188,10 @@ mod tests {
         other.client(b'P', &parse("mine", "select 1"), &mut second, &mut out);
         other.client(b'S', &[], &mut second, &mut out);
         assert_eq!(kinds(&out), "PS");
-        assert!(!out.windows(server.len()).any(|w| w == server.as_bytes()), "the empty statement stands in");
+        assert!(
+            !out.windows(server.len()).any(|w| w == server.as_bytes()),
+            "the empty statement stands in"
+        );
         assert!(other.server(b'1', &mut second));
 
         // A statement that fails to parse is not on the connection, and what followed it is not expected.
@@ -1056,7 +1243,10 @@ mod tests {
         }
         assert!(session.owed());
         assert!(session.server(b'1', &mut prepared) && session.server(b'Z', &mut prepared));
-        assert!(session.owed(), "the second batch is still the cell's: the connection is not idle");
+        assert!(
+            session.owed(),
+            "the second batch is still the cell's: the connection is not idle"
+        );
         assert!(session.server(b'1', &mut prepared) && session.server(b'Z', &mut prepared));
         assert!(!session.owed());
         // A batch begun but not yet ended (no Sync) is owed too.
@@ -1068,15 +1258,36 @@ mod tests {
     fn sslmode_from_the_url() {
         let tls = |url: &str| parse_url(url).map(|target| target.tls);
         // Unsaid: checked, unless the server is on this machine.
-        assert_eq!(tls("postgres://u:p@db.example.com/app").unwrap(), Tls::Verify);
-        assert_eq!(tls("postgres://u:p@127.0.0.1:5432/app").unwrap(), Tls::Disable);
+        assert_eq!(
+            tls("postgres://u:p@db.example.com/app").unwrap(),
+            Tls::Verify
+        );
+        assert_eq!(
+            tls("postgres://u:p@127.0.0.1:5432/app").unwrap(),
+            Tls::Disable
+        );
         assert_eq!(tls("postgres://u:p@localhost/app").unwrap(), Tls::Disable);
         assert_eq!(tls("postgres://u:p@[::1]:5432/app").unwrap(), Tls::Disable);
-        assert_eq!(tls("postgres://u:p@10.0.0.4:5432/app").unwrap(), Tls::Verify);
-        assert_eq!(tls("postgres://u:p@db.example.com/app?sslmode=disable").unwrap(), Tls::Disable);
-        assert_eq!(tls("postgres://u:p@db.example.com/app?sslmode=prefer").unwrap(), Tls::Prefer);
-        assert_eq!(tls("postgres://u:p@db.example.com/app?x=1&sslmode=require").unwrap(), Tls::Require);
-        assert_eq!(tls("postgres://u:p@127.0.0.1/app?sslmode=verify-full").unwrap(), Tls::Verify);
+        assert_eq!(
+            tls("postgres://u:p@10.0.0.4:5432/app").unwrap(),
+            Tls::Verify
+        );
+        assert_eq!(
+            tls("postgres://u:p@db.example.com/app?sslmode=disable").unwrap(),
+            Tls::Disable
+        );
+        assert_eq!(
+            tls("postgres://u:p@db.example.com/app?sslmode=prefer").unwrap(),
+            Tls::Prefer
+        );
+        assert_eq!(
+            tls("postgres://u:p@db.example.com/app?x=1&sslmode=require").unwrap(),
+            Tls::Require
+        );
+        assert_eq!(
+            tls("postgres://u:p@127.0.0.1/app?sslmode=verify-full").unwrap(),
+            Tls::Verify
+        );
         assert!(tls("postgres://u:p@db.example.com/app?sslmode=maybe").is_err());
     }
 
@@ -1089,31 +1300,87 @@ mod tests {
         let url = std::fs::read_to_string(file).unwrap();
         let mut target = parse_url(url.trim()).unwrap();
         target.tls = Tls::Verify;
-        let conn = connect(&target).await.expect("verified TLS to the server's name");
+        let conn = connect(&target)
+            .await
+            .expect("verified TLS to the server's name");
         assert!(conn.params.iter().any(|(k, _)| k == "server_version"));
         // The same server by its address: the certificate does not name it.
-        let resolved = tokio::net::lookup_host(&target.address).await.unwrap().next().unwrap();
+        let resolved = tokio::net::lookup_host(&target.address)
+            .await
+            .unwrap()
+            .next()
+            .unwrap();
         let mut by_address = target.clone();
         by_address.address = resolved.to_string();
-        let refused = connect(&by_address).await.err().expect("a certificate that does not name the host is refused");
+        let refused = connect(&by_address)
+            .await
+            .err()
+            .expect("a certificate that does not name the host is refused");
         assert!(format!("{refused:#}").contains("tls"), "{refused:#}");
         // `require` encrypts without identifying the server.
         by_address.tls = Tls::Require;
-        connect(&by_address).await.expect("require does not check the certificate");
+        connect(&by_address)
+            .await
+            .expect("require does not check the certificate");
         // Unencrypted: the server refuses, and nothing falls back to it.
         let mut plain = target.clone();
         plain.tls = Tls::Disable;
-        assert!(connect(&plain).await.is_err(), "the server takes no unencrypted connection");
+        assert!(
+            connect(&plain).await.is_err(),
+            "the server takes no unencrypted connection"
+        );
+    }
+
+    /// A pool nobody uses again still closes its idle connections.
+    #[tokio::test]
+    async fn a_quiet_pool_closes_its_idle_connections() {
+        let entry = DatabaseEntry {
+            adapter: "postgres".to_string(),
+            url: crate::manifest::Setting::Value {
+                value: "postgres://u:p@db.example.com/app".to_string(),
+            },
+            pool: None,
+        };
+        let pool = Pool::new("app", &entry, "postgres://u:p@db.example.com/app").unwrap();
+        let conn = || {
+            let (stream, _other) = tokio::io::duplex(64);
+            ServerConn {
+                stream: Box::new(stream),
+                params: Vec::new(),
+                prepared: Default::default(),
+            }
+        };
+        let long_ago = std::time::Instant::now() - IDLE_LIMIT - Duration::from_secs(1);
+        pool.idle.lock().unwrap().push((conn(), long_ago));
+        pool.idle
+            .lock()
+            .unwrap()
+            .push((conn(), std::time::Instant::now()));
+        pool.sweep();
+        assert_eq!(
+            pool.idle.lock().unwrap().len(),
+            1,
+            "only the recently used one is kept"
+        );
     }
 
     #[test]
     fn the_url_s_parts() {
         let target = parse_url("postgresql://us%40er:p%3Ass@db.example.com:6432/app?sslmode=verify-full&sslrootcert=/etc/ca.pem").unwrap();
-        assert_eq!((target.user.as_str(), target.password.as_str()), ("us@er", "p:ss"));
-        assert_eq!((target.address.as_str(), target.database.as_str()), ("db.example.com:6432", "app"));
+        assert_eq!(
+            (target.user.as_str(), target.password.as_str()),
+            ("us@er", "p:ss")
+        );
+        assert_eq!(
+            (target.address.as_str(), target.database.as_str()),
+            ("db.example.com:6432", "app")
+        );
         assert_eq!(target.root_cert.as_deref(), Some("/etc/ca.pem"));
         assert_eq!(host_of(&target.address), "db.example.com");
-        assert_eq!(parse_url("postgres://u@[::1]/app").unwrap().address, "[::1]:5432");
+        assert_eq!(
+            parse_url("postgres://u@[::1]/app").unwrap().address,
+            "[::1]:5432"
+        );
         assert_eq!(host_of("[::1]:5432"), "::1");
     }
 }

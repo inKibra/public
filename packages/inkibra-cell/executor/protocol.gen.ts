@@ -401,6 +401,12 @@ export type ProcessEnvelope = {
      */
     direct?: boolean;
     id: number;
+    /**
+     * A service of the node's (`ai`: a WebSocket run of the fleet's
+     * AI): the node connects to it, and `address` only names the
+     * connection.
+     */
+    node?: string;
     t: "socket-open";
     ticket: Ticket;
     websocket?: boolean;
@@ -479,15 +485,9 @@ export type ReleaseRef = {
 
 /** Spike 11: an object store the cell's namespace grants, resolved. */
 export type ResolvedObjectStore = {
-  /**
-   * Only for a store that exposes its keys (`exposeCredentials`): the
-   * node keeps them otherwise, and does the store's operations itself.
-   */
-  accessKeyId?: string;
   bucket: string;
   endpoint: string;
   region: string;
-  secretAccessKey?: string;
 };
 
 /** A setting's new value for a share of subjects. */

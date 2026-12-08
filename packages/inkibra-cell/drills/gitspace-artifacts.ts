@@ -24,8 +24,8 @@
 //
 // usage: bun drills/gitspace-artifacts.ts [--gitspace DIR] [--artifact-fs BIN] [--dir DIR] [--out FILE] [--base PORT]
 //
-// Against a deployed fleet (`--target`: its stack's outputs, as
-// deployments/01-inkibra-cell-aws/gitspace.ts reads them; `--secrets`: the
+// Against a deployed fleet (`--target`: its stack's outputs: fleetName,
+// routingDomain, bucket, releaserCredentials; `--secrets`: the
 // packs store's PACKS_KEY and PACKS_SECRET; `--dns`: the environment's
 // record, CLOUDFLARE_API_TOKEN), the same checks run through the fleet's
 // public hostname over its real TLS, with the packs in the fleet's packs

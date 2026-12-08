@@ -267,7 +267,13 @@ the checkpoint (`8 the pushes before and after the checkpoint land`).
 ### Push limits
 
 Before git sees a push, the cell refuses one over 64 MiB (all its data)
-with Cloudflare's three `remote: error:` lines and `ng` per ref. When git
+with Cloudflare's three `remote: error:` lines and `ng` per ref. The app
+process reads a push as it arrives (`git-http.ts`): past the limit it keeps
+only the push's commands, counts the rest, and hands the cell the commands
+and the count, so the cell checks the token as for any push and refuses
+without the data. The app process's server takes a request up to Workers'
+largest (500 MB); a larger push is cut off there, as Bun's 128 MiB default
+once cut off every push over it (a 502, and no refusal to split by). When git
 has the pack (the pre-receive hook), the agent reports its largest object
 and its largest folder (counting the entries of any tree large enough to
 hold 1,000); the cell refuses an object over 32 MiB with Cloudflare's four

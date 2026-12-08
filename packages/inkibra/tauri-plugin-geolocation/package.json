@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-geolocation",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "You",
   "description": "Device position (altitude, heading, speed) for Tauri apps",
   "license": "MIT",

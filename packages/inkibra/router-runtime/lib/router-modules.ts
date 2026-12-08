@@ -96,9 +96,11 @@ type CorsState = {
 type HealthCheckState = {
   readonly path: string;
   readonly userAgentMatch: RegExp;
+  readonly logIntervalMs: number;
   healthCheckCount: number;
+  /** When the count began; the next check after `logIntervalMs` logs it. */
+  countSince: number;
   firstHealthCheckLogged: boolean;
-  interval?: TimerHandle;
 };
 
 export type RouterModuleState = {
@@ -410,24 +412,18 @@ export function createRouterModuleState(
     healthModuleConfigs.push(module);
   }
 
-  const healthChecks = healthModuleConfigs.map<HealthCheckState>((module) => {
-    const health: HealthCheckState = {
-      path: module.path,
-      userAgentMatch: module.userAgentMatch,
-      healthCheckCount: 0,
-      firstHealthCheckLogged: false,
-    };
-    if (requestLoggingState) {
-      health.interval = setInterval(() => {
-        requestLoggingState.logger.info(
-          `Number of health checks passed last 30 seconds: ${health.healthCheckCount}`,
-        );
-        health.healthCheckCount = 0;
-      }, module.logIntervalMs);
-      health.interval.unref?.();
-    }
-    return health;
-  });
+  // No timer: a router can be built per request (a Worker's domain router
+  // is, around its request's infra), and one interval per router outlives
+  // it in a long-lived process. The count is logged by the first check
+  // after its interval instead.
+  const healthChecks = healthModuleConfigs.map<HealthCheckState>((module) => ({
+    path: module.path,
+    userAgentMatch: module.userAgentMatch,
+    logIntervalMs: module.logIntervalMs,
+    healthCheckCount: 0,
+    countSince: Date.now(),
+    firstHealthCheckLogged: false,
+  }));
 
   return {
     hsts: hstsEnabled,
@@ -467,11 +463,21 @@ export function handleHealthCheck(
       pathname === health.path &&
       health.userAgentMatch.test(request.headers.get('user-agent') ?? '')
     ) {
+      const now = Date.now();
       if (!health.firstHealthCheckLogged) {
         state.requestLogging?.logger.info('Denzel Server Reported Healthy.');
         health.firstHealthCheckLogged = true;
+        health.countSince = now;
       } else {
         health.healthCheckCount++;
+        const elapsed = now - health.countSince;
+        if (elapsed >= health.logIntervalMs) {
+          state.requestLogging?.logger.info(
+            `Number of health checks passed last ${Math.round(elapsed / 1000)} seconds: ${health.healthCheckCount}`,
+          );
+          health.healthCheckCount = 0;
+          health.countSince = now;
+        }
       }
       return new Response('OK', { status: 200 });
     }
@@ -598,10 +604,4 @@ export async function finishRouterRequest(
 
 export function endRouterRequest(run: RouterRequestRun): void {
   if (run.timeoutId) clearTimeout(run.timeoutId);
-}
-
-export function shutdownRouterModules(state: RouterModuleState): void {
-  for (const health of state.healthChecks) {
-    if (health.interval) clearInterval(health.interval);
-  }
 }

@@ -3,10 +3,12 @@
 // `.cell.ts`: `workerFromUpload(module, metadata, profile)` reads the
 // bindings from the metadata, as `fromWrangler` reads a wrangler file, and
 // the fleet's profile says what Cloudflare would have provided: where R2
-// buckets are, the Artifacts and browser images, the AI catalog, which
-// fleet deployments the services are, the outbound hosts.
+// buckets are, the Artifacts and browser images, which fleet deployments
+// the services are, the outbound hosts. AI and mail are the fleet's
+// capabilities (cloudflare/capabilities): the node runs them with the
+// credentials it holds, and the profile carries none.
 //
-// The org service (../platform) writes the entry that calls it: the
+// `buildUpload` (../cli/upload.ts) writes the entry that calls it: the
 // uploaded main module, its metadata and the fleet's profile.
 //
 // Metadata → Cell:
@@ -15,12 +17,13 @@
 //   artifacts                  the deployment's Artifacts namespace (profile.artifacts)
 //   worker_loader              the node's loader helper
 //   browser                    Browser Run (profile.browser)
-//   ai                         the fleet's AI catalog (profile.ai)
+//   ai                         the fleet's AI (the node's)
 //   images                     the node's Images
+//   assets                     the release's static assets (deployed beside the bundle)
 //   plain_text / json          the value
 //   secret_text                a secret of the environment (its value set by the org service)
 //   service                    the fleet deployment the profile maps it to; a script the fleet does not run is left out
-//   send_email                 profile.sendEmail[name] (or unbound)
+//   send_email                 the fleet's mail provider profile.sendEmail[name] names (its default when unlisted)
 //   anything else              refused
 // `migrations` is Cloudflare's record of classes: a class is hosted while a
 // binding names it.
@@ -34,7 +37,6 @@ import {
   objectStore,
   secret,
 } from '../cell/index';
-import type { AiSpec } from './ai/binding';
 import type { BindingSpec } from './bindings';
 import type { BrowserOptions } from './browser';
 import type { ArtifactsCellOptions } from './artifacts';
@@ -59,12 +61,16 @@ export type UploadMetadata = {
   tags?: readonly string[];
 };
 
-/** An object store's settings, its credentials named as secrets of the fleet's environment. */
+/**
+ * An object store's settings: a `gs://` store the node reaches with its own
+ * identity; another (S3's API) with its credentials named, secrets of the
+ * environment that only the node reads (no process is given them).
+ */
 export type StoreProfile = {
   endpoint: string;
   region?: string;
-  accessKeyId: string;
-  secretAccessKey: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
 };
 
 /** What a fleet provides for an uploaded Worker. */
@@ -88,16 +94,12 @@ export type UploadProfile = {
   };
   /** Browser Run: the session image. */
   browser?: Omit<BrowserOptions, 'cell'>;
-  /** The AI catalog (`ai/binding.ts`). */
-  ai?: AiSpec;
   /** Services by Cloudflare script name: the fleet deployment that answers it. Unlisted: unbound. */
   services?: Readonly<Record<string, string>>;
-  /** send_email bindings by name (`{ $binding: 'send-email', ... }`). Unlisted: unbound. */
-  sendEmail?: Readonly<Record<string, BindingSpec>>;
+  /** The fleet's mail provider each send_email binding sends with, by the binding's name. Unlisted: the fleet's default. */
+  sendEmail?: Readonly<Record<string, string>>;
   /** Where the Worker and its objects may send (default `any`, as on Workers). */
   outbound?: NamespacePolicy['outbound'];
-  /** Secrets the profile's own settings name (store credentials, provider keys): given to every process. */
-  secrets?: readonly string[];
   /** Each container class's image and instance type (wrangler's `containers[].image`, built or pulled at deploy). */
   containers?: Readonly<Record<string, ContainerOptions>>;
   /** How long one call to a Durable Object may take (default 5 minutes: Workers sets none). */
@@ -115,8 +117,12 @@ const store = (name: string, settings: StoreProfile, bucket: string) =>
     endpoint: settings.endpoint,
     bucket,
     ...(settings.region === undefined ? {} : { region: settings.region }),
-    accessKeyId: secret(settings.accessKeyId),
-    secretAccessKey: secret(settings.secretAccessKey),
+    ...(settings.accessKeyId === undefined
+      ? {}
+      : { accessKeyId: secret(settings.accessKeyId) }),
+    ...(settings.secretAccessKey === undefined
+      ? {}
+      : { secretAccessKey: secret(settings.secretAccessKey) }),
   });
 
 /** The secrets an upload's metadata names (`secret_text`), which the org service sets. */
@@ -138,6 +144,18 @@ export function workerFromUpload(
   metadata: UploadMetadata,
   profile: UploadProfile,
 ): void {
+  // What a profile once carried and the fleet now holds: refused, not ignored.
+  for (const [key, why] of [
+    [
+      'ai',
+      "the AI catalog and its credentials are the fleet's (cell capabilities set)",
+    ],
+    [
+      'secrets',
+      'no process is given the profile’s credentials: the node reads them',
+    ],
+  ] as const)
+    if (key in profile) throw new UploadError(`profile.${key}: ${why}`);
   const bindings: Record<string, BindingSpec> = {};
   const durableObjects: Record<
     string,
@@ -146,7 +164,7 @@ export function workerFromUpload(
       options: { namespace: Namespace; container?: ContainerOptions };
     }
   > = {};
-  const secrets = new Set<string>(profile.secrets ?? []);
+  const secrets = new Set<string>();
   const objectStores: string[] = [];
   const outbound = profile.outbound ?? 'any';
   const deadlineMs = profile.objectDeadlineMs ?? 300_000;
@@ -313,13 +331,15 @@ export function workerFromUpload(
         browser = { ...profile.browser, cell: { namespace: objects } };
         break;
       case 'ai':
-        bindings[name] =
-          profile.ai === undefined
-            ? { $binding: 'unavailable' }
-            : { $binding: 'ai', ...profile.ai };
+        // The fleet's AI: the node runs it, with the credentials it holds.
+        bindings[name] = { $binding: 'ai' };
         break;
       case 'images':
         bindings[name] = { $binding: 'images' };
+        break;
+      case 'assets':
+        // The release's static assets, which the deploy carries beside the bundle.
+        bindings[name] = { $binding: 'assets' };
         break;
       case 'plain_text':
         bindings[name] = { $binding: 'text', text: String(binding.text ?? '') };
@@ -346,12 +366,14 @@ export function workerFromUpload(
         break;
       }
       case 'send_email': {
-        const given = profile.sendEmail?.[name];
+        // The fleet's mail: the node sends, with the credentials it holds.
+        const provider = profile.sendEmail?.[name];
         const { type: _type, name: _name, ...restrictions } = binding;
-        bindings[name] =
-          given === undefined
-            ? { $binding: 'unavailable' }
-            : { ...given, ...restrictions };
+        bindings[name] = {
+          $binding: 'send-email',
+          ...(provider === undefined ? {} : { provider }),
+          ...restrictions,
+        };
         break;
       }
       default:

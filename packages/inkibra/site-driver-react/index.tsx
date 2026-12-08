@@ -1,4 +1,5 @@
 import {
+  agentMarkdownPath,
   createSiteDriverOgImageUrl,
   getFeedContentType,
   mergePagePresentationData,
@@ -123,13 +124,17 @@ export function PagePresentationHeadTags({
   const title = presentation.title;
   const description = presentation.description;
   const canonicalUrl = presentation.canonicalUrl;
+  // A page's own link-preview card wins over a site's default image.
   const imageUrl =
-    presentation.og?.imageUrl ??
-    (presentation.og?.hasTemplate && canonicalUrl && requestUrl
+    presentation.og?.hasTemplate && canonicalUrl && requestUrl
       ? createSiteDriverOgImageUrl(canonicalUrl, requestUrl)
-      : undefined);
+      : presentation.og?.imageUrl;
   const imageAlt = presentation.og?.imageAlt;
   const ogType = presentation.og?.type ?? 'website';
+  // A not-found page is never indexed.
+  const robots = presentation.notFound
+    ? { index: false, follow: presentation.robots?.follow ?? true }
+    : presentation.robots;
 
   return (
     <>
@@ -160,6 +165,49 @@ export function PagePresentationHeadTags({
       ) : null}
       {imageUrl ? <meta name="twitter:image" content={imageUrl} /> : null}
       {imageAlt ? <meta name="twitter:image:alt" content={imageAlt} /> : null}
+
+      {robots && !(robots.index && robots.follow) ? (
+        <meta
+          name="robots"
+          content={`${robots.index ? 'index' : 'noindex'},${robots.follow ? 'follow' : 'nofollow'}`}
+        />
+      ) : null}
+      {presentation.og?.article?.publishedTime ? (
+        <meta
+          property="article:published_time"
+          content={presentation.og.article.publishedTime}
+        />
+      ) : null}
+      {(presentation.og?.article?.tags ?? []).map((tag) => (
+        <meta property="article:tag" content={tag} key={tag} />
+      ))}
+      {(presentation.alternates ?? []).map((alternate) => (
+        <link
+          key={`${alternate.type} ${alternate.href}`}
+          rel="alternate"
+          type={alternate.type}
+          href={alternate.href}
+        />
+      ))}
+      {presentation.markdown && canonicalUrl ? (
+        <link
+          rel="alternate"
+          type="text/markdown"
+          href={agentMarkdownPath(new URL(canonicalUrl).pathname)}
+        />
+      ) : null}
+      {presentation.structuredData ? (
+        <script
+          type="application/ld+json"
+          // `<` is escaped so the JSON can never close its own script tag.
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(presentation.structuredData).replaceAll(
+              '<',
+              '\\u003c',
+            ),
+          }}
+        />
+      ) : null}
     </>
   );
 }

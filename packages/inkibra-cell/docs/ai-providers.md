@@ -1,37 +1,47 @@
 # AI providers
 
-`env.AI` on Cell is Cloudflare's `Ai` binding over the fleet's catalog of
-providers (`cloudflare/ai/`; how it was built and tested is in
+`env.AI` on Cell is Cloudflare's `Ai` binding over the fleet's AI
+(`cloudflare/ai/`; how it was built and tested is in
 [environments.md](environments.md), "AI"). This page is how to configure
-that catalog: each provider's fields, credentials and limits, how a call is
-routed, and how to check it works.
+it: each provider's fields, credentials and limits, how a call is routed,
+and how to check it works.
 
-The catalog is the binding's configuration: `{ "$binding": "ai", ... }` in
-a Worker's bindings, or `ai` in an upload profile
-([platform.md](platform.md)). Its type is `AiSpec` in
-`cloudflare/ai/types.ts`.
+**The catalog and its credentials are the fleet's, not an app's.** As on
+Cloudflare, an app binds AI by name and holds nothing else:
+`{ "$binding": "ai" }` in a Worker's bindings, Wrangler's
+`"ai": { "binding": "AI" }`, or an upload's `ai` binding. The fleet
+declares the catalog once, in its capabilities
+([environments.md](environments.md), "The node's capabilities"), and the
+node runs it with credentials only the node holds; the binding reaches it
+through the node. A binding that carries providers or credentials is
+refused. The catalog's type is `AiSpec` in `cloudflare/ai/types.ts`:
 
 ```jsonc
+// capabilities.json: cell capabilities set --fleet F --file capabilities.json --secrets values.json --store URL
 {
-  "$binding": "ai",
-  "providers": {
-    "cloudflare": { "kind": "cloudflare", "accountId": "…", "token": "CF_AI_TOKEN" },
-    "aws": { "kind": "aws", "region": "us-east-1", "accessKeyId": "AWS_AI_KEY", "secretAccessKey": "AWS_AI_SECRET" },
-    "deepgram": { "kind": "deepgram", "key": "DEEPGRAM_KEY" },
-    "exa": { "kind": "exa", "key": "EXA_KEY" },
-  },
-  "models": {
-    "example/chat-small": { "provider": "aws", "task": "Text Generation", "model": "amazon.nova-lite-v1:0" },
-    "@cf/deepgram/aura-2-en": { "provider": "deepgram", "task": "Text-to-Speech", "model": "aura-2-en" },
-  },
-  "toMarkdown": "aws",
-  "websearch": "exa",
+  "ai": {
+    "providers": {
+      "cloudflare": { "kind": "cloudflare", "accountId": "…", "token": "CF_AI_TOKEN" },
+      "aws": { "kind": "aws", "region": "us-east-1", "accessKeyId": "AWS_AI_KEY", "secretAccessKey": "AWS_AI_SECRET" },
+      "deepgram": { "kind": "deepgram", "key": "DEEPGRAM_KEY" },
+      "exa": { "kind": "exa", "key": "EXA_KEY" }
+    },
+    "models": {
+      "example/chat-small": { "provider": "aws", "task": "Text Generation", "model": "amazon.nova-lite-v1:0" },
+      "@cf/deepgram/aura-2-en": { "provider": "deepgram", "task": "Text-to-Speech", "model": "aura-2-en" }
+    },
+    "toMarkdown": "aws",
+    "websearch": "exa"
+  }
 }
 ```
 
-Credentials are always **names of secrets** in the environment, never
-values. A provider reads them when it is called, so a missing secret fails
-the call, not the deploy: `AI: the secret NAME is not in this env`.
+A credential is always a **name**; its value is given to `cell
+capabilities set` (`--secrets values.json`, `{ "CF_AI_TOKEN": "…" }`),
+which seals it to the fleet's key. A provider reads it when it is called.
+inKibra's fleets declare `ai` in their stack instead
+(deployments/01-inkibra-cell: `cellFleet.ai`, the values in the stack's
+`capabilities` secrets).
 
 ## Routing
 
@@ -124,7 +134,7 @@ or a search provider key stored on that gateway
 ### `aws`
 
 Bedrock, Polly, Transcribe and Textract in one `region`, signed with an
-access key read from secrets. There is no instance role or other
+access key the node holds. There is no instance role or other
 credential chain: use an IAM user for AI alone, or temporary keys with
 `sessionToken`, which you rotate.
 
@@ -216,37 +226,27 @@ AI wraps `typesafe/jev`. Give it a row:
 The adapter has not yet been checked against TypeSafe's live API; its
 envelope is taken to be the result Workers AI wraps.
 
-## Secrets
+## Credentials
 
-List every secret a provider names where the deployment's processes get
-them (an upload profile's `secrets`), and set each value on the
-environment:
+`cell capabilities set` needs a value for every name the providers give
+(or one the document already holds), and refuses a value written where a
+name belongs:
 
 ```sh
-export DEEPGRAM_KEY=…   # NAME alone reads the value from your shell
-bunx cell secrets set DEEPGRAM_KEY --deployment D --fleet F --env E --store URL
-bunx cell secrets list --deployment D --fleet F --env E --store URL
+bunx cell capabilities set --fleet F --file capabilities.json --secrets values.json --store URL
+bunx cell capabilities show --fleet F --store URL   # the catalog, and the credentials by name
 ```
 
-A rotated value needs no deploy: the nodes pick up the new set in about a
-second ([environments.md](environments.md), "Secrets per environment"). A
-changed catalog (a provider, a row, a new secret name) takes effect when
-the deployment is deployed again.
+Each value is sealed to the fleet's key, bound to the fleet, in
+`routing/<fleet>/capabilities.json`. The nodes read the document again
+within 15 seconds of a change, so a rotated value or a changed catalog
+needs no deploy. No app's environment holds them, and no app is
+redeployed for them.
 
 ## Outbound hosts
 
-A provider's host must be among the `outbound` hosts of the Worker or
-namespace that calls it (on Cloudflare the binding needs none). With
-`outbound: "any"` (the default) there is nothing to add; with
-`{ "hosts": [...] }`, add the ones the catalog uses:
-
-| Provider     | Hosts                                                                                                              |
-| ------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `cloudflare` | `api.cloudflare.com`; `gateway.ai.cloudflare.com` for runs with `gateway`                                          |
-| `aws`        | `bedrock-runtime.<region>.amazonaws.com`, `polly.<region>.amazonaws.com`, `transcribestreaming.<region>.amazonaws.com` (port 8443), `textract.<region>.amazonaws.com` |
-| `deepgram`   | `api.deepgram.com`                                                                                                 |
-| `exa`        | `api.exa.ai`                                                                                                       |
-| `typesafe`   | `api.typesafe.ai`                                                                                                  |
+The node calls the providers, as Cloudflare does: a Worker's `outbound`
+hosts need not name them.
 
 ## Verify
 
@@ -261,16 +261,19 @@ namespace that calls it (on Cloudflare the binding needs none). With
    curl -s https://api.exa.ai/search -H "x-api-key: $EXA_KEY" -H 'content-type: application/json' \
      -d '{"query":"example","numResults":1}'
    ```
-2. **The secrets:** `bunx cell secrets list …` names every secret the
-   catalog names.
+2. **The credentials:** `bunx cell capabilities show …` names every
+   credential the catalog names.
 3. **The binding:** from the Worker, `await env.AI.models()` lists each row
    (with its `provider`), then Cloudflare's catalog if there is a
    `cloudflare` provider; run one id of each row, and `toMarkdown` and
    `websearch` if configured.
-4. **When a call fails,** read the logs (`bunx cell logs --since 15m --grep
-   AI …`):
-   - `AI: the secret NAME is not in this env`: the secret isn't given to
-     the processes or has no value;
+4. **When a call fails,** the binding throws the reason; the node's
+   helper logs what it could not answer (`/var/lib/cell/run/capabilities.log`
+   on a node):
+   - `AI: this fleet has no value for NAME`: the capabilities document
+     holds no value for it;
+   - `this fleet declares no capabilities`: the fleet has no document
+     (`cell capabilities set`);
    - `5007: No such model`: the id has no row and there is no `cloudflare`
      provider;
    - `AWS bedrock-runtime`, `AWS polly`, `Deepgram`, each with the
@@ -279,8 +282,14 @@ namespace that calls it (on Cloudflare the binding needs none). With
 ## Status
 
 Every provider is tested against stand-ins of its API that answer in
-recorded Workers AI shapes (`cloudflare/ai/binding.test.ts`,
-`drills/ai-mail.ts`). The AWS provider (Bedrock decisions, Polly,
-Transcribe streaming, Textract) has also run against AWS; the
-`cloudflare`, `deepgram`, `exa` and `typesafe` providers have not yet run
-against the services themselves.
+recorded Workers AI shapes, each call through the node's helper as an app
+makes it (`cloudflare/ai/binding.test.ts`, `drills/ai-mail.ts`). The
+`cloudflare` provider runs on `work` (GitSpace's install): `models()`,
+text generation, decisions (Clef), speech, images (FLUX, multipart
+included) and Nova-3's live stream, from a Worker that holds no
+credential. The AWS provider (Bedrock decisions, Polly,
+Transcribe streaming, Textract) has also run against AWS; the `deepgram`,
+`exa` and `typesafe` providers have not yet run against the services
+themselves. Jev is not served by Workers AI's REST API (`typesafe/jev`
+answers `7000: No route for that URI`): serve it with the `typesafe`
+provider.

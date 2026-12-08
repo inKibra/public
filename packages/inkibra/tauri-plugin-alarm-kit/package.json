@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-alarm-kit",
-  "version": "0.2.3",
+  "version": "0.3.0",
   "author": "InKibra",
   "description": "AlarmKit alarms and countdowns for Tauri iOS apps",
   "license": "MIT",

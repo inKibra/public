@@ -49,8 +49,13 @@ impl PageService {
         let _ = std::fs::remove_file(&socket);
         // A Unix socket's path is at most 107 bytes, and a cell's directory
         // can be longer: bind through the directory's descriptor.
-        let directory = std::fs::File::open(dir).with_context(|| format!("open {}", dir.display()))?;
-        let listener = UnixListener::bind(format!("/proc/self/fd/{}/{PAGE_SOCKET}", directory.as_raw_fd())).with_context(|| format!("bind {}", socket.display()))?;
+        let directory =
+            std::fs::File::open(dir).with_context(|| format!("open {}", dir.display()))?;
+        let listener = UnixListener::bind(format!(
+            "/proc/self/fd/{}/{PAGE_SOCKET}",
+            directory.as_raw_fd()
+        ))
+        .with_context(|| format!("bind {}", socket.display()))?;
         drop(directory);
         listener.set_nonblocking(true)?;
         let service = Arc::new(Self {
@@ -115,14 +120,26 @@ impl Drop for PageService {
     }
 }
 
-static REFUSED: Mutex<std::collections::BTreeSet<u32>> = Mutex::new(std::collections::BTreeSet::new());
+static REFUSED: Mutex<std::collections::BTreeSet<u32>> =
+    Mutex::new(std::collections::BTreeSet::new());
 
 fn fail_every() -> Option<u64> {
     static EVERY: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    *EVERY.get_or_init(|| std::env::var("INKIBRA_CELL_PAGE_FAIL_EVERY").ok().and_then(|value| value.parse().ok()).filter(|every| *every > 0))
+    *EVERY.get_or_init(|| {
+        std::env::var("INKIBRA_CELL_PAGE_FAIL_EVERY")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|every| *every > 0)
+    })
 }
 
-fn serve(mut stream: UnixStream, vfs: &str, db: &Path, asked: &AtomicU64, faulted: &AtomicU64) -> Result<()> {
+fn serve(
+    mut stream: UnixStream,
+    vfs: &str,
+    db: &Path,
+    asked: &AtomicU64,
+    faulted: &AtomicU64,
+) -> Result<()> {
     let mut faulter = Faulter::open(vfs, db).map_err(|error| anyhow::anyhow!("{error}"))?;
     loop {
         let mut request = [0u8; 5];
@@ -141,11 +158,19 @@ fn serve(mut stream: UnixStream, vfs: &str, db: &Path, asked: &AtomicU64, faulte
         // A drill's aid: the first request this node gets for every Nth
         // page is refused, as when the bucket cannot be read
         // (`INKIBRA_CELL_PAGE_FAIL_EVERY`); asked for again, it is served.
-        let refused = fail_every().is_some_and(|every| u64::from(pgno) % every == 0 && REFUSED.lock().unwrap().insert(pgno));
-        let fault = if refused { Err(celld_ltx::error::Error::Other("refused for a drill".into())) } else { faulter.fault(pgno) };
+        let refused = fail_every().is_some_and(|every| {
+            u64::from(pgno) % every == 0 && REFUSED.lock().unwrap().insert(pgno)
+        });
+        let fault = if refused {
+            Err(celld_ltx::error::Error::Other("refused for a drill".into()))
+        } else {
+            faulter.fault(pgno)
+        };
         match fault {
             Ok(window) => {
-                if celld_ltx::paged_vfs::hydration(vfs).is_some_and(|hydration| hydration.hydrated > held) {
+                if celld_ltx::paged_vfs::hydration(vfs)
+                    .is_some_and(|hydration| hydration.hydrated > held)
+                {
                     faulted.fetch_add(1, Ordering::Relaxed);
                 }
                 response.push(0);
@@ -190,18 +215,34 @@ mod tests {
     #[test]
     fn a_page_asked_for_over_the_socket_is_present_when_the_answer_comes() {
         // A cell's directory with a long name, as an environment's cells have.
-        let dir = std::env::temp_dir().join(format!("page-service-{}-{}", std::process::id(), "x".repeat(120)));
+        let dir = std::env::temp_dir().join(format!(
+            "page-service-{}-{}",
+            std::process::id(),
+            "x".repeat(120)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let db = dir.join("db.sqlite");
         std::fs::File::create(&db).unwrap();
         let pages: Vec<Vec<u8>> = (0..40u8).map(|fill| vec![fill + 1; 4096]).collect();
         let name = format!("page-service-test-{}", std::process::id());
-        register_paged_vfs(&name, None, &db, Arc::new(Cut { pages: pages.clone() })).unwrap();
+        register_paged_vfs(
+            &name,
+            None,
+            &db,
+            Arc::new(Cut {
+                pages: pages.clone(),
+            }),
+        )
+        .unwrap();
         let service = PageService::start(&dir, &name, &db).unwrap();
 
         let directory = std::fs::File::open(&dir).unwrap();
-        let mut stream = UnixStream::connect(format!("/proc/self/fd/{}/{PAGE_SOCKET}", directory.as_raw_fd())).unwrap();
+        let mut stream = UnixStream::connect(format!(
+            "/proc/self/fd/{}/{PAGE_SOCKET}",
+            directory.as_raw_fd()
+        ))
+        .unwrap();
         let mut ask = |pgno: u32| {
             let mut request = vec![b'P'];
             request.extend_from_slice(&pgno.to_le_bytes());
@@ -210,7 +251,12 @@ mod tests {
             stream.read_exact(&mut header).unwrap();
             let mut bits = vec![0u8; u16::from_le_bytes([header[2], header[3]]) as usize];
             stream.read_exact(&mut bits).unwrap();
-            (header[0], header[1], u32::from_le_bytes([header[4], header[5], header[6], header[7]]), bits)
+            (
+                header[0],
+                header[1],
+                u32::from_le_bytes([header[4], header[5], header[6], header[7]]),
+                bits,
+            )
         };
         let (status, complete, first, bits) = ask(7);
         assert_eq!((status, complete, first), (0, 0, 1));
@@ -229,7 +275,10 @@ mod tests {
         // No page was fetched twice (the first may have come with the
         // service's own connection opening the file).
         let faulted = service.faulted.load(Ordering::Relaxed);
-        assert!((39..=40).contains(&faulted), "{faulted} faults for 40 pages");
+        assert!(
+            (39..=40).contains(&faulted),
+            "{faulted} faults for 40 pages"
+        );
         // A page that does not exist is an error, not a hang.
         assert_eq!(ask(0).0, 1);
         drop(stream);

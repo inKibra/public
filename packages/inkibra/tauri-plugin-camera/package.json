@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-camera",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "author": "You",
   "description": "Native camera capture and photo picking for Tauri iOS apps",
   "license": "MIT",

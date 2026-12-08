@@ -62,7 +62,6 @@ import {
   handleRootRedirect,
   type RootRedirect,
   type RouterModule,
-  shutdownRouterModules,
 } from '../router-modules';
 import {
   applyRouterRoutePolicy,
@@ -130,7 +129,6 @@ export type HostRouter = {
     request: Request,
     execution?: RequestExecutionContext,
   ) => Promise<Response>;
-  readonly shutdown: () => void;
 };
 
 type ConstructedBackend = {
@@ -346,7 +344,6 @@ export function createHostGraphRouter<TInfra>(
 
   return {
     fetch,
-    shutdown: () => shutdownRouterModules(moduleState),
   };
 }
 

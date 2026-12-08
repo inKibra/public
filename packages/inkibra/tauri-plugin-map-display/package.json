@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-map-display",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "author": "You",
   "description": "Interactive MapKit maps for Tauri iOS apps",
   "license": "MIT",

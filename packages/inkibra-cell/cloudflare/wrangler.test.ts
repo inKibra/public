@@ -147,46 +147,43 @@ test('what Cell does not read is refused, not ignored', () => {
   expect(() => fromWrangler(media, {})).toThrow('LiveVoiceSession');
 });
 
-test('Workers AI is the fleet’s catalog, given by the deployment', () => {
-  const account = { name: 'account', ai: { binding: 'AI' } };
-  expect(() => fromWrangler(account)).toThrow(
-    'AI is not bound from a wrangler file on Cell',
-  );
-  const catalog = { $binding: 'ai', providers: {} };
-  expect(fromWrangler(account, { bindings: { AI: catalog } }).bindings).toEqual(
-    { AI: catalog },
-  );
-  expect('AI' in fromWrangler(account, { unbound: ['AI'] }).bindings).toBe(
-    false,
+test('Workers AI and mail are the fleet’s: bound from the file by name, with no settings or credentials', () => {
+  const account = {
+    name: 'account',
+    ai: { binding: 'AI' },
+    send_email: [{ name: 'EMAIL' }],
+  };
+  expect(fromWrangler(account).bindings).toEqual({
+    AI: { $binding: 'ai' },
+    EMAIL: { $binding: 'send-email' },
+  });
+  expect(fromWrangler(account, { unbound: ['AI', 'EMAIL'] }).bindings).toEqual(
+    {},
   );
 });
 
-test('a send_email binding keeps the file’s restrictions over the provider the deployment gives', () => {
-  const read = fromWrangler(
-    {
-      name: 'mailer',
-      send_email: [
-        {
-          name: 'EMAIL',
-          allowed_sender_addresses: ['noreply@example.com'],
-          destination_address: 'ops@example.com',
-        },
-      ],
-    },
-    {
-      bindings: {
-        EMAIL: {
-          $binding: 'send-email',
-          provider: 'resend',
-          key: 'RESEND_KEY',
-        },
+test('a send_email binding keeps the file’s restrictions, with the fleet provider the deployment names', () => {
+  const file = {
+    name: 'mailer',
+    send_email: [
+      {
+        name: 'EMAIL',
+        allowed_sender_addresses: ['noreply@example.com'],
+        destination_address: 'ops@example.com',
       },
-    },
-  );
-  expect(read.bindings.EMAIL).toEqual({
+    ],
+  };
+  expect(fromWrangler(file).bindings.EMAIL).toEqual({
     $binding: 'send-email',
-    provider: 'resend',
-    key: 'RESEND_KEY',
+    allowed_sender_addresses: ['noreply@example.com'],
+    destination_address: 'ops@example.com',
+  });
+  const named = fromWrangler(file, {
+    bindings: { EMAIL: { $binding: 'send-email', provider: 'staging' } },
+  });
+  expect(named.bindings.EMAIL).toEqual({
+    $binding: 'send-email',
+    provider: 'staging',
     allowed_sender_addresses: ['noreply@example.com'],
     destination_address: 'ops@example.com',
   });

@@ -180,7 +180,9 @@ pub fn pressure_config_from_environment() -> anyhow::Result<celld_logic::pressur
 /// at startup (`env_vars`), so a value here is well formed.
 pub fn move_budget_bytes_from_environment() -> u64 {
     crate::move_budget::budget_bytes(
-        crate::env_vars::optional::<u64>("CELLD_MOVE_BUDGET_BYTES").ok().flatten(),
+        crate::env_vars::optional::<u64>("CELLD_MOVE_BUDGET_BYTES")
+            .ok()
+            .flatten(),
         total_memory_bytes(),
     )
 }

@@ -381,6 +381,43 @@ describe('custom domains', () => {
     ).rejects.toThrow(/own name/);
   });
 
+  test('an environment without its own name answers only at its domains, and can have it back', async () => {
+    const store = await fleet('domains-own-name');
+    const { addDomain, setOwnName } = await import('./environments');
+    // A Worker with no routes (wrangler's workers_dev: false): nothing outside the fleet reaches it.
+    const sandbox = await createEnvironment(store, FLEET, 'sandbox', 'work', {
+      ownName: false,
+    });
+    expect(sandbox.route.hostnames).toEqual([]);
+    expect(sandbox.route.ownName).toBe(false);
+    // One with routes answers at them alone.
+    await createEnvironment(store, FLEET, 'account', 'work', {
+      ownName: false,
+    });
+    expect(
+      (await addDomain(store, FLEET, 'account', 'work', 'work.example.com'))
+        .route.hostnames,
+    ).toEqual(['work.example.com']);
+    // An existing environment gives up its own name, keeping its domains, and takes it back.
+    await createEnvironment(store, FLEET, D, 'main');
+    await addDomain(store, FLEET, D, 'main', 'app.example.com');
+    const off = await setOwnName(store, FLEET, D, 'main', false);
+    expect(off.route.hostnames).toEqual(['app.example.com']);
+    expect(off.route.ownName).toBe(false);
+    const on = await setOwnName(store, FLEET, D, 'main', true);
+    expect(on.route.hostnames).toEqual([
+      'main--constructs.example.dev',
+      'app.example.com',
+    ]);
+    expect(on.route.ownName).toBeUndefined();
+    // The routing table says so for the nodes.
+    const routes = await readRoutes(store, FLEET);
+    expect(
+      routes?.routes.environments.find((e) => e.deployment === 'sandbox')
+        ?.hostnames,
+    ).toEqual([]);
+  });
+
   test("a wildcard answers for the names under it that a tenant makes up, and never takes an environment's own name", async () => {
     const store = await fleet('domains-wildcard');
     const { addDomain } = await import('./environments');

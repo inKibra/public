@@ -11,7 +11,12 @@ import type {
   SocketAddress,
   SocketOptions,
 } from '../../cell/sockets';
-import type { MailProvider, OutboundMail } from '../email';
+import {
+  bridgeMailProvider,
+  httpMailProvider,
+  type MailProvider,
+  type OutboundMail,
+} from '../email';
 import {
   EmailSendError,
   fromMime,
@@ -409,4 +414,100 @@ export function resendMailProvider(
       return { messageId: answer.id };
     },
   };
+}
+
+// ---- The fleet's providers ---------------------------------------------------
+
+/** Where a provider's credential is: a name, the node's value of it. */
+type SecretName = string;
+
+/**
+ * A mail provider as the fleet declares it (its capabilities' `mail`): the
+ * node sends with it, with the credentials it holds; an app's binding
+ * names the provider, never its settings.
+ */
+export type MailProviderConfig =
+  | { kind: 'bridge'; url: string; secret: SecretName }
+  | {
+      kind: 'ses';
+      region: string;
+      accessKeyId: SecretName;
+      secretAccessKey: SecretName;
+      sessionToken?: SecretName;
+      endpoint?: string;
+      configurationSet?: string;
+    }
+  | {
+      kind: 'smtp';
+      host: string;
+      port?: number;
+      security?: SmtpConfig['security'];
+      username?: SecretName;
+      password?: SecretName;
+      helo?: string;
+    }
+  | { kind: 'resend'; key: SecretName; baseUrl?: string }
+  | { kind: 'http'; url: string };
+
+/** The fleet's mail: its providers by name, and the one a binding that names none sends with. */
+export type MailSpec = {
+  providers: Readonly<Record<string, MailProviderConfig>>;
+  default?: string;
+};
+
+/** A provider from its configuration; `secret` answers the node's value of a name, read when a message is sent. */
+export function mailProvider(
+  config: MailProviderConfig,
+  secret: (name: SecretName) => string,
+  connect: Connect,
+  send: typeof fetch = fetch,
+): MailProvider {
+  switch (config.kind) {
+    case 'bridge':
+      return bridgeMailProvider(config.url, () => secret(config.secret));
+    case 'ses':
+      return sesMailProvider(
+        () => ({
+          region: config.region,
+          accessKeyId: secret(config.accessKeyId),
+          secretAccessKey: secret(config.secretAccessKey),
+          ...(config.sessionToken === undefined
+            ? {}
+            : { sessionToken: secret(config.sessionToken) }),
+          ...(config.endpoint === undefined
+            ? {}
+            : { endpoint: config.endpoint }),
+          ...(config.configurationSet === undefined
+            ? {}
+            : { configurationSet: config.configurationSet }),
+        }),
+        send,
+      );
+    case 'smtp':
+      return smtpMailProvider(
+        () => ({
+          host: config.host,
+          port: config.port ?? 587,
+          security: config.security ?? 'starttls',
+          ...(config.username === undefined
+            ? {}
+            : { username: secret(config.username) }),
+          ...(config.password === undefined
+            ? {}
+            : { password: secret(config.password) }),
+          ...(config.helo === undefined ? {} : { helo: config.helo }),
+        }),
+        connect,
+      );
+    case 'resend':
+      return resendMailProvider(
+        () => ({
+          key: secret(config.key),
+          ...(config.baseUrl === undefined ? {} : { baseUrl: config.baseUrl }),
+        }),
+        send,
+      );
+    case 'http':
+      return httpMailProvider(config.url);
+  }
 }

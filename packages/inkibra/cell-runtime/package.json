@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/cell-runtime",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "engines": {
     "bun": "v1.4.4"

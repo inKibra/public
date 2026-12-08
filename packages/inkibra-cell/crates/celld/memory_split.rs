@@ -84,7 +84,10 @@ pub fn limits(total: u64, floor: u64, reserve: u64) -> (u64, u64) {
 /// The memory the split cgroup may use: the smallest of the machine's memory
 /// and every finite `memory.max` from the cgroup up through its ancestors (an
 /// ancestor's limit binds all its descendants).
-pub fn memory_total(limits: impl IntoIterator<Item = Option<u64>>, machine: Option<u64>) -> Option<u64> {
+pub fn memory_total(
+    limits: impl IntoIterator<Item = Option<u64>>,
+    machine: Option<u64>,
+) -> Option<u64> {
     limits.into_iter().flatten().chain(machine).min()
 }
 
@@ -267,7 +270,10 @@ mod tests {
     fn the_smallest_limit_up_the_hierarchy_bounds_the_split() {
         const GB: u64 = 1024 * 1024 * 1024;
         // The service unlimited, its slice limited to 2 GB, an 8 GB machine.
-        assert_eq!(memory_total([None, Some(2 * GB)], Some(8 * GB)), Some(2 * GB));
+        assert_eq!(
+            memory_total([None, Some(2 * GB)], Some(8 * GB)),
+            Some(2 * GB)
+        );
         // No finite limit: the machine's memory.
         assert_eq!(memory_total([None, None], Some(8 * GB)), Some(8 * GB));
         // A limit above the machine's memory does not raise it.

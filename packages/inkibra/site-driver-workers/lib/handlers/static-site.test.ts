@@ -4,7 +4,7 @@ import {
   createRouterTestExecutionContext,
   createTestExecutionContext,
 } from './router-test-support';
-import { handleStaticSiteRequest } from './static-site';
+import { fetchStaticSiteSitemap, handleStaticSiteRequest } from './static-site';
 
 /**
  * Per-host fallthrough scenarios that Miniflare cannot exercise (its
@@ -20,6 +20,19 @@ const staticOrigin = Bun.serve({
   fetch(request) {
     const url = new URL(request.url);
     requestedStaticPaths.push(url.pathname);
+    if (url.pathname === '/index.md' || url.pathname === '/pricing.md') {
+      return new Response(`# markdown:${url.pathname}`, {
+        headers: { 'Content-Type': 'application/octet-stream' },
+      });
+    }
+    if (url.pathname === '/sitemap.xml') {
+      return new Response('<urlset>static</urlset>', {
+        headers: { 'Content-Type': 'application/xml' },
+      });
+    }
+    if (url.pathname.endsWith('.md')) {
+      return new Response('nope', { status: 404 });
+    }
     if (url.pathname === '/pages-404') {
       return new Response('pages:original-404', {
         status: 404,
@@ -85,6 +98,64 @@ function createConfig(): SiteDriverConfig {
   };
 }
 
+describe('staticSite pages for agents', () => {
+  test('Accept: text/markdown gets the page’s published Markdown copy', async () => {
+    for (const [path, file] of [
+      ['/', '/index.md'],
+      ['/pricing', '/pricing.md'],
+    ] as const) {
+      requestedStaticPaths.length = 0;
+      const response = await handleStaticSiteRequest(
+        new Request(`https://site.example${path}`, {
+          headers: { accept: 'text/markdown' },
+        }),
+        {},
+        createTestExecutionContext(),
+        createConfig(),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe(
+        'text/markdown; charset=utf-8',
+      );
+      expect(response.headers.get('vary')).toBe('Accept');
+      expect(response.headers.get('link')).toBe(
+        `<https://site.example${path}>; rel="canonical"`,
+      );
+      expect(await response.text()).toBe(`# markdown:${file}`);
+      expect(requestedStaticPaths).toEqual([file]);
+    }
+  });
+
+  test('a page without a Markdown copy, or a browser, gets the HTML', async () => {
+    const noCopy = await handleStaticSiteRequest(
+      new Request('https://site.example/technology', {
+        headers: { accept: 'text/markdown' },
+      }),
+      {},
+      createTestExecutionContext(),
+      createConfig(),
+    );
+    expect(await noCopy.text()).toBe('<html>pages:shell</html>');
+    const browser = await handleStaticSiteRequest(
+      new Request('https://site.example/', {
+        headers: { accept: 'text/html,*/*;q=0.8' },
+      }),
+      {},
+      createTestExecutionContext(),
+      createConfig(),
+    );
+    expect(await browser.text()).toBe('<html>pages:shell</html>');
+  });
+
+  test('fetchStaticSiteSitemap returns the site’s own sitemap', async () => {
+    const response = await fetchStaticSiteSitemap(
+      new Request('https://site.example/sitemap.xml'),
+      createConfig(),
+    );
+    expect(await response?.text()).toBe('<urlset>static</urlset>');
+  });
+});
+
 describe('staticSite manifest-gated fallthrough (per-host unit)', () => {
   test('SPA fallback mismatch with manifest lookup failure returns an uncacheable 404', async () => {
     requestedStaticPaths.length = 0;
@@ -105,10 +176,10 @@ describe('staticSite manifest-gated fallthrough (per-host unit)', () => {
     expect(requestedStaticPaths).toEqual(['/missing.js']);
   });
 
-  test('SPA fallback mismatch without a matching public route rule returns 404', async () => {
+  test('SPA fallback mismatch for an unclaimed asset path returns 404', async () => {
     requestedStaticPaths.length = 0;
     const response = await handleStaticSiteRequest(
-      new Request('https://spa-no-rule.example/spa-unclaimed', {
+      new Request('https://spa-no-rule.example/spa-unclaimed.js', {
         headers: { accept: '*/*' },
       }),
       {},
@@ -119,7 +190,26 @@ describe('staticSite manifest-gated fallthrough (per-host unit)', () => {
     expect(response.status).toBe(404);
     expect(response.headers.get('cache-control')).toBe('no-store');
     expect(await response.text()).toBe('Not Found');
-    expect(requestedStaticPaths).toEqual(['/spa-unclaimed']);
+    expect(requestedStaticPaths).toEqual(['/spa-unclaimed.js']);
+  });
+
+  test('an unclaimed page path asked for with Accept */* gets the static page, not a 404', async () => {
+    // curl, link unfurlers and agents send */*: tonetempo.com/ answered them
+    // 404 while browsers got the page.
+    for (const path of ['/', '/pricing', '/spa-unclaimed']) {
+      requestedStaticPaths.length = 0;
+      const response = await handleStaticSiteRequest(
+        new Request(`https://spa-no-rule.example${path}`, {
+          headers: { accept: '*/*' },
+        }),
+        {},
+        createTestExecutionContext(),
+        createConfig(),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('<html>pages:shell</html>');
+      expect(requestedStaticPaths).toEqual([path]);
+    }
   });
 
   test('SPA shell for a CLAIMED non-HTML request falls through to the router', async () => {

@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/denzel-bun",
-  "version": "1.0.11",
+  "version": "1.0.13",
   "license": "MIT",
   "description": "Bun-native HTTP server and context transport for @inkibra/router",
   "main": "index.ts",

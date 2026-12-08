@@ -137,6 +137,22 @@ It is written only by the CLI, with a conditional write on `generation`.
 - **The edge** needs one wildcard record for the routing domain and one
   rule sending every hostname to the nodes. Nothing changes per
   environment.
+- **A request's scheme is the edge's to say.** The node's entry point
+  speaks plain HTTP, so an app's request names `http:` unless the node is
+  told the proxy in front of it sets `X-Forwarded-Proto` on every request,
+  replacing a client's own (`INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO=1`).
+  Every fleet node is told so at boot: its app listener admits only the
+  fleet's own network, so a request from outside came through the fleet's
+  ingress (a Cloudflare Tunnel, or an operator's load balancer). An ingress
+  that passes a client's header through lets the client name its own
+  scheme. Then a Worker's `request.url` names
+  `https:` for a request made over TLS, as on Workers, which a Worker that
+  checks its request's origin relies on (GitSpace's MCP endpoint). The
+  node tells the app process with a header of its own (`x-cell-scheme`),
+  which the Worker never sees and a client cannot send. Only the scheme is
+  taken: the host stays the request's `Host`, since Cloudflare passes a
+  client's `X-Forwarded-Host` through
+  (`drills/request-scheme.ts`).
 
 A call between cells carries its environment and resolves within it. A
 `service()` call to another deployment resolves to that deployment's
@@ -580,7 +596,7 @@ the application in it) that carries those to and from a fleet:
 
 | Direction | On Cloudflare                                                                           | On the fleet                                                                                                              |
 | --------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Mail out  | the bridge sends with its own `send_email` binding and answers what Cloudflare answered | a Worker's `send_email` binding (`{ $binding: 'send-email', bridge: URL, secret: NAME }`) posts the message to the bridge |
+| Mail out  | the bridge sends with its own `send_email` binding and answers what Cloudflare answered | the node posts a Worker's message to the bridge: a mail provider of the fleet's (`{ kind: 'bridge', url, secret }`)       |
 | Mail in   | Email Routing hands a message to the bridge's `email()`                                 | the Worker's own `email()` handler runs on it; a rejection or a forward it decides is carried out by the bridge           |
 | Queues    | the bridge consumes a Queue (Email Sending's delivery events, or any other)             | the Worker's own `queue()` handler runs on each batch; each message is acknowledged or retried as it decided              |
 
@@ -592,9 +608,12 @@ handlers and its `env.EMAIL.send()` calls as they are.
   way carries an HMAC of its time, method, path and body under a secret
   both hold; one older than five minutes is refused.
 - **Setup.** `cell bridge init --fleet-url URL --out DIR [--queue NAME]`
-  makes that secret, seals it into the environment, and writes what
-  `wrangler deploy` needs (the bundle, the configuration, the secret for
-  `wrangler secret put`). Deploying the Worker and pointing Email Routing
+  makes that secret, seals it into the environment (which checks what the
+  bridge delivers in), and writes what `wrangler deploy` needs (the bundle,
+  the configuration, the secret for `wrangler secret put`). Mail out is the
+  fleet's: the bridge is one of its mail providers (`{ kind: 'bridge',
+  url, secret }`, `cell capabilities set`), and the node signs with the
+  secret it holds. Deploying the Worker and pointing Email Routing
   and Email Sending at it happen in the Cloudflare account, with its own
   credentials: the command prints those steps and does none of them.
 - **Cloudflare is optional.** A fleet without a bridge has no mail and no
@@ -747,20 +766,32 @@ being disposed.`) unless the callee `dup()`ed it; the target's disposer
 - Also known, not in the drill: `jurisdiction()` is the namespace itself;
   `aiGatewayLogId` and tracing spans are absent.
 
-**Mail out without the bridge** (`cloudflare/email.ts`, `mail/`;
-`bun test cloudflare/mail`; `bun drills/mail-record.ts`). The
-`send_email` binding checks a message as Cloudflare's Email Service does,
-in its order and with its words, then hands it to a provider:
+**Mail out** (`cloudflare/email.ts`, `mail/`; `bun test cloudflare/mail`;
+`bun drills/mail-record.ts`). The `send_email` binding checks a message as
+Cloudflare's Email Service does, in its order and with its words, then
+hands it to the node, which sends it with one of the fleet's mail
+providers (its capabilities: "The node's capabilities", below):
 
 ```jsonc
-{ "$binding": "send-email", "provider": "ses", "region": "us-east-1", "accessKeyId": "SES_KEY", "secretAccessKey": "SES_SECRET" }
-{ "$binding": "send-email", "provider": "smtp", "host": "smtp.example.com", "port": 587, "security": "starttls", "username": "SMTP_USER", "password": "SMTP_PASSWORD" }
-{ "$binding": "send-email", "provider": "resend", "key": "RESEND_KEY" }
+{ "$binding": "send-email" }                               // the fleet's default provider
+{ "$binding": "send-email", "provider": "bridge-staging" } // the fleet's provider of that name
 ```
 
-Credentials are env entries the binding names (the environment's
-secrets). The bridge (`bridge`, `secret`) and the plain HTTP provider
-(`url`) are unchanged.
+The binding carries the provider's name and Wrangler's restrictions,
+never its settings or credentials; one that does is refused. The fleet
+declares the providers, and the node holds their credentials:
+
+```jsonc
+"mail": {
+  "providers": {
+    "ses": { "kind": "ses", "region": "us-east-1", "accessKeyId": "SES_KEY", "secretAccessKey": "SES_SECRET" },
+    "smtp": { "kind": "smtp", "host": "smtp.example.com", "port": 587, "security": "starttls", "username": "SMTP_USER", "password": "SMTP_PASSWORD" },
+    "resend": { "kind": "resend", "key": "RESEND_KEY" },
+    "bridge-staging": { "kind": "bridge", "url": "https://cell-mail-bridge-staging.example.com", "secret": "MAIL_BRIDGE_STAGING" }
+  },
+  "default": "ses"
+}
+```
 
 - **Cloudflare's checks, recorded.** `drills/mail-record.ts` deploys
   `cell-conf-mail` with four bindings (none, `allowed_sender_addresses`,
@@ -790,8 +821,8 @@ X not allowed`), each recipient (`E_RECIPIENT_NOT_ALLOWED`), the limits
   through each, against stand-ins for SES's and Resend's APIs and a local
   SMTP server.
 - Not verified against SES or Resend themselves (no credentials yet), nor
-  STARTTLS against a real server. The provider's host must be among the
-  Worker's or the namespace's `outbound` hosts, as the bridge's is.
+  STARTTLS against a real server. The node reaches the provider: it need
+  not be among the Worker's `outbound` hosts.
 - Differences: the message id is the provider's (SES's, Resend's, the
   Message-ID an SMTP message carries), not Cloudflare's; a message without
   `text` or `html` is refused (`E_VALIDATION_ERROR`) where Cloudflare's
@@ -799,49 +830,36 @@ X not allowed`), each recipient (`E_RECIPIENT_NOT_ALLOWED`), the limits
 
 **AI** (`cloudflare/ai/`; `bun test cloudflare/ai`; `bun
 drills/ai-record.ts`). `env.AI` is Cloudflare's `Ai` binding over the
-fleet's catalog of providers:
+fleet's AI. An app binds it by name, as on Cloudflare (`{ "$binding":
+"ai" }`; Wrangler's `"ai": { "binding": "AI" }` is read from the file);
+the node runs the fleet's catalog of providers with the credentials it
+holds, and the binding reaches it through the node (`ai/node.ts`; a
+WebSocket run is a connection to the node, which holds the provider's
+socket and relays). A binding that carries providers or credentials is
+refused. The fleet's catalog (its capabilities' `ai`):
 
 ```jsonc
-{
-  "$binding": "ai",
+"ai": {
   "providers": {
-    "cloudflare": {
-      "kind": "cloudflare",
-      "accountId": "…",
-      "token": "CF_AI_TOKEN",
-    },
-    "aws": {
-      "kind": "aws",
-      "region": "us-east-1",
-      "accessKeyId": "AWS_AI_KEY",
-      "secretAccessKey": "AWS_AI_SECRET",
-    },
+    "cloudflare": { "kind": "cloudflare", "accountId": "…", "token": "CF_AI_TOKEN" },
+    "aws": { "kind": "aws", "region": "us-east-1", "accessKeyId": "AWS_AI_KEY", "secretAccessKey": "AWS_AI_SECRET" },
     "deepgram": { "kind": "deepgram", "key": "DEEPGRAM_KEY" },
     "exa": { "kind": "exa", "key": "EXA_KEY" },
-    "typesafe": { "kind": "typesafe", "key": "TYPESAFE_KEY" },
+    "typesafe": { "kind": "typesafe", "key": "TYPESAFE_KEY" }
   },
   "models": {
     "amazon.nova-lite-v1:0": { "provider": "aws", "task": "Text Generation" },
     "polly/generative": { "provider": "aws", "task": "Text-to-Speech" },
-    "transcribe/streaming": {
-      "provider": "aws",
-      "task": "Automatic Speech Recognition",
-    },
-    "@cf/deepgram/aura-2-en": {
-      "provider": "deepgram",
-      "task": "Text-to-Speech",
-      "model": "aura-2-en",
-    },
+    "transcribe/streaming": { "provider": "aws", "task": "Automatic Speech Recognition" },
+    "@cf/deepgram/aura-2-en": { "provider": "deepgram", "task": "Text-to-Speech", "model": "aura-2-en" }
   },
   "toMarkdown": "aws",
-  "websearch": "exa",
+  "websearch": "exa"
 }
 ```
 
-A Worker's wrangler `ai` binding is the deployment's to give
-(`fromWrangler`), as `send_email` is. Configuring the providers (their
-fields, credentials and permissions, alias rows, outbound hosts,
-verifying) is in [ai-providers.md](ai-providers.md).
+Configuring the providers (their fields, credentials and permissions,
+alias rows, verifying) is in [ai-providers.md](ai-providers.md).
 
 - **`run(model, inputs, options)`.** A model the catalog names runs on its
   provider, for its task; any other id goes to the Cloudflare provider if
@@ -883,11 +901,12 @@ verifying) is in [ai-providers.md](ai-providers.md).
   gateway, an unknown model, bad input, and a Nova-3 stream of recorded
   speech), writes `drills/fixtures/ai/cloudflare.json` and deletes the
   Worker. `ai/binding.test.ts` holds each provider, behind a stand-in for
-  its API, to those shapes: 21 tests.
-- **On a node** (`bun drills/ai-mail.ts`): a Worker whose `AI` is a
-  stand-in for Workers AI's REST API (replaying the recorded answers) and
-  whose `EMAIL` goes to an SMTP server on the machine, its credentials the
-  environment's secrets and the providers among its outbound hosts. From
+  its API, to those shapes, each call through the node's helper as an app
+  makes it: 23 tests.
+- **On a node** (`bun drills/ai-mail.ts`): a Worker that binds `AI` and
+  `EMAIL` by name, with no secret and no outbound host, on a fleet whose
+  capabilities are a stand-in for Workers AI's REST API (replaying the
+  recorded answers) and an SMTP server on the machine. From
   the Worker's handler and from a Durable Object: Aura-2 raw, Whisper, a
   Nova-3 WebSocket, `toMarkdown`, `websearch`, `models()`, an unknown
   model, a message with an attachment and a Bcc (in the envelope only,
@@ -897,9 +916,9 @@ verifying) is in [ai-providers.md](ai-providers.md).
   Gateway permissions), AWS (Bedrock, Polly, Transcribe, Textract),
   Deepgram, Exa and TypeSafe. TypeSafe's own envelope is taken to be the
   System One result Workers AI wraps.
-- **Decisions and differences.** A provider's host must be among the
-  `outbound` hosts of the Worker or namespace that calls it, as the mail
-  bridge's is (on Cloudflare the binding needs none). `gateway()`,
+- **Decisions and differences.** The node reaches the providers, as
+  Cloudflare does: they need not be among a Worker's `outbound` hosts.
+  `gateway()`,
   `aiSearch()` and `autorag()` are refused with a message that says so.
   A native provider's answers have Workers AI's shape, not its values
   (token counts, ids, a decision's probabilities are the provider's own).
@@ -907,6 +926,45 @@ verifying) is in [ai-providers.md](ai-providers.md).
   Textract reads single-page PDFs and images synchronously; a
   multi-page PDF needs its asynchronous API (not built) and is a
   conversion `error`. `queueRequest` (batch) is not provided.
+
+**The node's capabilities** (`cloudflare/capabilities/`, `cli/capabilities.ts`;
+`bun test cloudflare`). Credentials belong to the node, never to an app.
+What Cloudflare provides a Worker with credentials of its own (Workers AI,
+Email Service), a fleet provides the same way: it declares its
+capabilities once, and an app binds them by name.
+
+```jsonc
+// cell capabilities set --fleet F --file capabilities.json --secrets values.json --store URL
+{
+  "ai": { "providers": { "cloudflare": { "kind": "cloudflare", "accountId": "…", "token": "CF_AI_TOKEN" } } },
+  "mail": { "providers": { "ses": { "kind": "ses", "region": "us-east-1", "accessKeyId": "SES_KEY", "secretAccessKey": "SES_SECRET" } } }
+}
+```
+
+- **The credentials are the nodes'.** A provider names each credential;
+  `cell capabilities set` seals each value to the fleet's key, bound to the
+  fleet (`$capabilities`, the fleet's name, its name), into
+  `routing/<fleet>/capabilities.json`, beside the routing table. A value
+  must be given for every name, or the document is refused; `capabilities
+  show` lists the names, never a value. inKibra's fleets declare theirs in
+  their stack (deployments/01-inkibra-cell: `ai`, and each tier's mail
+  bridge as `bridge-<tier>`).
+- **The node runs them.** Its capabilities helper
+  (`cloudflare/capabilities/helper.ts`), one process per node, started with
+  the first request and gone when idle, is given the document with each
+  credential opened, on its stdin (in no file and no environment), and
+  started again when the document changes (read at most every 15 s). An
+  app's `ai` and `send_email` bindings reach it through the node
+  (`nodeFetch('ai' | 'mail')`, and for a WebSocket run a connection the
+  node makes, from a cell or an app process alike).
+- **An app holds none of it.** Its bindings carry names only, its
+  environment no credential of a capability, and its `outbound` hosts
+  need not name a provider. A binding that carries a provider's settings
+  or keys is refused, with where they belong (`cloudflare/bindings.test.ts`).
+- **Object stores** keep theirs as #1599 made them: a store's keys are
+  secrets of the environment that only the node reads (no process is
+  given them), and a `gs://` store is reached with the node's own
+  identity, with no keys at all.
 
 **Images** (`images/`, `cloudflare/images.ts`; `bun images/drill.ts`).
 Cloudflare's Images binding is part of the node: `{ $binding: 'images' }`
@@ -2435,14 +2493,12 @@ are read as they are loaded (`executor/ws-imports.ts`), and each
 The `ws` package itself, bundled by its file (`ws/wrapper.mjs`), works
 too, over `node:https`.
 
-**A bucket by Bun's S3 client.** `{ $binding: 's3', objectStore: 'name' }`
-(or the settings inline, as `r2` takes them) gives an app process Bun's
-`S3Client` for the bucket: streams, multipart, presigned URLs. It signs
-with the store's credentials and goes out through the node's proxy, so
-the endpoint must be among the Worker's `outbound` hosts. In a cell the
-binding refuses, with the reason: a cell's requests to a bucket are its
-outputs, and the `r2` binding sends them through the gated `fetch`. Both
-bindings may name one bucket.
+**A bucket is the node's.** An app reaches a bucket through a declared
+store (`objectStore()`, bound as `{ $binding: 'r2', objectStore: 'name' }`):
+the node holds its keys and does each operation. A binding that gives a
+bucket's settings and keys inline, and Bun's own `S3Client` (`$binding:
+'s3'`, which signs with the keys in the process), are refused, with the
+reason: no process holds a store's credentials.
 
 What does not work:
 

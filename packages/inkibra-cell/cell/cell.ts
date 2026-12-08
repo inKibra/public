@@ -495,6 +495,8 @@ export const SELF_CALLER = 'self';
 export const CALLER_HEADER = 'x-cell-caller';
 /** On a request from a service or a cell: the URL the caller named (the node sets it, and removes it from anything outside). */
 export const URL_HEADER = 'x-cell-url';
+/** On a request the internet made over TLS: `https` (the node sets it, from the proxy in front of it, and removes a client's own). */
+export const SCHEME_HEADER = 'x-cell-scheme';
 
 /** A cell's request to its own deployment's app process, in its environment. An output: it waits at the gate. */
 export function appFetch(request: Request): Promise<Response> {
@@ -894,7 +896,7 @@ export type ObjectStore = {
   readonly settings: ObjectStoreSettings;
   /** The bucket, inside a cell whose namespace grants it. */
   client(): ObjectStoreClient;
-  /** Its endpoint, bucket and credentials as this process was given them (for a client of its own: Bun's S3). */
+  /** Its endpoint, bucket and region as this process was given them (never its credentials: the node's). */
   resolved(): ResolvedObjectStore;
 };
 /**
@@ -903,8 +905,7 @@ export type ObjectStore = {
  * with an access key), or, with `endpoint: 'gs://'`, a Cloud Storage bucket
  * the node reaches with its own identity (no keys). Its credentials stay on
  * the node: cells and the app use it through the node (`client()`, the R2
- * binding). `exposeCredentials` also gives them to the processes granted
- * it, for code that signs for itself (`resolved()`, the `s3` binding).
+ * binding), and no process is ever given them.
  */
 export type ObjectStoreSettings = {
   endpoint: string | Config<string>;
@@ -912,8 +913,6 @@ export type ObjectStoreSettings = {
   region?: string;
   accessKeyId?: SecretRef | Config<string>;
   secretAccessKey?: SecretRef | Config<string>;
-  /** The keys also reach the processes granted the store. Off by default. */
-  exposeCredentials?: boolean;
 };
 export function objectStore(
   name: string,

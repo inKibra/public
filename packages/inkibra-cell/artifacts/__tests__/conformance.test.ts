@@ -1124,6 +1124,44 @@ describe('limits', () => {
       ).code,
     ).toBe(0);
   }, 300_000);
+
+  // Past the app process's own former request limit (Bun's 128 MiB default),
+  // where a push was once cut off with a 502 and no refusal to split by.
+  // Not asserted of Cloudflare: its edge has a request limit of its own
+  // (100 MB on most plans), which a push this size may meet before Artifacts.
+  test.skipIf(isCloudflare)(
+    'a push over 128 MiB is refused in the same words',
+    async () => {
+      const repo = name('limit-large');
+      const created = await value<Created>('create', [repo]);
+      const dir = mkdtempSync(join(work, 'bigger-'));
+      await git(['init', '-q', '-b', 'main', dir]);
+      const id = ['-c', 'user.name=T', '-c', 'user.email=t@e'];
+      for (let i = 0; i < 6; i++) {
+        await Bun.$`head -c 25000000 /dev/urandom > ${join(dir, `b${i}.bin`)}`.quiet();
+        await git(['add', '.'], dir);
+        await git([...id, 'commit', '-qm', `b${i}`], dir);
+      }
+      // git's default postBuffer: a push this size goes chunked, as an import's does.
+      const big = await git(
+        [...bearer(created.token), 'push', created.remote, 'main'],
+        dir,
+      );
+      expect(big.code).not.toBe(0);
+      expect(big.stderr).toMatch(
+        /remote: error: artifacts_git_receive_pack_request_too_large: this push sent [\d,]+ bytes \(14\d\.\d MiB\); the per-push limit is 67,108,864 bytes \(64\.0 MiB\)\./,
+      );
+      expect(big.stderr).toMatch(
+        /! \[remote rejected\] main -> main \(artifacts_git_receive_pack_request_too_large: push is 14\d\.\d MiB, limit is 64\.0 MiB\)/,
+      );
+      // Nothing of it landed.
+      expect(
+        (await git([...bearer(created.token), 'ls-remote', created.remote]))
+          .stdout,
+      ).toBe('');
+    },
+    300_000,
+  );
 });
 
 describe('import', () => {

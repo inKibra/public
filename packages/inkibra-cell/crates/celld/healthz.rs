@@ -67,7 +67,9 @@ pub async fn check(node_authority: bool, draining: bool) -> (bool, serde_json::V
     let event_loop = lag_ms <= MAX_TICK_LAG_MS;
     let disk = disk_writable().await;
     let executors = crate::bun_engine::engine().map(|engine| engine.executor_health());
-    let executors_ok = executors.as_ref().is_none_or(|(_, failures, _)| *failures < MAX_SPAWN_FAILURES);
+    let executors_ok = executors
+        .as_ref()
+        .is_none_or(|(_, failures, _)| *failures < MAX_SPAWN_FAILURES);
     let healthy = event_loop && disk.is_ok() && executors_ok;
     let body = json!({
         "ok": healthy,

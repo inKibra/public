@@ -121,7 +121,8 @@ export async function initBridge(options: BridgeInit) {
         : [
             `Queues: create ${options.queue} and subscribe it to the domain's email sending events.`,
           ]),
-      `In the Worker on Cell: worker(module, { bridge: { secret: '${secretName}' }, secrets: ['${secretName}'], bindings: { EMAIL: { $binding: 'send-email', bridge: 'https://${name}.<account>.workers.dev', secret: '${secretName}' } } })`,
+      `Mail out is the fleet's: cell capabilities set --fleet ${options.fleet} with mail.providers.<name> = { kind: 'bridge', url: 'https://${name}.<account>.workers.dev', secret: '${secretName}' } and the value from bridge-secret (the nodes hold it)`,
+      `In the Worker on Cell: worker(module, { bridge: { secret: '${secretName}' }, secrets: ['${secretName}'], bindings: { EMAIL: { $binding: 'send-email', provider: '<name>' } } })   (the secret checks what the bridge delivers in)`,
     ],
   };
 }

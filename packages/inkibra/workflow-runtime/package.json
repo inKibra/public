@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/workflow-runtime",
-  "version": "2.6.5",
+  "version": "2.6.6",
   "type": "module",
   "engines": {
     "bun": "v1.4.4"

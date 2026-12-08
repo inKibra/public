@@ -12,16 +12,18 @@
 //! logged with its TXID so a restore can check it afterwards.
 
 use crate::http::{self, WireRequest};
-/// The protocol's shared types (`protocol.rs` defines them).
-pub use crate::protocol::{CellRef, Chain, ErrorCode, WireError};
-use crate::protocol::{FetchOutcome, HostEnvelope, HostMessage, ProcessEnvelope, ProcessMessage, True, ValueOutcome};
+use crate::manifest::{Caller, Manifest, Secrets};
 use crate::now_us;
 use crate::ns::View;
+use crate::policy::{MemoryStep, Policy, ProcMeter, Throttle};
+/// The protocol's shared types (`protocol.rs` defines them).
+pub use crate::protocol::{CellRef, Chain, ErrorCode, WireError};
+use crate::protocol::{
+    FetchOutcome, HostEnvelope, HostMessage, ProcessEnvelope, ProcessMessage, True, ValueOutcome,
+};
 use crate::replicator::Replicator;
 use crate::sandbox::{self, Spec};
 use crate::sink::query_id;
-use crate::manifest::{Caller, Manifest, Secrets};
-use crate::policy::{MemoryStep, Policy, ProcMeter, Throttle};
 use crate::template::{self, Template};
 use anyhow::{anyhow, bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -164,7 +166,15 @@ pub struct Stamp {
 /// deployment's environments it reaches is the caller's environment's to
 /// say, not the caller's code's.
 pub trait LocalServices: Send + Sync {
-    fn call<'a>(&'a self, from: &'a str, deployment: &'a str, target: CellRef, method: String, args: Value, chain: Chain) -> BoxFuture<'a, Result<Invoked, WireError>>;
+    fn call<'a>(
+        &'a self,
+        from: &'a str,
+        deployment: &'a str,
+        target: CellRef,
+        method: String,
+        args: Value,
+        chain: Chain,
+    ) -> BoxFuture<'a, Result<Invoked, WireError>>;
     #[allow(clippy::type_complexity)]
     fn fetch<'a>(
         &'a self,
@@ -190,7 +200,9 @@ pub trait LocalServices: Send + Sync {
     ) -> BoxFuture<'a, Result<(u16, Vec<(String, String)>, BodyStream), WireError>> {
         Box::pin(async move {
             let body = body.whole().await?;
-            let (status, headers, body) = self.fetch(from, deployment, method, path, headers, body).await?;
+            let (status, headers, body) = self
+                .fetch(from, deployment, method, path, headers, body)
+                .await?;
             let (sender, whole) = tokio::sync::mpsc::channel(1);
             let _ = sender.try_send(Ok(body));
             Ok((status, headers, whole))
@@ -220,7 +232,9 @@ impl RequestBody {
             RequestBody::Streaming(mut parts) => {
                 let mut whole = Vec::new();
                 while let Some(part) = parts.recv().await {
-                    whole.extend_from_slice(&part.map_err(|why| WireError::new(ErrorCode::Application, format!("request body: {why}")))?);
+                    whole.extend_from_slice(&part.map_err(|why| {
+                        WireError::new(ErrorCode::Application, format!("request body: {why}"))
+                    })?);
                 }
                 Ok(whole.into())
             }
@@ -236,7 +250,11 @@ pub trait SocketSink: Send + Sync {
     /// What names this host's app process as a holder, if it can hold sockets.
     fn holder(&self, key_prefix: &str) -> Option<String>;
     /// Delivers a cell's frame to the socket's holder.
-    fn send<'a>(&'a self, socket: &'a str, frame: crate::protocol::SocketFrame) -> BoxFuture<'a, Result<(), WireError>>;
+    fn send<'a>(
+        &'a self,
+        socket: &'a str,
+        frame: crate::protocol::SocketFrame,
+    ) -> BoxFuture<'a, Result<(), WireError>>;
     /// How many sockets this host's app process holds now.
     fn open(&self, key_prefix: &str, count: u64);
     /// A frame of `cell`'s could not be given to `socket`'s holder (its
@@ -273,7 +291,23 @@ pub trait NodeServices: Send + Sync {
         _headers: Vec<(String, String)>,
         _body: bytes::Bytes,
     ) -> BoxFuture<'a, Result<(u16, Vec<(String, String)>, bytes::Bytes), WireError>> {
-        Box::pin(async { Err(WireError::new(ErrorCode::Capability, "this node keeps no object stores")) })
+        Box::pin(async {
+            Err(WireError::new(
+                ErrorCode::Capability,
+                "this node keeps no object stores",
+            ))
+        })
+    }
+    /// A connection to one of the node's services (`ai`: a WebSocket run
+    /// of the fleet's AI), which the host carries for the process as it
+    /// carries a socket (`connect()` with `node`). None by default.
+    fn connect<'a>(&'a self, service: &'a str) -> BoxFuture<'a, Result<Carried, WireError>> {
+        Box::pin(async move {
+            Err(WireError::new(
+                ErrorCode::Capability,
+                format!("this node provides no connection to {service}"),
+            ))
+        })
     }
     /// `request`, its response's body as it arrives (a large static asset).
     /// By default the whole body, as one part.
@@ -287,13 +321,20 @@ pub trait NodeServices: Send + Sync {
         body: bytes::Bytes,
     ) -> BoxFuture<'a, Result<(u16, Vec<(String, String)>, BodyStream), WireError>> {
         Box::pin(async move {
-            let (status, headers, body) = self.request(service, method, path, headers, body).await?;
+            let (status, headers, body) =
+                self.request(service, method, path, headers, body).await?;
             let (sender, whole) = tokio::sync::mpsc::channel(1);
             let _ = sender.try_send(Ok(body));
             Ok((status, headers, whole))
         })
     }
 }
+
+/// A connection the host carries for a process: TCP to a peer or to its
+/// container, or a node service's socket.
+pub trait CarriedStream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin> CarriedStream for T {}
+pub type Carried = Box<dyn CarriedStream>;
 
 /// A response body read as it arrives, into a `BodyStream` (its reader
 /// going away stops the reading).
@@ -322,7 +363,10 @@ pub fn incoming_parts(mut incoming: hyper::body::Incoming, what: String) -> Body
 
 /// `parts`, ended with an error when `ended` finishes first (the
 /// container behind it exited).
-fn parts_until(mut parts: BodyStream, ended: impl std::future::Future<Output = String> + Send + 'static) -> BodyStream {
+fn parts_until(
+    mut parts: BodyStream,
+    ended: impl std::future::Future<Output = String> + Send + 'static,
+) -> BodyStream {
     let (sender, out) = tokio::sync::mpsc::channel(16);
     tokio::spawn(async move {
         tokio::pin!(ended);
@@ -352,7 +396,10 @@ async fn send_body(ex: &Executor, id: u64, mut body: BodyStream) {
     while let Some(part) = body.recv().await {
         match part {
             Ok(data) if data.is_empty() => {}
-            Ok(data) => ex.send(HostMessage::FetchChunk { id, data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &data) }),
+            Ok(data) => ex.send(HostMessage::FetchChunk {
+                id,
+                data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &data),
+            }),
             Err(why) => {
                 error = Some(why);
                 break;
@@ -516,12 +563,18 @@ impl Proc {
 
     /// A message about the whole process (no slot).
     fn send_all(&self, message: HostMessage) {
-        self.send(HostEnvelope { slot: None, message });
+        self.send(HostEnvelope {
+            slot: None,
+            message,
+        });
     }
 
     /// A message about the cell in `slot`.
     fn send_slot(&self, slot: u64, message: HostMessage) {
-        self.send(HostEnvelope { slot: Some(slot), message });
+        self.send(HostEnvelope {
+            slot: Some(slot),
+            message,
+        });
     }
 
     async fn lifecycle(&self, expected: &str, within: Duration) -> Result<Value> {
@@ -560,7 +613,11 @@ impl Proc {
 
     /// Takes one of the process's free view slots for a cell.
     fn reserve_slot(&self) -> Result<usize> {
-        self.free.lock().unwrap().pop().context("the executor process is full")
+        self.free
+            .lock()
+            .unwrap()
+            .pop()
+            .context("the executor process is full")
     }
 
     pub fn cells(&self) -> usize {
@@ -654,17 +711,27 @@ pub fn told() -> Vec<(String, String)> {
     // (And where the operator routes URLs, `INKIBRA_CELL_OUTBOUND_REWRITE`:
     // a `fetch` is told its route when the node admits it; a WebSocket is
     // the cell's own connection, so the cell finds its route itself.)
-    [("INKIBRA_CELL_FETCH", "CELL_FETCH"), ("INKIBRA_CELL_OUTBOUND_REWRITE", "CELL_OUTBOUND_REWRITE")]
-        .into_iter()
-        .filter_map(|(node, cell)| std::env::var(node).ok().map(|value| (cell.to_string(), value)))
-        .collect()
+    [
+        ("INKIBRA_CELL_FETCH", "CELL_FETCH"),
+        ("INKIBRA_CELL_OUTBOUND_REWRITE", "CELL_OUTBOUND_REWRITE"),
+    ]
+    .into_iter()
+    .filter_map(|(node, cell)| {
+        std::env::var(node)
+            .ok()
+            .map(|value| (cell.to_string(), value))
+    })
+    .collect()
 }
-
 
 pub fn authorities() -> Option<(PathBuf, String, (String, String))> {
     let file = PathBuf::from(std::env::var_os("INKIBRA_CELL_CA_FILE")?);
     let inside = "/etc/cell/authorities.pem".to_string();
-    Some((file, inside.clone(), ("NODE_EXTRA_CA_CERTS".to_string(), inside)))
+    Some((
+        file,
+        inside.clone(),
+        ("NODE_EXTRA_CA_CERTS".to_string(), inside),
+    ))
 }
 
 impl Drop for SocketSlot {
@@ -825,7 +892,11 @@ impl Cell {
     /// The activation only moves the cell to the head: it gets a process of
     /// its own, and as long as a catch-up may take.
     fn catching_up(&self) -> bool {
-        self.storage.lock().unwrap().as_ref().is_some_and(|s| s.mode == crate::protocol::StorageMode::CatchUp)
+        self.storage
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|s| s.mode == crate::protocol::StorageMode::CatchUp)
     }
 
     /// Waits for the handlers running now, if any, to finish; the caller
@@ -863,7 +934,10 @@ struct State {
 
 /// Bun's inspector, listening where the node can reach it (`Config::inspect`).
 fn inspector() -> (String, String) {
-    ("BUN_INSPECT".into(), "ws+unix:///run/cell/inspect.sock".into())
+    (
+        "BUN_INSPECT".into(),
+        "ws+unix:///run/cell/inspect.sock".into(),
+    )
 }
 
 pub struct Host {
@@ -1028,7 +1102,10 @@ impl Host {
         let mut delivered = false;
         for app in apps.iter() {
             if let Some(ex) = app.executor.upgrade().filter(|ex| ex.is_live()) {
-                ex.proc.send_all(HostMessage::WsOut { socket: socket.to_string(), frame: frame.clone() });
+                ex.proc.send_all(HostMessage::WsOut {
+                    socket: socket.to_string(),
+                    frame: frame.clone(),
+                });
                 delivered = true;
             }
         }
@@ -1107,7 +1184,10 @@ impl Host {
         match class {
             None => Caller::App,
             Some(class) => {
-                let namespace = self.manifest.get().and_then(|m| m.namespace_of(&class).map(str::to_string));
+                let namespace = self
+                    .manifest
+                    .get()
+                    .and_then(|m| m.namespace_of(&class).map(str::to_string));
                 Caller::Cell { class, namespace }
             }
         }
@@ -1121,35 +1201,65 @@ impl Host {
         if let Some(pool) = self.db_pools.lock().unwrap().get(name) {
             return Ok(pool.clone());
         }
-        let manifest = self
-            .manifest
-            .get()
-            .ok_or_else(|| WireError::new(ErrorCode::Capability, "databases need a release manifest"))?;
-        let entry = manifest
-            .databases
-            .get(name)
-            .ok_or_else(|| WireError::new(ErrorCode::Capability, format!("no database {name} is declared")))?;
+        let manifest = self.manifest.get().ok_or_else(|| {
+            WireError::new(ErrorCode::Capability, "databases need a release manifest")
+        })?;
+        let entry = manifest.databases.get(name).ok_or_else(|| {
+            WireError::new(
+                ErrorCode::Capability,
+                format!("no database {name} is declared"),
+            )
+        })?;
         let url = self.secrets().resolve(&entry.url)?;
         let pool = Arc::new(
-            crate::dbproxy::Pool::new(name, entry, &url).map_err(|e| WireError::new(ErrorCode::Capability, format!("{e:#}")))?,
+            crate::dbproxy::Pool::new(name, entry, &url)
+                .map_err(|e| WireError::new(ErrorCode::Capability, format!("{e:#}")))?,
         );
-        Ok(self
+        let kept = self
             .db_pools
             .lock()
             .unwrap()
             .entry(name.to_string())
-            .or_insert(pool)
-            .clone())
+            .or_insert_with(|| pool.clone())
+            .clone();
+        // The pool made here is the one kept: its idle connections close on
+        // a timer, not only when it is next used, until the pool is gone.
+        if Arc::ptr_eq(&kept, &pool) {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                let weak = Arc::downgrade(&pool);
+                runtime.spawn(async move {
+                    let mut every = tokio::time::interval(crate::dbproxy::SWEEP_EVERY);
+                    loop {
+                        every.tick().await;
+                        let Some(pool) = weak.upgrade() else { break };
+                        pool.sweep();
+                    }
+                });
+            }
+        }
+        Ok(kept)
     }
 
     pub fn db_stats(&self) -> Value {
-        Value::Array(self.db_pools.lock().unwrap().values().map(|p| p.stats()).collect())
+        Value::Array(
+            self.db_pools
+                .lock()
+                .unwrap()
+                .values()
+                .map(|p| p.stats())
+                .collect(),
+        )
     }
 
     /// A database session opened for `ex`: fencing `ex` notifies it.
     pub fn db_session_opened(&self, ex: &Executor) -> Arc<tokio::sync::Notify> {
         let notify = Arc::new(tokio::sync::Notify::new());
-        self.db_sessions.lock().unwrap().entry(ex.eid).or_default().push(notify.clone());
+        self.db_sessions
+            .lock()
+            .unwrap()
+            .entry(ex.eid)
+            .or_default()
+            .push(notify.clone());
         notify
     }
 
@@ -1174,18 +1284,33 @@ impl Host {
         self.ticket_waiters.lock().unwrap().remove(&id);
         match answer {
             Ok(Ok(ticket)) => Ok(ticket),
-            _ => Err(WireError::new(ErrorCode::Fenced, "the executor did not name its write position")),
+            _ => Err(WireError::new(
+                ErrorCode::Fenced,
+                "the executor did not name its write position",
+            )),
         }
     }
 
     /// The output gate, for a session's outputs (`gate`).
-    pub async fn gate_output(&self, ex: &Executor, channel: &'static str, ticket: &Value) -> Result<u64, WireError> {
+    pub async fn gate_output(
+        &self,
+        ex: &Executor,
+        channel: &'static str,
+        ticket: &Value,
+    ) -> Result<u64, WireError> {
         self.gate(ex, channel, ticket).await
     }
 
     /// The release decision, for a session's outputs (`decide`).
-    pub fn decide_output(&self, ex: &Executor, kind: &'static str, txid: u64, requested_us: f64) -> Result<(), WireError> {
-        self.decide(ex, kind, txid, Vec::new(), requested_us).map(|_| ())
+    pub fn decide_output(
+        &self,
+        ex: &Executor,
+        kind: &'static str,
+        txid: u64,
+        requested_us: f64,
+    ) -> Result<(), WireError> {
+        self.decide(ex, kind, txid, Vec::new(), requested_us)
+            .map(|_| ())
     }
 
     // ---- live values (spike 11) -----------------------------------------------
@@ -1227,20 +1352,37 @@ impl Host {
         }
         if let Some(address) = address {
             let (host, port) = crate::manifest::split_address(address);
-            let allowed = environment["effectsAllow"]
-                .as_array()
-                .is_some_and(|hosts| hosts.iter().filter_map(Value::as_str).any(|p| crate::manifest::host_matches(p, &host, port)));
+            let allowed = environment["effectsAllow"].as_array().is_some_and(|hosts| {
+                hosts
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|p| crate::manifest::host_matches(p, &host, port))
+            });
             if allowed {
                 return Ok(());
             }
         }
-        Err(WireError::new(ErrorCode::Capability, format!("{what}: effects are off in this environment")))
+        Err(WireError::new(
+            ErrorCode::Capability,
+            format!("{what}: effects are off in this environment"),
+        ))
     }
 
     /// May the app process send to `address`: the release's `outbound`
     /// for its handlers, and the environment's effects switch. `Ok(named)`
     /// as `Manifest::check_outbound` gives it. A host run without a
     /// manifest (a harness) holds its app to nothing.
+    /// A connection to one of the node's services (`NodeServices::connect`).
+    pub async fn connect_node(&self, service: &str) -> Result<Carried, WireError> {
+        let node = self.node_services.get().ok_or_else(|| {
+            WireError::new(
+                ErrorCode::Capability,
+                format!("connect: this process reaches no service of the node ({service})"),
+            )
+        })?;
+        node.connect(service).await
+    }
+
     pub fn check_app_outbound(&self, address: &str) -> Result<bool, WireError> {
         let named = match self.manifest.get() {
             Some(manifest) => manifest.check_app_outbound(address)?,
@@ -1253,11 +1395,20 @@ impl Host {
     /// Spike 12: whether the environment is paused (live `environment.paused`):
     /// its cells' alarms are held until it resumes.
     pub fn paused(&self) -> bool {
-        self.live.lock().unwrap().as_ref().is_some_and(|l| l["environment"]["paused"] == json!(true))
+        self.live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|l| l["environment"]["paused"] == json!(true))
     }
 
     pub fn live_version(&self) -> u64 {
-        self.live.lock().unwrap().as_ref().and_then(|l| l["version"].as_u64()).unwrap_or(0)
+        self.live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|l| l["version"].as_u64())
+            .unwrap_or(0)
     }
 
     /// A namespace's limits: the manifest's, with the live overrides over them.
@@ -1269,7 +1420,12 @@ impl Host {
         let Some(namespace) = manifest.namespace_of(class) else {
             return limits;
         };
-        let overrides = self.live.lock().unwrap().as_ref().map(|l| l["namespaces"][namespace]["limits"].clone());
+        let overrides = self
+            .live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|l| l["namespaces"][namespace]["limits"].clone());
         if let Some(o) = overrides {
             if let Some(v) = o["inFlight"].as_u64() {
                 limits.in_flight = Some(v as usize);
@@ -1314,7 +1470,10 @@ impl Host {
     /// `cellsPerProcess` (at most the node's slots per process).
     fn room_for(&self, proc: &Proc, class: &str) -> bool {
         let limits = self.limits_for(class);
-        proc.has_room(&self.policy_for(Some(class))) && limits.cells_per_process.is_none_or(|cap| proc.cells() < cap)
+        proc.has_room(&self.policy_for(Some(class)))
+            && limits
+                .cells_per_process
+                .is_none_or(|cap| proc.cells() < cap)
     }
 
     /// Spike 11: the class of the cell `ex` runs (none for an app process).
@@ -1350,22 +1509,29 @@ impl Host {
     /// Spike 13: live processes, holding cells and warm (`/healthz`).
     pub fn live_processes(&self) -> usize {
         let state = self.state.lock().unwrap();
-        state.assigned.iter().chain(state.pool.iter()).filter(|p| p.is_live()).count()
+        state
+            .assigned
+            .iter()
+            .chain(state.pool.iter())
+            .filter(|p| p.is_live())
+            .count()
     }
 
     async fn spawn_executor_once(self: &Arc<Self>) -> Result<Arc<Proc>> {
         self.ensure_policy();
         if self.cfg.template {
             match self.ready_template().await {
-                Some(template) => match self.spawn_forked(&template).await {
-                    Ok(ex) => return Ok(ex),
-                    Err(error) => {
-                        eprintln!("  template: fork failed, starting an executor of its own: {error:#}");
-                        if !template.is_live() {
-                            *self.template.lock().await = None;
+                Some(template) => {
+                    match self.spawn_forked(&template).await {
+                        Ok(ex) => return Ok(ex),
+                        Err(error) => {
+                            eprintln!("  template: fork failed, starting an executor of its own: {error:#}");
+                            if !template.is_live() {
+                                *self.template.lock().await = None;
+                            }
                         }
                     }
-                },
+                }
                 None => self.start_template(),
             }
         }
@@ -1499,8 +1665,15 @@ impl Host {
             view_root: None,
             slots: None,
             network: false,
-            read_only: authorities().into_iter().map(|(file, inside, _)| (file, inside)).collect(),
-            env: env.into_iter().chain(authorities().map(|(_, _, named)| named)).chain(told()).collect(),
+            read_only: authorities()
+                .into_iter()
+                .map(|(file, inside, _)| (file, inside))
+                .collect(),
+            env: env
+                .into_iter()
+                .chain(authorities().map(|(_, _, named)| named))
+                .chain(told())
+                .collect(),
             log: root.join(format!("template-{generation}.log")),
             launcher: self.cfg.launcher_in_sandbox.clone(),
         };
@@ -1555,19 +1728,33 @@ impl Host {
         let ready = match ex.lifecycle("ready", Duration::from_secs(20)).await {
             Ok(ready) => ready,
             Err(error) => {
-                let proc = |f: &str| std::fs::read_to_string(format!("/proc/{pid}/{f}")).unwrap_or_default();
+                let proc = |f: &str| {
+                    std::fs::read_to_string(format!("/proc/{pid}/{f}")).unwrap_or_default()
+                };
                 let tasks: Vec<String> = std::fs::read_dir(format!("/proc/{pid}/task"))
                     .map(|d| {
                         d.flatten()
                             .map(|t| {
                                 let tid = t.file_name().to_string_lossy().to_string();
-                                let read = |f: &str| std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/{f}")).unwrap_or_default();
-                                format!("{tid} {} {} {}", read("comm").trim(), read("wchan").trim(), read("syscall").trim())
+                                let read = |f: &str| {
+                                    std::fs::read_to_string(format!("/proc/{pid}/task/{tid}/{f}"))
+                                        .unwrap_or_default()
+                                };
+                                format!(
+                                    "{tid} {} {} {}",
+                                    read("comm").trim(),
+                                    read("wchan").trim(),
+                                    read("syscall").trim()
+                                )
                             })
                             .collect()
                     })
                     .unwrap_or_default();
-                let state = proc("status").lines().find(|l| l.starts_with("State:")).unwrap_or("").to_string();
+                let state = proc("status")
+                    .lines()
+                    .find(|l| l.starts_with("State:"))
+                    .unwrap_or("")
+                    .to_string();
                 self.kill_proc(&ex).await;
                 bail!("{error:#} (forked pid {pid}, {state}, tasks {tasks:?})");
             }
@@ -1622,34 +1809,37 @@ impl Host {
             view_root: Some(view.root.clone()),
             slots: None,
             network: false,
-            read_only: authorities().into_iter().map(|(file, inside, _)| (file, inside)).collect(),
+            read_only: authorities()
+                .into_iter()
+                .map(|(file, inside, _)| (file, inside))
+                .collect(),
             env: authorities()
                 .into_iter()
                 .map(|(_, _, named)| named)
                 .chain(told())
                 .chain([
-                ("CELL_HOST_SOCKET".into(), "/run/cell/host.sock".into()),
-                (
-                    "CELL_BUNDLE".into(),
-                    // The bytecode executor carries the bundle inside it.
-                    // (built with `--root /`: its path inside is the bundle's own).
-                    match &compiled {
-                        Some(_) => format!(
-                            "/$bunfs/root{}",
-                            self.cfg
-                                .bundle_dir
-                                .join(self.bundle.get().map_or("resources.js", String::as_str))
-                                .display()
-                        ),
-                        None => self.bundle_in_sandbox(),
-                    },
-                ),
-                (
-                    "CELL_INTERLEAVE".into(),
-                    if self.cfg.interleave { "1" } else { "0" }.into(),
-                ),
-                ("CELL_STALL_MS".into(), self.cfg.policy.stall_ms.to_string()),
-            ])
+                    ("CELL_HOST_SOCKET".into(), "/run/cell/host.sock".into()),
+                    (
+                        "CELL_BUNDLE".into(),
+                        // The bytecode executor carries the bundle inside it.
+                        // (built with `--root /`: its path inside is the bundle's own).
+                        match &compiled {
+                            Some(_) => format!(
+                                "/$bunfs/root{}",
+                                self.cfg
+                                    .bundle_dir
+                                    .join(self.bundle.get().map_or("resources.js", String::as_str))
+                                    .display()
+                            ),
+                            None => self.bundle_in_sandbox(),
+                        },
+                    ),
+                    (
+                        "CELL_INTERLEAVE".into(),
+                        if self.cfg.interleave { "1" } else { "0" }.into(),
+                    ),
+                    ("CELL_STALL_MS".into(), self.cfg.policy.stall_ms.to_string()),
+                ])
                 .chain(self.cfg.inspect.then(inspector))
                 .collect(),
             log: dir.join("executor.log"),
@@ -1657,9 +1847,15 @@ impl Host {
             entry: match &compiled {
                 Some(path) => vec![format!(
                     "/bundle/{}",
-                    path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+                    path.file_name()
+                        .map(|f| f.to_string_lossy().into_owned())
+                        .unwrap_or_default()
                 )],
-                None => vec!["/opt/bun/bun".into(), "--no-install".into(), "/app/executor/shim.ts".into()],
+                None => vec![
+                    "/opt/bun/bun".into(),
+                    "--no-install".into(),
+                    "/app/executor/shim.ts".into(),
+                ],
             },
         };
         let sandboxed = sandbox::spawn(&spec).await?;
@@ -1731,7 +1927,14 @@ impl Host {
             .arg("build")
             .arg(self.cfg.app_dir.join("executor/shim.ts"))
             .arg(self.cfg.bundle_dir.join(bundle))
-            .args(["--compile", "--bytecode", "--format=esm", "--root", "/", "--outfile"])
+            .args([
+                "--compile",
+                "--bytecode",
+                "--format=esm",
+                "--root",
+                "/",
+                "--outfile",
+            ])
             .arg(&partial)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -1770,7 +1973,9 @@ impl Host {
                 }
             }
             for name in &manifest.app.object_stores {
-                let Some(entry) = manifest.object_stores.get(name) else { continue };
+                let Some(entry) = manifest.object_stores.get(name) else {
+                    continue;
+                };
                 let resolved = entry.for_process(&secrets);
                 match resolved {
                     Ok(value) => {
@@ -1780,8 +1985,17 @@ impl Host {
                 }
             }
         }
-        let socket_holder = self.socket_sink.get().and_then(|sink| sink.holder(self.key_prefix()));
-        HostMessage::AppEnv { socket_holder, env, database_socket: app.database_socket.clone(), databases: app.databases.clone(), object_stores }
+        let socket_holder = self
+            .socket_sink
+            .get()
+            .and_then(|sink| sink.holder(self.key_prefix()));
+        HostMessage::AppEnv {
+            socket_holder,
+            env,
+            database_socket: app.database_socket.clone(),
+            databases: app.databases.clone(),
+            object_stores,
+        }
     }
 
     /// Starts an app process (`app-entry.ts`) serving `Bun.serve` on
@@ -1805,16 +2019,34 @@ impl Host {
         // The databases the app may use: the host's database socket for this
         // process (the host holds the credentials and the connections), and
         // the app's identity on it.
-        let granted: Vec<String> = self.manifest.get().map(|m| m.app.databases.iter().filter(|name| m.databases.contains_key(*name)).cloned().collect()).unwrap_or_default();
+        let granted: Vec<String> = self
+            .manifest
+            .get()
+            .map(|m| {
+                m.app
+                    .databases
+                    .iter()
+                    .filter(|name| m.databases.contains_key(*name))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
         let database_socket = if granted.is_empty() {
             None
         } else {
-            tokio::spawn(crate::dbproxy::serve(self.clone(), crate::ns::bind_unix(&sock_dir.join("db.sock"))?));
+            tokio::spawn(crate::dbproxy::serve(
+                self.clone(),
+                crate::ns::bind_unix(&sock_dir.join("db.sock"))?,
+            ));
             Some("/run/cell/db.sock".to_string())
         };
         // Its way out: it has no network, and its requests come to the
         // node's proxy on this socket, held to what the release declares.
-        tokio::spawn(crate::egress::serve(self.clone(), crate::ns::bind_unix(&sock_dir.join("egress.sock"))?, sock_dir.clone()));
+        tokio::spawn(crate::egress::serve(
+            self.clone(),
+            crate::ns::bind_unix(&sock_dir.join("egress.sock"))?,
+            sock_dir.clone(),
+        ));
         // Where its entry is inside: in the release's bundle, in the
         // runtime, or a directory of its own.
         let mut read_only: Vec<(PathBuf, String)> = ["ssl", "ca-certificates", "pki", "localtime"]
@@ -1828,12 +2060,22 @@ impl Host {
         } else if let Ok(rest) = http_entry.strip_prefix(&self.cfg.app_dir) {
             inside(rest, "/app")
         } else {
-            let parent = http_entry.parent().context("the app entry has a directory")?;
+            let parent = http_entry
+                .parent()
+                .context("the app entry has a directory")?;
             read_only.push((parent.to_path_buf(), "/entry".into()));
-            inside(Path::new(http_entry.file_name().context("the app entry has a name")?), "/entry")
+            inside(
+                Path::new(http_entry.file_name().context("the app entry has a name")?),
+                "/entry",
+            )
         };
         let spec = Spec {
-            bun_dir: self.cfg.bun.parent().context("bun has a directory")?.to_path_buf(),
+            bun_dir: self
+                .cfg
+                .bun
+                .parent()
+                .context("bun has a directory")?
+                .to_path_buf(),
             app_dir: self.cfg.app_dir.clone(),
             bundle_dir: self.cfg.bundle_dir.clone(),
             sock_dir: Some(sock_dir.clone()),
@@ -1861,16 +2103,26 @@ impl Host {
             // waits. That client takes the proxy from the environment, and
             // the proxy is this same process (executor/egress.ts): it waited
             // for itself, and the request that imported never answered.
-            entry: vec!["/opt/bun/bun".into(), "--no-install".into(), "/app/executor/app-entry.ts".into()],
+            entry: vec![
+                "/opt/bun/bun".into(),
+                "--no-install".into(),
+                "/app/executor/app-entry.ts".into(),
+            ],
         };
         let sandboxed = sandbox::spawn(&spec).await?;
         // The socket the proxy was told of is the one the app listens on.
         let _ = std::fs::remove_file(app_socket);
-        std::os::unix::fs::symlink(sock_dir.join("app.sock"), app_socket).with_context(|| format!("linking {}", app_socket.display()))?;
+        std::os::unix::fs::symlink(sock_dir.join("app.sock"), app_socket)
+            .with_context(|| format!("linking {}", app_socket.display()))?;
         let child = sandboxed.child;
         let (stream, _) = tokio::time::timeout(Duration::from_secs(15), listener.accept())
             .await
-            .with_context(|| format!("the app process did not connect; see {}", spec.log.display()))??;
+            .with_context(|| {
+                format!(
+                    "the app process did not connect; see {}",
+                    spec.log.display()
+                )
+            })??;
         // (It is no cell's executor, `sandboxed: false` below: its process is named directly.)
         let pid = sandbox::bun_pid(sandboxed.pid).unwrap_or(sandboxed.pid);
         let proc = self.attach(
@@ -1890,12 +2142,30 @@ impl Host {
         let ex = self.bind(&proc);
         let mut databases = std::collections::BTreeMap::new();
         for name in granted {
-            let token = format!("app-{:016x}{:016x}", rand::random::<u64>(), rand::random::<u64>());
-            self.db_grants.lock().unwrap().insert(token.clone(), (Arc::downgrade(&ex), name.clone()));
-            databases.insert(name.clone(), crate::protocol::DatabaseGrant { username: token.clone(), password: token, database: name });
+            let token = format!(
+                "app-{:016x}{:016x}",
+                rand::random::<u64>(),
+                rand::random::<u64>()
+            );
+            self.db_grants
+                .lock()
+                .unwrap()
+                .insert(token.clone(), (Arc::downgrade(&ex), name.clone()));
+            databases.insert(
+                name.clone(),
+                crate::protocol::DatabaseGrant {
+                    username: token.clone(),
+                    password: token,
+                    database: name,
+                },
+            );
         }
         // Its env, before it imports the application.
-        let app = AppBindings { executor: Arc::downgrade(&ex), database_socket, databases };
+        let app = AppBindings {
+            executor: Arc::downgrade(&ex),
+            database_socket,
+            databases,
+        };
         proc.send_all(self.app_env(&app));
         self.apps.lock().unwrap().push(app);
         proc.lifecycle("ready", Duration::from_secs(20)).await?;
@@ -1972,13 +2242,19 @@ impl Host {
                 // (The handlers still read the line's JSON; the typed parse
                 // is what admits it.)
                 let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    eprintln!("  process {}: protocol violation: not JSON: {:.200}", process.id, line);
+                    eprintln!(
+                        "  process {}: protocol violation: not JSON: {:.200}",
+                        process.id, line
+                    );
                     continue;
                 };
                 let envelope = match serde_json::from_value::<ProcessEnvelope>(message.clone()) {
                     Ok(envelope) => envelope,
                     Err(error) => {
-                        eprintln!("  process {}: protocol violation ({error}): {:.300}", process.id, line);
+                        eprintln!(
+                            "  process {}: protocol violation ({error}): {:.300}",
+                            process.id, line
+                        );
                         host.policy_event(json!({
                             "t": "protocol-violation", "process": process.id,
                             "kind": message["t"], "error": error.to_string(),
@@ -1986,18 +2262,38 @@ impl Host {
                         // A request that does not parse still gets its reply,
                         // so the process does not wait on it forever.
                         let id = wire_id(&message["id"]);
-                        let error = WireError::new(ErrorCode::Application, format!("protocol violation: {error}"));
+                        let error = WireError::new(
+                            ErrorCode::Application,
+                            format!("protocol violation: {error}"),
+                        );
                         let reply = match message["t"].as_str() {
-                            Some("fetch") => Some(HostMessage::FetchResult { id, outcome: FetchOutcome::from_result(Err(error)) }),
-                            Some("call") => Some(HostMessage::CallResult { id, outcome: ValueOutcome::from_result(Err(error)) }),
-                            Some("container") => Some(HostMessage::ContainerResult { id, outcome: ValueOutcome::from_result(Err(error)) }),
+                            Some("fetch") => Some(HostMessage::FetchResult {
+                                id,
+                                outcome: FetchOutcome::from_result(Err(error)),
+                            }),
+                            Some("call") => Some(HostMessage::CallResult {
+                                id,
+                                outcome: ValueOutcome::from_result(Err(error)),
+                            }),
+                            Some("container") => Some(HostMessage::ContainerResult {
+                                id,
+                                outcome: ValueOutcome::from_result(Err(error)),
+                            }),
                             Some("socket-open" | "socket-write") => {
-                                Some(HostMessage::SocketResult { id, ok: false, sid: None, error: Some(error) })
+                                Some(HostMessage::SocketResult {
+                                    id,
+                                    ok: false,
+                                    sid: None,
+                                    error: Some(error),
+                                })
                             }
                             _ => None,
                         };
                         if let Some(reply) = reply {
-                            process.send(HostEnvelope { slot: message["slot"].as_u64(), message: reply });
+                            process.send(HostEnvelope {
+                                slot: message["slot"].as_u64(),
+                                message: reply,
+                            });
                         }
                         continue;
                     }
@@ -2056,7 +2352,10 @@ impl Host {
                             envelope.kind(),
                             envelope.slot
                         );
-                        process.send(HostEnvelope { slot: envelope.slot, message: reply });
+                        process.send(HostEnvelope {
+                            slot: envelope.slot,
+                            message: reply,
+                        });
                     }
                     continue;
                 };
@@ -2111,7 +2410,11 @@ impl Host {
                 // the order this reader reads them.
                 let upload = (message["upload"] == json!(true)).then(|| {
                     let (parts, upload) = mpsc::unbounded_channel();
-                    reader.uploads.lock().unwrap().insert(message["id"].as_u64().unwrap_or(0), parts);
+                    reader
+                        .uploads
+                        .lock()
+                        .unwrap()
+                        .insert(message["id"].as_u64().unwrap_or(0), parts);
                     upload
                 });
                 let host = self.clone();
@@ -2121,14 +2424,26 @@ impl Host {
             Some("fetch-body") => {
                 let data = message["data"]
                     .as_str()
-                    .and_then(|b| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok())
+                    .and_then(|b| {
+                        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b).ok()
+                    })
                     .unwrap_or_default();
-                if let Some(parts) = reader.uploads.lock().unwrap().get(&message["id"].as_u64().unwrap_or(0)) {
+                if let Some(parts) = reader
+                    .uploads
+                    .lock()
+                    .unwrap()
+                    .get(&message["id"].as_u64().unwrap_or(0))
+                {
                     let _ = parts.send(Ok(data.into()));
                 }
             }
             Some("fetch-body-end") => {
-                if let Some(parts) = reader.uploads.lock().unwrap().remove(&message["id"].as_u64().unwrap_or(0)) {
+                if let Some(parts) = reader
+                    .uploads
+                    .lock()
+                    .unwrap()
+                    .remove(&message["id"].as_u64().unwrap_or(0))
+                {
                     if let Some(why) = message["error"].as_str() {
                         let _ = parts.send(Err(why.to_string()));
                     }
@@ -2142,20 +2457,35 @@ impl Host {
             // In order on this reader: a request to a port follows the
             // start before it. Asking after the container waits for nothing.
             Some("container") => {
-                let answer = |ex: &Arc<Executor>, message: &Value, result: Result<Value, WireError>| {
-                    ex.send(HostMessage::ContainerResult { id: wire_id(&message["id"]), outcome: ValueOutcome::from_result(result) });
-                };
+                let answer =
+                    |ex: &Arc<Executor>, message: &Value, result: Result<Value, WireError>| {
+                        ex.send(HostMessage::ContainerResult {
+                            id: wire_id(&message["id"]),
+                            outcome: ValueOutcome::from_result(result),
+                        });
+                    };
                 // What waits on the container (its exit, a process's output) or
                 // only reads it runs beside the queue: a read that waits for
                 // output must not hold up the stdin write that produces it.
                 if matches!(
                     message["op"].as_str(),
-                    Some("status" | "monitor" | "inactivity" | "inspect" | "exec.read" | "exec.wait" | "exec.drop")
+                    Some(
+                        "status"
+                            | "monitor"
+                            | "inactivity"
+                            | "inspect"
+                            | "exec.read"
+                            | "exec.wait"
+                            | "exec.drop"
+                    )
                 ) {
                     let host = self.clone();
                     let ex = reader.clone();
                     tokio::spawn(async move {
-                        let result = host.container_op(&ex, &message).await.map(|(value, _)| value);
+                        let result = host
+                            .container_op(&ex, &message)
+                            .await
+                            .map(|(value, _)| value);
                         answer(&ex, &message, result);
                     });
                 } else {
@@ -2176,7 +2506,12 @@ impl Host {
                                                     answer(&ex, &message, Ok(value));
                                                     // Its body follows its head, as it arrives.
                                                     if let Some(body) = body {
-                                                        send_body(&ex, wire_id(&message["id"]), body).await;
+                                                        send_body(
+                                                            &ex,
+                                                            wire_id(&message["id"]),
+                                                            body,
+                                                        )
+                                                        .await;
                                                     }
                                                 }
                                                 Err(error) => answer(&ex, &message, Err(error)),
@@ -2218,7 +2553,10 @@ impl Host {
                         id: wire_id(&message["id"]),
                         ok: false,
                         sid: None,
-                        error: Some(WireError::new(ErrorCode::Application, "the socket is closed")),
+                        error: Some(WireError::new(
+                            ErrorCode::Application,
+                            "the socket is closed",
+                        )),
                     });
                 }
             }
@@ -2247,29 +2585,55 @@ impl Host {
                             }
                             let mut fenced = false;
                             for message in waiting {
-                            let requested_us = now_us();
-                            let sent = async {
-                                let frame: crate::protocol::SocketFrame =
-                                    serde_json::from_value(message["frame"].clone()).map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))?;
-                                let txid = host.gate(&ex, "fetch", &message["ticket"]).await?;
-                                host.decide(&ex, "websocket", txid, Vec::new(), requested_us)?;
-                                let sink = host.socket_sink.get().ok_or_else(|| WireError::new(ErrorCode::Capability, "this node holds no WebSockets"))?;
-                                sink.send(message["socket"].as_str().unwrap_or_default(), frame).await
-                            }
-                            .await;
-                            if let Err(error) = sent {
-                                eprintln!("  websocket frame from {}: {}: {}", ex.cell_id(), error.code, error.message);
-                                if matches!(error.code, ErrorCode::Unavailable | ErrorCode::NotFound | ErrorCode::NoEnvironment) {
-                                    if let Some(sink) = host.socket_sink.get() {
-                                        sink.lost(&ex.cell_id(), message["socket"].as_str().unwrap_or_default());
+                                let requested_us = now_us();
+                                let sent = async {
+                                    let frame: crate::protocol::SocketFrame =
+                                        serde_json::from_value(message["frame"].clone()).map_err(
+                                            |e| {
+                                                WireError::new(
+                                                    ErrorCode::Application,
+                                                    e.to_string(),
+                                                )
+                                            },
+                                        )?;
+                                    let txid = host.gate(&ex, "fetch", &message["ticket"]).await?;
+                                    host.decide(&ex, "websocket", txid, Vec::new(), requested_us)?;
+                                    let sink = host.socket_sink.get().ok_or_else(|| {
+                                        WireError::new(
+                                            ErrorCode::Capability,
+                                            "this node holds no WebSockets",
+                                        )
+                                    })?;
+                                    sink.send(message["socket"].as_str().unwrap_or_default(), frame)
+                                        .await
+                                }
+                                .await;
+                                if let Err(error) = sent {
+                                    eprintln!(
+                                        "  websocket frame from {}: {}: {}",
+                                        ex.cell_id(),
+                                        error.code,
+                                        error.message
+                                    );
+                                    if matches!(
+                                        error.code,
+                                        ErrorCode::Unavailable
+                                            | ErrorCode::NotFound
+                                            | ErrorCode::NoEnvironment
+                                    ) {
+                                        if let Some(sink) = host.socket_sink.get() {
+                                            sink.lost(
+                                                &ex.cell_id(),
+                                                message["socket"].as_str().unwrap_or_default(),
+                                            );
+                                        }
+                                    }
+                                    // A fenced cell sends nothing more.
+                                    if error.code == ErrorCode::Fenced {
+                                        fenced = true;
+                                        break;
                                     }
                                 }
-                                // A fenced cell sends nothing more.
-                                if error.code == ErrorCode::Fenced {
-                                    fenced = true;
-                                    break;
-                                }
-                            }
                             }
                             if fenced {
                                 break;
@@ -2335,10 +2699,7 @@ impl Host {
             container_ops: Mutex::new(None),
             rewrites: Mutex::new(std::collections::HashSet::new()),
         });
-        proc.routes
-            .lock()
-            .unwrap()
-            .insert(eid, Arc::downgrade(&ex));
+        proc.routes.lock().unwrap().insert(eid, Arc::downgrade(&ex));
         // Outputs of invocations, in order: each is gated before the next.
         let host = self.clone();
         let outputs = ex.clone();
@@ -2438,8 +2799,20 @@ impl Host {
     pub fn websockets_of(&self, id: &str) -> usize {
         let cell = self.state.lock().unwrap().cells.get(id).cloned();
         // (A cell that is being moved has its executor locked: it holds none it will keep.)
-        let executor = cell.and_then(|cell| cell.active.try_lock().ok().and_then(|active| active.clone()));
-        executor.map_or(0, |ex| ex.sockets.lock().unwrap().values().filter(|socket| socket.websocket).count())
+        let executor = cell.and_then(|cell| {
+            cell.active
+                .try_lock()
+                .ok()
+                .and_then(|active| active.clone())
+        });
+        executor.map_or(0, |ex| {
+            ex.sockets
+                .lock()
+                .unwrap()
+                .values()
+                .filter(|socket| socket.websocket)
+                .count()
+        })
     }
 
     /// The outbound WebSockets this host's cells have open.
@@ -2523,7 +2896,9 @@ impl Host {
         self.ensure_policy();
         // A cell the memory rule is weighing waits for its verdict (at most 5 s).
         let held = Instant::now();
-        while self.state.lock().unwrap().probing.contains(&cell.id) && held.elapsed() < Duration::from_secs(5) {
+        while self.state.lock().unwrap().probing.contains(&cell.id)
+            && held.elapsed() < Duration::from_secs(5)
+        {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         let quarantined = {
@@ -2557,8 +2932,17 @@ impl Host {
             let found = {
                 let mut state = self.state.lock().unwrap();
                 state.assigned.retain(|p| p.is_live());
-                let filling: Vec<_> = state.assigned.iter().filter(|p| p.class.lock().unwrap().as_deref() == Some(label.as_str())).cloned().collect();
-                let roomy = filling.iter().filter(|p| self.room_for(p, &cell.cell)).min_by_key(|p| p.cells()).cloned();
+                let filling: Vec<_> = state
+                    .assigned
+                    .iter()
+                    .filter(|p| p.class.lock().unwrap().as_deref() == Some(label.as_str()))
+                    .cloned()
+                    .collect();
+                let roomy = filling
+                    .iter()
+                    .filter(|p| self.room_for(p, &cell.cell))
+                    .min_by_key(|p| p.cells())
+                    .cloned();
                 // The least full of them, once there are as many as there may be,
                 // its slot taken while the state is held.
                 roomy
@@ -2595,9 +2979,9 @@ impl Host {
                 // The slot is taken while the state is held: two cells
                 // activating at once must not both count on a process's last one.
                 .and_then(|p| {
-                        let slot = p.free.lock().unwrap().pop();
-                        slot.map(|slot| (p, slot))
-                    });
+                    let slot = p.free.lock().unwrap().pop();
+                    slot.map(|slot| (p, slot))
+                });
             match same {
                 Some((proc, slot)) => Some((proc, true, slot)),
                 None => {
@@ -2742,7 +3126,11 @@ impl Host {
             };
             // Memory: past the hard size the process is killed; past the
             // soft heap size, the cell that allocated most is fenced.
-            let hard = if proc.solo { policy.solo_rss_hard_mib } else { policy.proc_rss_hard_mib };
+            let hard = if proc.solo {
+                policy.solo_rss_hard_mib
+            } else {
+                policy.proc_rss_hard_mib
+            };
             if rss >= hard as f64 {
                 self.policy_event(json!({ "t": "memory-killed", "process": proc.id, "rss_mib": rss, "cells": cells, "solo": proc.solo }));
                 self.kill_proc(&proc).await;
@@ -2760,7 +3148,11 @@ impl Host {
             let slots: Vec<u64> = proc.meter.lock().unwrap().slots.keys().copied().collect();
             let busy = proc.meter.lock().unwrap().cpu_cores >= policy.proc_busy_cpu;
             for slot in slots {
-                let cores = proc.meter.lock().unwrap().cell_cores(slot, Duration::from_secs(5));
+                let cores = proc
+                    .meter
+                    .lock()
+                    .unwrap()
+                    .cell_cores(slot, Duration::from_secs(5));
                 let throttle = proc.meter.lock().unwrap().throttled.get(&slot).copied();
                 // Spike 11: the cell's namespace may set its own CPU knobs.
                 let limits = self
@@ -2776,7 +3168,11 @@ impl Host {
                     None if busy && cores >= cpu_soft => {
                         proc.meter.lock().unwrap().throttled.insert(
                             slot,
-                            Throttle { since: now, saturated_since: Some(now), cap: cpu_cap },
+                            Throttle {
+                                since: now,
+                                saturated_since: Some(now),
+                                cap: cpu_cap,
+                            },
                         );
                         proc.send_slot(slot, HostMessage::Throttle { cap: Some(cpu_cap) });
                         self.policy_event(json!({ "t": "throttled", "process": proc.id, "cell": self.slot_cell(&proc, slot), "cores_5s": cores, "cap": cpu_cap }));
@@ -2784,11 +3180,25 @@ impl Host {
                     Some(t) => {
                         // Still wanting more than its share: using all of it.
                         let saturated = cores >= 0.8 * t.cap;
-                        let since = if saturated { t.saturated_since.or(Some(now)) } else { None };
-                        proc.meter.lock().unwrap().throttled.insert(slot, Throttle { saturated_since: since, ..t });
-                        if since.is_some_and(|s| now.duration_since(s) >= Duration::from_secs(evict_s)) {
+                        let since = if saturated {
+                            t.saturated_since.or(Some(now))
+                        } else {
+                            None
+                        };
+                        proc.meter.lock().unwrap().throttled.insert(
+                            slot,
+                            Throttle {
+                                saturated_since: since,
+                                ..t
+                            },
+                        );
+                        if since
+                            .is_some_and(|s| now.duration_since(s) >= Duration::from_secs(evict_s))
+                        {
                             self.contain(&proc, slot, &policy, json!({ "t": "cpu-fenced", "cores_5s": cores, "throttled_s": now.duration_since(t.since).as_secs_f64() })).await;
-                        } else if !saturated && now.duration_since(t.since) >= Duration::from_secs(30) {
+                        } else if !saturated
+                            && now.duration_since(t.since) >= Duration::from_secs(30)
+                        {
                             proc.meter.lock().unwrap().throttled.remove(&slot);
                             proc.send_slot(slot, HostMessage::Throttle { cap: None });
                             self.policy_event(json!({ "t": "unthrottled", "process": proc.id, "cell": self.slot_cell(&proc, slot), "cores_5s": cores }));
@@ -2801,7 +3211,13 @@ impl Host {
     }
 
     /// One step of the memory rule for `proc`; `true` if it acted.
-    async fn memory_step(self: &Arc<Self>, proc: &Arc<Proc>, policy: &Policy, heap: f64, rss: f64) -> bool {
+    async fn memory_step(
+        self: &Arc<Self>,
+        proc: &Arc<Proc>,
+        policy: &Policy,
+        heap: f64,
+        rss: f64,
+    ) -> bool {
         let now = Instant::now();
         let soft = policy.proc_heap_soft_mib as f64;
         let (step, awaiting, cooled) = {
@@ -2809,7 +3225,9 @@ impl Host {
             (
                 meter.memory.clone(),
                 meter.awaiting_gc,
-                meter.last_memory_note.is_none_or(|at| now.duration_since(at) >= Duration::from_secs(30)),
+                meter
+                    .last_memory_note
+                    .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(30)),
             )
         };
         let ask_gc = |proc: &Proc, next: MemoryStep| {
@@ -2883,7 +3301,9 @@ impl Host {
                     ranked.sort_by_key(|r| std::cmp::Reverse(r.1));
                     ranked
                         .into_iter()
-                        .filter_map(|(slot, bytes)| self.slot_cell(proc, slot).map(|cell| (slot, cell, bytes)))
+                        .filter_map(|(slot, bytes)| {
+                            self.slot_cell(proc, slot).map(|cell| (slot, cell, bytes))
+                        })
                         .find(|(_, cell, _)| !probed.contains(cell))
                 });
                 let Some((slot, cell, bytes)) = candidate else {
@@ -2895,7 +3315,12 @@ impl Host {
                     self.policy_event(json!({ "t": "memory-high-no-suspect", "process": proc.id, "heap_mib": heap, "rss_mib": rss, "probed": probed }));
                     return false;
                 };
-                let ex = proc.routes.lock().unwrap().get(&slot).and_then(std::sync::Weak::upgrade);
+                let ex = proc
+                    .routes
+                    .lock()
+                    .unwrap()
+                    .get(&slot)
+                    .and_then(std::sync::Weak::upgrade);
                 self.state.lock().unwrap().probing.insert(cell.clone());
                 if let Some(ex) = ex {
                     let fence = self.fence(&ex).await;
@@ -2906,10 +3331,23 @@ impl Host {
                 }
                 let mut probed = probed;
                 probed.push(cell.clone());
-                ask_gc(proc, MemoryStep::Probing { cell, before_mib: heap, probed, since: now });
+                ask_gc(
+                    proc,
+                    MemoryStep::Probing {
+                        cell,
+                        before_mib: heap,
+                        probed,
+                        since: now,
+                    },
+                );
                 true
             }
-            MemoryStep::Probing { cell, before_mib, probed, since } => {
+            MemoryStep::Probing {
+                cell,
+                before_mib,
+                probed,
+                since,
+            } => {
                 if awaiting {
                     if now.duration_since(since) > Duration::from_secs(30) {
                         proc.meter.lock().unwrap().memory = MemoryStep::Idle;
@@ -2941,7 +3379,12 @@ impl Host {
 
     /// The cell an executor slot of `proc` holds.
     fn slot_cell(&self, proc: &Proc, slot: u64) -> Option<String> {
-        let ex = proc.routes.lock().unwrap().get(&slot).and_then(std::sync::Weak::upgrade)?;
+        let ex = proc
+            .routes
+            .lock()
+            .unwrap()
+            .get(&slot)
+            .and_then(std::sync::Weak::upgrade)?;
         let id = ex.cell_id();
         (!id.is_empty()).then_some(id)
     }
@@ -2954,17 +3397,27 @@ impl Host {
     }
 
     fn quarantine(&self, cell: &str, policy: &Policy) {
-        self.state
-            .lock()
-            .unwrap()
-            .quarantined
-            .insert(cell.to_string(), Instant::now() + Duration::from_secs(policy.quarantine_s));
+        self.state.lock().unwrap().quarantined.insert(
+            cell.to_string(),
+            Instant::now() + Duration::from_secs(policy.quarantine_s),
+        );
     }
 
     /// Fences one cell of a shared process (it is dropped; its next call
     /// activates it again) and quarantines it.
-    async fn contain(self: &Arc<Self>, proc: &Arc<Proc>, slot: u64, policy: &Policy, mut event: Value) {
-        let ex = proc.routes.lock().unwrap().get(&slot).and_then(std::sync::Weak::upgrade);
+    async fn contain(
+        self: &Arc<Self>,
+        proc: &Arc<Proc>,
+        slot: u64,
+        policy: &Policy,
+        mut event: Value,
+    ) {
+        let ex = proc
+            .routes
+            .lock()
+            .unwrap()
+            .get(&slot)
+            .and_then(std::sync::Weak::upgrade);
         proc.meter.lock().unwrap().forget(slot);
         let Some(ex) = ex else { return };
         let cell = ex.cell_id();
@@ -2999,9 +3452,8 @@ impl Host {
                 .map(|s| format!("{s}")),
             None => None,
         };
-        let gone = forked_gone.unwrap_or_else(|| {
-            bun.is_none_or(|pid| !Path::new(&format!("/proc/{pid}")).exists())
-        });
+        let gone = forked_gone
+            .unwrap_or_else(|| bun.is_none_or(|pid| !Path::new(&format!("/proc/{pid}")).exists()));
         proc.dead.store(true, Ordering::SeqCst);
         if let Some(view) = proc.view.lock().unwrap().as_mut() {
             view.destroy();
@@ -3066,31 +3518,47 @@ impl Host {
             // The secrets its namespace gives it, as values (a secret the
             // environment has not set is absent).
             let opened = self.secrets();
-            for name in manifest.policy(&cell.cell).map(|p| p.secrets.clone()).unwrap_or_default() {
+            for name in manifest
+                .policy(&cell.cell)
+                .map(|p| p.secrets.clone())
+                .unwrap_or_default()
+            {
                 if let Some(value) = opened.get(&name) {
                     env.insert(name, Value::String(value.to_string()));
                 }
             }
-            release = serde_json::from_value::<crate::protocol::ReleaseRef>(manifest.release_value()).ok();
+            release =
+                serde_json::from_value::<crate::protocol::ReleaseRef>(manifest.release_value())
+                    .ok();
             let mut grants = std::collections::BTreeMap::new();
             for name in manifest.databases_for(&cell.cell) {
                 // The cell's identity on the host's database socket: the
                 // host authenticates to the database itself.
-                let token = format!("cell-{:016x}{:016x}", rand::random::<u64>(), rand::random::<u64>());
+                let token = format!(
+                    "cell-{:016x}{:016x}",
+                    rand::random::<u64>(),
+                    rand::random::<u64>()
+                );
                 self.db_grants
                     .lock()
                     .unwrap()
                     .insert(token.clone(), (Arc::downgrade(&ex), name.clone()));
                 grants.insert(
                     name.clone(),
-                    crate::protocol::DatabaseGrant { username: token.clone(), password: token, database: name },
+                    crate::protocol::DatabaseGrant {
+                        username: token.clone(),
+                        password: token,
+                        database: name,
+                    },
                 );
             }
             databases = Some(grants);
             let secrets = self.secrets();
             let mut stores = std::collections::BTreeMap::new();
             for name in manifest.object_stores_for(&cell.cell) {
-                let Some(entry) = manifest.object_stores.get(&name) else { continue };
+                let Some(entry) = manifest.object_stores.get(&name) else {
+                    continue;
+                };
                 let resolved = entry.for_process(&secrets);
                 match resolved {
                     Ok(value) => {
@@ -3104,7 +3572,11 @@ impl Host {
         ex.send(HostMessage::Assign {
             cell: cell.cell.clone(),
             // The key as the application knows it.
-            key: cell.key.strip_prefix(self.key_prefix()).unwrap_or(&cell.key).to_string(),
+            key: cell
+                .key
+                .strip_prefix(self.key_prefix())
+                .unwrap_or(&cell.key)
+                .to_string(),
             db_path: format!("{}/{}", ex.data_path(), self.cfg.db_file),
             guard_path: self.cfg.guard_in_sandbox.clone(),
             // sqlite-vec beside the guard, for a type that asks for it.
@@ -3113,7 +3585,11 @@ impl Host {
                 .get()
                 .and_then(|manifest| manifest.cells.get(&cell.cell))
                 .is_some_and(|entry| entry.sqlite_vec)
-                .then(|| self.cfg.guard_in_sandbox.replace("libcellguard", "libcellvec")),
+                .then(|| {
+                    self.cfg
+                        .guard_in_sandbox
+                        .replace("libcellguard", "libcellvec")
+                }),
             // Spike 13: the namespace's per-cell storage quota (live overrides
             // apply at the cell's next activation).
             storage_mib: self.limits_for(&cell.cell).storage_mi_b,
@@ -3124,9 +3600,17 @@ impl Host {
             databases,
             object_stores,
             storage: cell.storage.lock().unwrap().clone(),
-            seed: cell.seed.lock().unwrap().take().map(|file| format!("{}/{file}", ex.data_path())),
+            seed: cell
+                .seed
+                .lock()
+                .unwrap()
+                .take()
+                .map(|file| format!("{}/{file}", ex.data_path())),
             pages: cell.paged().map(|page_size| crate::protocol::AssignPages {
-                pager_path: self.cfg.guard_in_sandbox.replace("libcellguard", "libcellpager"),
+                pager_path: self
+                    .cfg
+                    .guard_in_sandbox
+                    .replace("libcellguard", "libcellpager"),
                 socket: format!("{}/{PAGE_SOCKET}", ex.data_path()),
                 page_size,
             }),
@@ -3140,7 +3624,12 @@ impl Host {
         ex.send(HostMessage::Revoked);
         // A catch-up runs migrations and housekeeping before it answers.
         let active_within = if cell.catching_up() {
-            Duration::from_secs(std::env::var("INKIBRA_CELL_CATCH_UP_S").ok().and_then(|v| v.parse().ok()).unwrap_or(900))
+            Duration::from_secs(
+                std::env::var("INKIBRA_CELL_CATCH_UP_S")
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(900),
+            )
         } else {
             Duration::from_secs(15)
         };
@@ -3149,8 +3638,17 @@ impl Host {
         *cell.storage_outcome.lock().unwrap() = outcome.clone();
         // A cell the process refused to serve (it is not at the head) did
         // not run its factory: the activation fails with the reason.
-        if let Some(refused) = outcome.as_ref().filter(|o| o["ok"] == json!(false) && !cell.catching_up()) {
-            bail!("{}: {}", refused["code"].as_str().unwrap_or("MIGRATION_REQUIRED"), refused["message"].as_str().unwrap_or("the cell's storage is not at the head"));
+        if let Some(refused) = outcome
+            .as_ref()
+            .filter(|o| o["ok"] == json!(false) && !cell.catching_up())
+        {
+            bail!(
+                "{}: {}",
+                refused["code"].as_str().unwrap_or("MIGRATION_REQUIRED"),
+                refused["message"]
+                    .as_str()
+                    .unwrap_or("the cell's storage is not at the head")
+            );
         }
         {
             let mut gate = ex.gate.lock().unwrap();
@@ -3307,7 +3805,12 @@ impl Host {
         Ok((seq, stamp))
     }
 
-    async fn handle_fetch(self: Arc<Self>, ex: Arc<Executor>, message: Value, upload: Option<UploadStream>) {
+    async fn handle_fetch(
+        self: Arc<Self>,
+        ex: Arc<Executor>,
+        message: Value,
+        upload: Option<UploadStream>,
+    ) {
         let id = message["id"].clone();
         // A request to another deployment's app on this fleet whose body is
         // to stream back: its response goes out as it arrives.
@@ -3315,14 +3818,24 @@ impl Host {
         // object store operation is not: it is checked against the grant and
         // waits at the gate (`objects_request`), streamed or not.
         let to_service = message["service"].is_string() && self.local_services.get().is_some();
-        let to_node = message["node"].is_string() && message["node"].as_str() != Some("objects") && self.node_services.get().is_some();
+        let to_node = message["node"].is_string()
+            && message["node"].as_str() != Some("objects")
+            && self.node_services.get().is_some();
         if message["stream"] == json!(true) && (to_service || to_node) {
             ex.fetches_in_gate.fetch_add(1, Ordering::SeqCst);
             let opened = async {
                 let request: WireRequest = serde_json::from_value(message["request"].clone())
                     .map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))?;
                 if to_service {
-                    return self.service_fetch_stream(&ex, message["service"].as_str().unwrap_or_default(), request, upload, &message).await;
+                    return self
+                        .service_fetch_stream(
+                            &ex,
+                            message["service"].as_str().unwrap_or_default(),
+                            request,
+                            upload,
+                            &message,
+                        )
+                        .await;
                 }
                 let node = self.node_services.get().expect("checked above");
                 let path = request
@@ -3335,17 +3848,35 @@ impl Host {
                     Some(parts) => RequestBody::Streaming(parts).whole().await?,
                     None => request.body_bytes().into(),
                 };
-                node.request_stream(message["node"].as_str().unwrap_or_default(), &request.method, &path, request.headers.clone(), body).await
+                node.request_stream(
+                    message["node"].as_str().unwrap_or_default(),
+                    &request.method,
+                    &path,
+                    request.headers.clone(),
+                    body,
+                )
+                .await
             }
             .await;
             ex.fetches_in_gate.fetch_sub(1, Ordering::SeqCst);
             let wire = wire_id(&id);
             match opened {
-                Err(error) => ex.send(HostMessage::FetchResult { id: wire, outcome: FetchOutcome::from_result(Err(error)) }),
+                Err(error) => ex.send(HostMessage::FetchResult {
+                    id: wire,
+                    outcome: FetchOutcome::from_result(Err(error)),
+                }),
                 Ok((status, headers, body)) => {
                     ex.send(HostMessage::FetchResult {
                         id: wire,
-                        outcome: FetchOutcome::Ok { ok: True, response: http::WireResponse { status, headers, body: String::new() }, stream: true },
+                        outcome: FetchOutcome::Ok {
+                            ok: True,
+                            response: http::WireResponse {
+                                status,
+                                headers,
+                                body: String::new(),
+                            },
+                            stream: true,
+                        },
                     });
                     send_body(&ex, wire, body).await;
                 }
@@ -3361,36 +3892,63 @@ impl Host {
             // arrives: gathered whole first.
             if let Some(parts) = upload {
                 let whole = RequestBody::Streaming(parts).whole().await?;
-                request.body = Some(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &whole));
+                request.body = Some(base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    &whole,
+                ));
             }
             // An object store operation: carried out by the node, with the
             // store's credentials the node alone holds, and an output as the
             // fetch it replaces was (it waits at the gate).
             if message["node"].as_str() == Some("objects") {
-                return self.objects_request(&ex, &request, &message, requested_us).await;
+                return self
+                    .objects_request(&ex, &request, &message, requested_us)
+                    .await;
             }
             // Something the node provides: a computation on the node, not
             // an output (nothing leaves, so nothing waits at the gate).
             if let Some(service) = message["node"].as_str() {
-                let node = self
-                    .node_services
-                    .get()
-                    .ok_or_else(|| WireError::new(ErrorCode::Capability, format!("this node provides no {service}")))?;
+                let node = self.node_services.get().ok_or_else(|| {
+                    WireError::new(
+                        ErrorCode::Capability,
+                        format!("this node provides no {service}"),
+                    )
+                })?;
                 let path = request
                     .url
                     .split("://")
                     .nth(1)
                     .and_then(|rest| rest.find('/').map(|slash| rest[slash..].to_string()))
                     .unwrap_or_else(|| "/".into());
-                let (status, headers, body) = node.request(service, &request.method, &path, request.headers.clone(), request.body_bytes().into()).await?;
-                return Ok(http::WireResponse { status, headers, body: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &body) });
+                let (status, headers, body) = node
+                    .request(
+                        service,
+                        &request.method,
+                        &path,
+                        request.headers.clone(),
+                        request.body_bytes().into(),
+                    )
+                    .await?;
+                return Ok(http::WireResponse {
+                    status,
+                    headers,
+                    body: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &body),
+                });
             }
             // Spike 11: a request to another deployment's app process.
             if let Some(service) = message["service"].as_str() {
                 return self.service_fetch(&ex, service, request, &message).await;
             }
             // Spike 11: the cell's namespace says where it may send.
-            let authority = request.url.split("://").nth(1).unwrap_or("").split(['/', '?']).next().unwrap_or("").to_string();
+            let authority = request
+                .url
+                .split("://")
+                .nth(1)
+                .unwrap_or("")
+                .split(['/', '?'])
+                .next()
+                .unwrap_or("")
+                .to_string();
             // And the address its name resolves to says whether a node may
             // reach it at all (egress.rs): the request then goes to that address.
             let mut resolved = None;
@@ -3398,8 +3956,18 @@ impl Host {
                 let named = manifest.check_outbound(&class, &authority)?;
                 if !http::rewritten(&request.url) {
                     let (name, port) = crate::manifest::split_address(&authority);
-                    let port = port.unwrap_or(if request.url.starts_with("https://") { 443 } else { 80 });
-                    resolved = Some(crate::egress::destination(&name, port, named).await.map_err(|why| WireError::new(ErrorCode::Capability, format!("outbound: {why}")))?);
+                    let port = port.unwrap_or(if request.url.starts_with("https://") {
+                        443
+                    } else {
+                        80
+                    });
+                    resolved = Some(
+                        crate::egress::destination(&name, port, named)
+                            .await
+                            .map_err(|why| {
+                                WireError::new(ErrorCode::Capability, format!("outbound: {why}"))
+                            })?,
+                    );
                 }
             }
             self.check_effects("fetch", Some(&authority))?;
@@ -3433,7 +4001,11 @@ impl Host {
                     ex.rewrites.lock().unwrap().insert(format!("{name}:{port}"));
                     headers.push(("x-cell-rewritten".to_string(), to));
                 }
-                return Ok(http::WireResponse { status: 0, headers, body: String::new() });
+                return Ok(http::WireResponse {
+                    status: 0,
+                    headers,
+                    body: String::new(),
+                });
             }
             http::send_to(
                 &request,
@@ -3449,7 +4021,10 @@ impl Host {
         }
         .await;
         ex.fetches_in_gate.fetch_sub(1, Ordering::SeqCst);
-        ex.send(HostMessage::FetchResult { id: wire_id(&id), outcome: FetchOutcome::from_result(result) });
+        ex.send(HostMessage::FetchResult {
+            id: wire_id(&id),
+            outcome: FetchOutcome::from_result(result),
+        });
     }
 
     /// Spike 8: opens a TCP connection for the executor (`connect()`), once
@@ -3466,24 +4041,63 @@ impl Host {
                 self.check_effects("container", None)?;
                 let txid = self.gate(&ex, "fetch", &message["ticket"]).await?;
                 self.decide(&ex, "container", txid, Vec::new(), requested_us)?;
-                let refused = |why: String| WireError::new(ErrorCode::Application, format!("The container is not listening on port {port}: {why}"));
-                let dial = self.container_address(&ex, port).await.map_err(|error| refused(error.message))?;
-                let stream = tokio::time::timeout(Duration::from_secs(10), tokio::net::TcpStream::connect(&dial))
+                let refused = |why: String| {
+                    WireError::new(
+                        ErrorCode::Application,
+                        format!("The container is not listening on port {port}: {why}"),
+                    )
+                };
+                let dial = self
+                    .container_address(&ex, port)
                     .await
-                    .map_err(|_| refused("timed out".into()))?
-                    .map_err(|e| refused(e.to_string()))?;
+                    .map_err(|error| refused(error.message))?;
+                let stream = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    tokio::net::TcpStream::connect(&dial),
+                )
+                .await
+                .map_err(|_| refused("timed out".into()))?
+                .map_err(|e| refused(e.to_string()))?;
                 let _ = stream.set_nodelay(true);
-                return Ok::<_, WireError>(stream);
+                return Ok::<Carried, WireError>(Box::new(stream));
+            }
+            // A service of the node's (`ai`): the node connects; nothing
+            // leaves the node, and opening it is an output, as a fetch is.
+            if let Some(service) = message["node"].as_str() {
+                self.check_effects("socket", None)?;
+                let txid = self.gate(&ex, "fetch", &message["ticket"]).await?;
+                self.decide(&ex, "socket", txid, Vec::new(), requested_us)?;
+                let node = self.node_services.get().ok_or_else(|| {
+                    WireError::new(
+                        ErrorCode::Capability,
+                        format!("connect: this process reaches no service of the node ({service})"),
+                    )
+                })?;
+                return node.connect(service).await;
             }
             // Spike 11: the cell's namespace says where it may connect.
             let mut resolved = None;
             // (Where the operator routed one of its requests is the operator's choice.)
-            let routed = ex.rewrites.lock().unwrap().contains(&address) || http::rewrite_target(&address);
-            if let (false, Some(manifest), Some(class)) = (routed, self.manifest.get(), Host::class_of(&ex)) {
+            let routed =
+                ex.rewrites.lock().unwrap().contains(&address) || http::rewrite_target(&address);
+            if let (false, Some(manifest), Some(class)) =
+                (routed, self.manifest.get(), Host::class_of(&ex))
+            {
                 let named = manifest.check_outbound(&class, &address)?;
                 let (name, port) = crate::manifest::split_address(&address);
-                let port = port.ok_or_else(|| WireError::new(ErrorCode::Application, format!("connect {address}: an address names its port")))?;
-                resolved = Some(crate::egress::destination(&name, port, named).await.map_err(|why| WireError::new(ErrorCode::Capability, format!("outbound: {why}")))?);
+                let port = port.ok_or_else(|| {
+                    WireError::new(
+                        ErrorCode::Application,
+                        format!("connect {address}: an address names its port"),
+                    )
+                })?;
+                resolved = Some(
+                    crate::egress::destination(&name, port, named)
+                        .await
+                        .map_err(|why| {
+                            WireError::new(ErrorCode::Capability, format!("outbound: {why}"))
+                        })?,
+                );
             }
             self.check_effects("socket", Some(&address))?;
             let txid = self.gate(&ex, "fetch", &message["ticket"]).await?;
@@ -3495,17 +4109,29 @@ impl Host {
                 }
             };
             let stream = tokio::time::timeout(Duration::from_secs(10), connecting)
-            .await
-            .map_err(|_| WireError::new(ErrorCode::Application, format!("connect {address}: timed out")))?
-            .map_err(|e| WireError::new(ErrorCode::Application, format!("connect {address}: {e}")))?;
+                .await
+                .map_err(|_| {
+                    WireError::new(
+                        ErrorCode::Application,
+                        format!("connect {address}: timed out"),
+                    )
+                })?
+                .map_err(|e| {
+                    WireError::new(ErrorCode::Application, format!("connect {address}: {e}"))
+                })?;
             let _ = stream.set_nodelay(true);
-            Ok::<_, WireError>(stream)
+            Ok::<Carried, WireError>(Box::new(stream))
         }
         .await;
         let stream = match opened {
             Ok(stream) => stream,
             Err(error) => {
-                ex.send(HostMessage::SocketResult { id: wire_id(&id), ok: false, sid: None, error: Some(error) });
+                ex.send(HostMessage::SocketResult {
+                    id: wire_id(&id),
+                    ok: false,
+                    sid: None,
+                    error: Some(error),
+                });
                 return;
             }
         };
@@ -3514,8 +4140,18 @@ impl Host {
         if message["direct"] == json!(true) {
             let made = self.direct_socket(&ex, sid, stream, websocket);
             ex.send(match made {
-                Ok(()) => HostMessage::SocketResult { id: wire_id(&id), ok: true, sid: Some(sid), error: None },
-                Err(error) => HostMessage::SocketResult { id: wire_id(&id), ok: false, sid: None, error: Some(error) },
+                Ok(()) => HostMessage::SocketResult {
+                    id: wire_id(&id),
+                    ok: true,
+                    sid: Some(sid),
+                    error: None,
+                },
+                Err(error) => HostMessage::SocketResult {
+                    id: wire_id(&id),
+                    ok: false,
+                    sid: None,
+                    error: Some(error),
+                },
             });
             return;
         }
@@ -3530,17 +4166,24 @@ impl Host {
                     Ok(0) => break None,
                     Ok(n) => reading.send(HostMessage::SocketData {
                         sid,
-                        data: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &buffer[..n]),
+                        data: base64::Engine::encode(
+                            &base64::engine::general_purpose::STANDARD,
+                            &buffer[..n],
+                        ),
                     }),
                     Err(e) => break Some(e.to_string()),
                 }
             };
             reading.send(HostMessage::SocketEnd { sid, error: end });
         });
-        ex.sockets
-            .lock()
-            .unwrap()
-            .insert(sid, SocketSlot { writes, reader, websocket });
+        ex.sockets.lock().unwrap().insert(
+            sid,
+            SocketSlot {
+                writes,
+                reader,
+                websocket,
+            },
+        );
         // Each chunk passes the gate, then is written, in the order queued.
         let host = self.clone();
         let writer = ex.clone();
@@ -3563,38 +4206,58 @@ impl Host {
                 }
                 let mut closed = false;
                 for (request, data, ticket) in waiting {
-                if closed {
-                    writer.send(HostMessage::SocketResult { id: wire_id(&request), ok: false, sid: None, error: Some(WireError::new(ErrorCode::Application, "the socket is closed")) });
-                    continue;
-                }
-                let requested_us = now_us();
-                let written = async {
-                    let txid = host.gate(&writer, "fetch", &ticket).await?;
-                    host.decide(&writer, "socket", txid, Vec::new(), requested_us)?;
-                    write
-                        .write_all(&data)
-                        .await
-                        .map_err(|e| WireError::new(ErrorCode::Application, format!("socket write: {e}")))
-                }
-                .await;
-                let failed = written.is_err();
-                writer.send(match written {
-                    Ok(()) => HostMessage::SocketResult { id: wire_id(&request), ok: true, sid: None, error: None },
-                    Err(error) => {
-                        HostMessage::SocketResult { id: wire_id(&request), ok: false, sid: None, error: Some(error) }
+                    if closed {
+                        writer.send(HostMessage::SocketResult {
+                            id: wire_id(&request),
+                            ok: false,
+                            sid: None,
+                            error: Some(WireError::new(
+                                ErrorCode::Application,
+                                "the socket is closed",
+                            )),
+                        });
+                        continue;
                     }
-                });
-                if failed {
-                    writer.sockets.lock().unwrap().remove(&sid);
-                    closed = true;
-                }
+                    let requested_us = now_us();
+                    let written = async {
+                        let txid = host.gate(&writer, "fetch", &ticket).await?;
+                        host.decide(&writer, "socket", txid, Vec::new(), requested_us)?;
+                        write.write_all(&data).await.map_err(|e| {
+                            WireError::new(ErrorCode::Application, format!("socket write: {e}"))
+                        })
+                    }
+                    .await;
+                    let failed = written.is_err();
+                    writer.send(match written {
+                        Ok(()) => HostMessage::SocketResult {
+                            id: wire_id(&request),
+                            ok: true,
+                            sid: None,
+                            error: None,
+                        },
+                        Err(error) => HostMessage::SocketResult {
+                            id: wire_id(&request),
+                            ok: false,
+                            sid: None,
+                            error: Some(error),
+                        },
+                    });
+                    if failed {
+                        writer.sockets.lock().unwrap().remove(&sid);
+                        closed = true;
+                    }
                 }
                 if closed {
                     break;
                 }
             }
         });
-        ex.send(HostMessage::SocketResult { id: wire_id(&id), ok: true, sid: Some(sid), error: None });
+        ex.send(HostMessage::SocketResult {
+            id: wire_id(&id),
+            ok: true,
+            sid: Some(sid),
+            error: None,
+        });
     }
 
     /// A cell's connection its runtime holds itself: a socket beside the
@@ -3606,19 +4269,43 @@ impl Host {
     /// when asked, as it does for a database session's bytes. That moment
     /// is after the write was made, so a batch can wait for more than it
     /// must, never less.
-    fn direct_socket(self: &Arc<Self>, ex: &Arc<Executor>, sid: u64, upstream: tokio::net::TcpStream, websocket: bool) -> Result<(), WireError> {
+    fn direct_socket(
+        self: &Arc<Self>,
+        ex: &Arc<Executor>,
+        sid: u64,
+        upstream: Carried,
+        websocket: bool,
+    ) -> Result<(), WireError> {
         if std::env::var("INKIBRA_CELL_DIRECT_SOCKETS").as_deref() == Ok("0") {
-            return Err(WireError::new(ErrorCode::Capability, "direct sockets are off on this node"));
+            return Err(WireError::new(
+                ErrorCode::Capability,
+                "direct sockets are off on this node",
+            ));
         }
         let dir = ex
             .proc
             .slot_dir
             .as_ref()
             .map(|slot| slot.join("sock"))
-            .or_else(|| ex.proc.stall_file.as_ref().and_then(|file| file.parent().map(Path::to_path_buf)))
-            .ok_or_else(|| WireError::new(ErrorCode::Capability, "this process has no place for a socket of its own"))?;
+            .or_else(|| {
+                ex.proc
+                    .stall_file
+                    .as_ref()
+                    .and_then(|file| file.parent().map(Path::to_path_buf))
+            })
+            .ok_or_else(|| {
+                WireError::new(
+                    ErrorCode::Capability,
+                    "this process has no place for a socket of its own",
+                )
+            })?;
         let file = dir.join(format!("direct-{sid}.sock"));
-        let listener = crate::ns::bind_unix(&file).map_err(|error| WireError::new(ErrorCode::Application, format!("a socket for the connection: {error}")))?;
+        let listener = crate::ns::bind_unix(&file).map_err(|error| {
+            WireError::new(
+                ErrorCode::Application,
+                format!("a socket for the connection: {error}"),
+            )
+        })?;
         let (host, writer) = (self.clone(), ex.clone());
         let carrying = tokio::spawn(async move {
             use tokio::io::AsyncReadExt;
@@ -3629,7 +4316,7 @@ impl Host {
                 return;
             };
             let (mut from_cell, mut to_cell) = client.into_split();
-            let (mut from_peer, mut to_peer) = upstream.into_split();
+            let (mut from_peer, mut to_peer) = tokio::io::split(upstream);
             let failed = tokio::sync::Notify::new();
             let inward = async {
                 let _ = tokio::io::copy(&mut from_peer, &mut to_cell).await;
@@ -3665,7 +4352,14 @@ impl Host {
         });
         // (Nothing is queued for it: its writes do not come as messages.)
         let (writes, _) = mpsc::unbounded_channel::<(Value, Vec<u8>, Value)>();
-        ex.sockets.lock().unwrap().insert(sid, SocketSlot { writes, reader: carrying, websocket });
+        ex.sockets.lock().unwrap().insert(
+            sid,
+            SocketSlot {
+                writes,
+                reader: carrying,
+                websocket,
+            },
+        );
         Ok(())
     }
 
@@ -3784,7 +4478,12 @@ impl Host {
             Value::Null => Vec::new(),
             other => vec![other],
         };
-        ex.send(HostMessage::Invoke { id, method: method.to_string(), args, chain: chain.clone() });
+        ex.send(HostMessage::Invoke {
+            id,
+            method: method.to_string(),
+            args,
+            chain: chain.clone(),
+        });
         let mut frames = Vec::new();
         loop {
             match rx.recv().await {
@@ -3813,7 +4512,8 @@ impl Host {
                             ticket: self.cfg.external_storage.then_some(ticket),
                         })
                     } else {
-                        Err(error.unwrap_or_else(|| WireError::new(ErrorCode::Application, "failed")))
+                        Err(error
+                            .unwrap_or_else(|| WireError::new(ErrorCode::Application, "failed")))
                     };
                 }
                 None => {
@@ -3838,16 +4538,42 @@ impl Host {
     fn container_of(
         &self,
         ex: &Arc<Executor>,
-    ) -> Result<(String, String, &crate::manifest::ContainerEntry, &Arc<dyn Containers>), WireError> {
-        let cell = ex.cell.lock().unwrap().clone().ok_or_else(|| WireError::new(ErrorCode::Capability, "a container belongs to a cell"))?;
-        let manifest = self.manifest.get().ok_or_else(|| WireError::new(ErrorCode::Capability, "this release declares no containers"))?;
+    ) -> Result<
+        (
+            String,
+            String,
+            &crate::manifest::ContainerEntry,
+            &Arc<dyn Containers>,
+        ),
+        WireError,
+    > {
+        let cell = ex.cell.lock().unwrap().clone().ok_or_else(|| {
+            WireError::new(ErrorCode::Capability, "a container belongs to a cell")
+        })?;
+        let manifest = self.manifest.get().ok_or_else(|| {
+            WireError::new(ErrorCode::Capability, "this release declares no containers")
+        })?;
         let container = manifest
             .cells
             .get(&cell.cell)
             .and_then(|entry| entry.container.as_ref())
-            .ok_or_else(|| WireError::new(ErrorCode::Capability, format!("{} declares no container", cell.cell)))?;
-        let containers = self.containers.get().ok_or_else(|| WireError::new(ErrorCode::Capability, "this node runs no containers"))?;
-        let scope = cell.owner.lock().unwrap().as_ref().map(|(scope, _)| scope.clone()).unwrap_or_else(|| format!("{}:{}", cell.cell, cell.key));
+            .ok_or_else(|| {
+                WireError::new(
+                    ErrorCode::Capability,
+                    format!("{} declares no container", cell.cell),
+                )
+            })?;
+        let containers = self
+            .containers
+            .get()
+            .ok_or_else(|| WireError::new(ErrorCode::Capability, "this node runs no containers"))?;
+        let scope = cell
+            .owner
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(scope, _)| scope.clone())
+            .unwrap_or_else(|| format!("{}:{}", cell.cell, cell.key));
         let class = format!("{}:{}", manifest.deployment, cell.cell);
         Ok((scope, class, container, containers))
     }
@@ -3862,13 +4588,32 @@ impl Host {
         let Some(store) = args.get("store").cloned() else {
             return Ok(args);
         };
-        let name = store
-            .as_str()
-            .ok_or_else(|| WireError::new(ErrorCode::Capability, "a pack store is named by its object store binding"))?;
-        let cell = ex.cell.lock().unwrap().clone().ok_or_else(|| WireError::new(ErrorCode::Capability, "a container belongs to a cell"))?;
-        let manifest = self.manifest.get().ok_or_else(|| WireError::new(ErrorCode::Capability, "this release declares no object stores"))?;
-        let not_granted = || WireError::new(ErrorCode::Capability, format!("object store {name}: this cell's namespace does not grant it"));
-        if !manifest.object_stores_for(&cell.cell).iter().any(|granted| granted == name) {
+        let name = store.as_str().ok_or_else(|| {
+            WireError::new(
+                ErrorCode::Capability,
+                "a pack store is named by its object store binding",
+            )
+        })?;
+        let cell = ex.cell.lock().unwrap().clone().ok_or_else(|| {
+            WireError::new(ErrorCode::Capability, "a container belongs to a cell")
+        })?;
+        let manifest = self.manifest.get().ok_or_else(|| {
+            WireError::new(
+                ErrorCode::Capability,
+                "this release declares no object stores",
+            )
+        })?;
+        let not_granted = || {
+            WireError::new(
+                ErrorCode::Capability,
+                format!("object store {name}: this cell's namespace does not grant it"),
+            )
+        };
+        if !manifest
+            .object_stores_for(&cell.cell)
+            .iter()
+            .any(|granted| granted == name)
+        {
             return Err(not_granted());
         }
         let entry = manifest.object_stores.get(name).ok_or_else(not_granted)?;
@@ -3895,7 +4640,13 @@ impl Host {
     /// app: `app({ objectStores })`), held at the gate as the fetch it
     /// replaces was, and carried out by the node with the store's settings
     /// resolved here. Nothing of the store's credentials reaches the process.
-    async fn objects_request(&self, ex: &Arc<Executor>, request: &WireRequest, message: &Value, requested_us: f64) -> Result<http::WireResponse, WireError> {
+    async fn objects_request(
+        &self,
+        ex: &Arc<Executor>,
+        request: &WireRequest,
+        message: &Value,
+        requested_us: f64,
+    ) -> Result<http::WireResponse, WireError> {
         let path = request
             .url
             .split("://")
@@ -3903,17 +4654,39 @@ impl Host {
             .and_then(|rest| rest.find('/').map(|slash| rest[slash..].to_string()))
             .unwrap_or_else(|| "/".into());
         let rest = path.trim_start_matches('/');
-        let (name, key) = rest.split_once(['/', '?']).map_or((rest, ""), |(name, _)| (name, &rest[name.len()..]));
+        let (name, key) = rest
+            .split_once(['/', '?'])
+            .map_or((rest, ""), |(name, _)| (name, &rest[name.len()..]));
         let name = name.to_string();
-        let manifest = self.manifest.get().ok_or_else(|| WireError::new(ErrorCode::Capability, "this release declares no object stores"))?;
+        let manifest = self.manifest.get().ok_or_else(|| {
+            WireError::new(
+                ErrorCode::Capability,
+                "this release declares no object stores",
+            )
+        })?;
         let granted = match Host::class_of(ex) {
             Some(class) => manifest.object_stores_for(&class),
             None => manifest.app.object_stores.clone(),
         };
-        if !granted.iter().any(|store| *store == name) {
-            return Err(WireError::new(ErrorCode::Capability, format!("object store {name}: not granted to this {}", if Host::class_of(ex).is_some() { "cell's namespace" } else { "app" })));
+        if !granted.contains(&name) {
+            return Err(WireError::new(
+                ErrorCode::Capability,
+                format!(
+                    "object store {name}: not granted to this {}",
+                    if Host::class_of(ex).is_some() {
+                        "cell's namespace"
+                    } else {
+                        "app"
+                    }
+                ),
+            ));
         }
-        let entry = manifest.object_stores.get(&name).ok_or_else(|| WireError::new(ErrorCode::Capability, format!("object store {name}: not declared")))?;
+        let entry = manifest.object_stores.get(&name).ok_or_else(|| {
+            WireError::new(
+                ErrorCode::Capability,
+                format!("object store {name}: not declared"),
+            )
+        })?;
         let secrets = self.secrets();
         let endpoint = secrets.resolve(&entry.endpoint)?;
         let mut store = json!({
@@ -3932,11 +4705,26 @@ impl Host {
         // itself (a private address only so, a metadata server never), the
         // environment's effects switch, then the gate. (`gs://` is Cloud
         // Storage's own API, reached by the node with its own identity.)
-        let authority = endpoint.split("://").nth(1).unwrap_or(&endpoint).split(['/', '?']).next().unwrap_or("").to_string();
+        let authority = endpoint
+            .split("://")
+            .nth(1)
+            .unwrap_or(&endpoint)
+            .split(['/', '?'])
+            .next()
+            .unwrap_or("")
+            .to_string();
         if !endpoint.starts_with("gs://") {
             let (host, port) = crate::manifest::split_address(&authority);
-            let port = port.unwrap_or(if endpoint.starts_with("https://") { 443 } else { 80 });
-            let checked = crate::egress::destination(&host, port, true).await.map_err(|why| WireError::new(ErrorCode::Capability, format!("object store {name}: {why}")))?;
+            let port = port.unwrap_or(if endpoint.starts_with("https://") {
+                443
+            } else {
+                80
+            });
+            let checked = crate::egress::destination(&host, port, true)
+                .await
+                .map_err(|why| {
+                    WireError::new(ErrorCode::Capability, format!("object store {name}: {why}"))
+                })?;
             // The node connects to the address checked here, not to whatever
             // the name resolves to when the request is sent.
             store["connectTo"] = json!(checked.to_string());
@@ -3944,22 +4732,52 @@ impl Host {
         self.check_effects("fetch", Some(&authority))?;
         let txid = self.gate(ex, "fetch", &message["ticket"]).await?;
         self.decide(ex, "fetch", txid, Vec::new(), requested_us)?;
-        let node = self.node_services.get().ok_or_else(|| WireError::new(ErrorCode::Capability, "this node keeps no object stores"))?;
+        let node = self.node_services.get().ok_or_else(|| {
+            WireError::new(ErrorCode::Capability, "this node keeps no object stores")
+        })?;
         // `/<key>`, or `/?list…` for a listing.
-        let key_path = if key.starts_with('/') { key.to_string() } else { format!("/{key}") };
-        let (status, headers, body) = node.objects(&store, &request.method, &key_path, request.headers.clone(), request.body_bytes().into()).await?;
-        Ok(http::WireResponse { status, headers, body: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &body) })
+        let key_path = if key.starts_with('/') {
+            key.to_string()
+        } else {
+            format!("/{key}")
+        };
+        let (status, headers, body) = node
+            .objects(
+                &store,
+                &request.method,
+                &key_path,
+                request.headers.clone(),
+                request.body_bytes().into(),
+            )
+            .await?;
+        Ok(http::WireResponse {
+            status,
+            headers,
+            body: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &body),
+        })
     }
 
     /// `host:port` the node dials for a port of the cell's running container.
     async fn container_address(&self, ex: &Arc<Executor>, port: u64) -> Result<String, WireError> {
         let (scope, class, container, containers) = self.container_of(ex)?;
-        let address = containers.op(&scope, &class, container, "address", &json!({ "port": port })).await?;
+        let address = containers
+            .op(
+                &scope,
+                &class,
+                container,
+                "address",
+                &json!({ "port": port }),
+            )
+            .await?;
         Ok(address["address"].as_str().unwrap_or_default().to_string())
     }
 
     #[allow(clippy::type_complexity)]
-    async fn container_op(&self, ex: &Arc<Executor>, message: &Value) -> Result<(Value, Option<ContainerAnswer>), WireError> {
+    async fn container_op(
+        &self,
+        ex: &Arc<Executor>,
+        message: &Value,
+    ) -> Result<(Value, Option<ContainerAnswer>), WireError> {
         let op = message["op"].as_str().unwrap_or_default();
         let resolved;
         let args = if matches!(op, "packs.attach" | "packs.adopt") {
@@ -3983,8 +4801,9 @@ impl Host {
             "exec.read" => Ok((run("exec.read", args).await?, None)),
             "exec.wait" => Ok((run("exec.wait", args).await?, None)),
             "exec.drop" => Ok((run("exec.drop", args).await?, None)),
-            "start" | "destroy" | "signal" | "intercept" | "intercept.ws" | "packs.attach" | "packs.detach" | "packs.adopt" | "exec"
-            | "exec.write" | "exec.close" | "exec.kill" | "exec.resize" => {
+            "start" | "destroy" | "signal" | "intercept" | "intercept.ws" | "packs.attach"
+            | "packs.detach" | "packs.adopt" | "exec" | "exec.write" | "exec.close"
+            | "exec.kill" | "exec.resize" => {
                 let requested_us = now_us();
                 self.check_effects("container", None)?;
                 let txid = self.gate(ex, "fetch", &message["ticket"]).await?;
@@ -4010,14 +4829,18 @@ impl Host {
                 let requested_us = now_us();
                 self.check_effects("container", None)?;
                 let port = args["port"].as_u64().unwrap_or(0);
-                let mut request: WireRequest =
-                    serde_json::from_value(args["request"].clone()).map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))?;
+                let mut request: WireRequest = serde_json::from_value(args["request"].clone())
+                    .map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))?;
                 let txid = self.gate(ex, "fetch", &message["ticket"]).await?;
                 self.decide(ex, "container", txid, Vec::new(), requested_us)?;
                 let address = run("address", args).await?;
                 let address = address["address"].as_str().unwrap_or_default().to_string();
                 // The request keeps the name it was made for; the node dials the container.
-                let rest = request.url.split_once("://").map(|(_, rest)| rest.to_string()).unwrap_or_default();
+                let rest = request
+                    .url
+                    .split_once("://")
+                    .map(|(_, rest)| rest.to_string())
+                    .unwrap_or_default();
                 let (authority, path) = match rest.find('/') {
                     Some(slash) => (rest[..slash].to_string(), rest[slash..].to_string()),
                     None => (rest, "/".to_string()),
@@ -4029,10 +4852,21 @@ impl Host {
                 // interface is gone, no reset comes): its exit ends the
                 // request and the body in flight.
                 let mut exited: BoxFuture<'static, String> = {
-                    let (scope, class, entry, containers) = (scope.clone(), class.clone(), container.clone(), containers.clone());
+                    let (scope, class, entry, containers) = (
+                        scope.clone(),
+                        class.clone(),
+                        container.clone(),
+                        containers.clone(),
+                    );
                     Box::pin(async move {
-                        match containers.op(&scope, &class, &entry, "monitor", &json!({})).await {
-                            Ok(value) => format!("the container exited (code {}) before its port {port} answered", value["exitCode"]),
+                        match containers
+                            .op(&scope, &class, &entry, "monitor", &json!({}))
+                            .await
+                        {
+                            Ok(value) => format!(
+                                "the container exited (code {}) before its port {port} answered",
+                                value["exitCode"]
+                            ),
                             Err(error) => format!("the container's port {port}: {}", error.message),
                         }
                     })
@@ -4041,8 +4875,14 @@ impl Host {
                     Value::Null,
                     Some(Box::pin(async move {
                         // The port is not listening (yet): `@cloudflare/containers` waits on this phrase.
-                        let refused = |error: anyhow::Error| WireError::new(ErrorCode::Application, format!("The container is not listening on port {port}: {error:#}"));
-                        let gone = |message: String| WireError::new(ErrorCode::Application, message);
+                        let refused = |error: anyhow::Error| {
+                            WireError::new(
+                                ErrorCode::Application,
+                                format!("The container is not listening on port {port}: {error:#}"),
+                            )
+                        };
+                        let gone =
+                            |message: String| WireError::new(ErrorCode::Application, message);
                         let host = [("host", authority)];
                         if stream {
                             let (status, headers, body) = tokio::select! {
@@ -4050,18 +4890,27 @@ impl Host {
                                 message = &mut exited => return Err(gone(message)),
                             };
                             let value = json!({ "status": status, "headers": headers, "body": "", "stream": true });
-                            let parts = incoming_parts(body, format!("the container's port {port}"));
+                            let parts =
+                                incoming_parts(body, format!("the container's port {port}"));
                             return Ok((value, Some(parts_until(parts, exited))));
                         }
                         let response = tokio::select! {
                             sent = http::send(&request, &host) => sent.map_err(refused)?,
                             message = &mut exited => return Err(gone(message)),
                         };
-                        Ok((serde_json::to_value(response).map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))?, None))
+                        Ok((
+                            serde_json::to_value(response).map_err(|e| {
+                                WireError::new(ErrorCode::Application, e.to_string())
+                            })?,
+                            None,
+                        ))
                     })),
                 ))
             }
-            other => Err(WireError::new(ErrorCode::Application, format!("unknown container operation {other}"))),
+            other => Err(WireError::new(
+                ErrorCode::Application,
+                format!("unknown container operation {other}"),
+            )),
         }
     }
 
@@ -4079,7 +4928,8 @@ impl Host {
             let chain_value = chain.get_or_insert_with(|| Chain {
                 id: format!("{:016x}", rand::random::<u64>()),
                 stack: Vec::new(),
-                deadline: now_us() / 1000.0 + deadline_ms.unwrap_or(self.cfg.default_deadline.as_secs_f64() * 1000.0),
+                deadline: now_us() / 1000.0
+                    + deadline_ms.unwrap_or(self.cfg.default_deadline.as_secs_f64() * 1000.0),
                 caller: None,
             });
             if let Some(ms) = deadline_ms {
@@ -4089,7 +4939,15 @@ impl Host {
             // Spike 11: a call to another deployment's cell.
             if let Some(service) = message["service"].as_str() {
                 return self
-                    .service_call(&ex, service, &target, &method, message["args"].clone(), chain.take(), &message["ticket"])
+                    .service_call(
+                        &ex,
+                        service,
+                        &target,
+                        &method,
+                        message["args"].clone(),
+                        chain.take(),
+                        &message["ticket"],
+                    )
                     .await;
             }
             // A cell of this deployment: in the caller's environment.
@@ -4113,7 +4971,10 @@ impl Host {
         }
         .await;
         // A caller that was fenced meanwhile gets nothing back.
-        ex.send(HostMessage::CallResult { id: wire_id(&id), outcome: ValueOutcome::from_result(result.map(|invoked| invoked.value)) });
+        ex.send(HostMessage::CallResult {
+            id: wire_id(&id),
+            outcome: ValueOutcome::from_result(result.map(|invoked| invoked.value)),
+        });
     }
 
     // ---- services (spike 11) --------------------------------------------------
@@ -4121,19 +4982,24 @@ impl Host {
     /// The deployment a service names, if the calling cell's namespace grants
     /// it; and, for a deployment on another fleet, its nodes and the key.
     /// (One on this node's own fleet has neither: the call stays here.)
-    fn service_route(&self, ex: &Executor, service: &str) -> Result<(Arc<Manifest>, String, Vec<String>, String), WireError> {
+    fn service_route(
+        &self,
+        ex: &Executor,
+        service: &str,
+    ) -> Result<(Arc<Manifest>, String, Vec<String>, String), WireError> {
         self.check_effects(&format!("service {service}"), None)?;
-        let manifest = self
-            .manifest
-            .get()
-            .cloned()
-            .ok_or_else(|| WireError::new(ErrorCode::Capability, "services need a release manifest"))?;
+        let manifest = self.manifest.get().cloned().ok_or_else(|| {
+            WireError::new(ErrorCode::Capability, "services need a release manifest")
+        })?;
         let class = Host::class_of(ex);
         // A cell's own deployment needs no declaration and no grant.
         let deployment = if service == crate::service::SELF_SERVICE {
             manifest.deployment.clone()
         } else {
-            manifest.service_for(class.as_deref(), service)?.deployment.clone()
+            manifest
+                .service_for(class.as_deref(), service)?
+                .deployment
+                .clone()
         };
         if self.local_services.get().is_some() {
             return Ok((manifest, deployment, Vec::new(), String::new()));
@@ -4144,7 +5010,12 @@ impl Host {
             .get(&deployment)
             .cloned()
             .filter(|nodes| !nodes.is_empty())
-            .ok_or_else(|| WireError::new(ErrorCode::Unavailable, format!("no node of deployment {deployment} is known")))?;
+            .ok_or_else(|| {
+                WireError::new(
+                    ErrorCode::Unavailable,
+                    format!("no node of deployment {deployment} is known"),
+                )
+            })?;
         Ok((manifest, deployment, nodes, directory.key))
     }
 
@@ -4171,7 +5042,10 @@ impl Host {
                 }
             }
         }
-        Err(WireError::new(ErrorCode::Unavailable, format!("no node took the request: {last}")))
+        Err(WireError::new(
+            ErrorCode::Unavailable,
+            format!("no node took the request: {last}"),
+        ))
     }
 
     /// A cell's call to another deployment's cell (`service().call`).
@@ -4188,10 +5062,15 @@ impl Host {
     ) -> Result<Invoked, WireError> {
         let requested_us = now_us();
         let (manifest, deployment, nodes, key) = self.service_route(ex, service)?;
-        let mut chain = chain.ok_or_else(|| WireError::new(ErrorCode::Application, "a service call needs a chain"))?;
+        let mut chain = chain.ok_or_else(|| {
+            WireError::new(ErrorCode::Application, "a service call needs a chain")
+        })?;
         let remaining_ms = chain.deadline - now_us() / 1000.0;
         if remaining_ms <= 0.0 {
-            return Err(WireError::new(ErrorCode::DeadlineExceeded, format!("{service}: the chain's deadline has passed")));
+            return Err(WireError::new(
+                ErrorCode::DeadlineExceeded,
+                format!("{service}: the chain's deadline has passed"),
+            ));
         }
         // The call is an output of the calling cell.
         let txid = self.gate(ex, "call", ticket).await?;
@@ -4199,13 +5078,30 @@ impl Host {
         let scope = format!("{}:{}", target.cell, target.key);
         chain.caller = Some(format!("deployment:{}", manifest.deployment));
         if let Some(local) = self.local_services.get() {
-            return local.call(&manifest.deployment, &deployment, target.clone(), method.to_string(), args, chain).await;
+            return local
+                .call(
+                    &manifest.deployment,
+                    &deployment,
+                    target.clone(),
+                    method.to_string(),
+                    args,
+                    chain,
+                )
+                .await;
         }
-        let signature = crate::service::sign(&key, &crate::service::signing_input(&manifest.deployment, &scope, &chain));
-        let body = json!({ "method": method, "args": args, "chain": chain }).to_string().into_bytes();
+        let signature = crate::service::sign(
+            &key,
+            &crate::service::signing_input(&manifest.deployment, &scope, &chain),
+        );
+        let body = json!({ "method": method, "args": args, "chain": chain })
+            .to_string()
+            .into_bytes();
         let headers = vec![
             ("content-type".to_string(), "application/json".to_string()),
-            (crate::service::FROM_HEADER.to_string(), manifest.deployment.clone()),
+            (
+                crate::service::FROM_HEADER.to_string(),
+                manifest.deployment.clone(),
+            ),
             (crate::service::SIGNATURE_HEADER.to_string(), signature),
         ];
         let deadline = chain.deadline;
@@ -4221,7 +5117,12 @@ impl Host {
         .map_err(|error| {
             // Out of time: the chain's deadline, as within a deployment.
             if now_us() / 1000.0 >= deadline - 1.0 {
-                WireError::new(ErrorCode::DeadlineExceeded, format!("{service} {scope}.{method} did not finish before the chain's deadline"))
+                WireError::new(
+                    ErrorCode::DeadlineExceeded,
+                    format!(
+                        "{service} {scope}.{method} did not finish before the chain's deadline"
+                    ),
+                )
             } else {
                 error
             }
@@ -4229,11 +5130,15 @@ impl Host {
         let reply: Value = serde_json::from_slice(&body).map_err(|_| {
             WireError::new(
                 ErrorCode::Unavailable,
-                format!("{deployment} {scope}: {status} {}", String::from_utf8_lossy(&body)),
+                format!(
+                    "{deployment} {scope}: {status} {}",
+                    String::from_utf8_lossy(&body)
+                ),
             )
         })?;
         if reply["ok"] == json!(true) {
-            serde_json::from_value(reply["invoked"].clone()).map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))
+            serde_json::from_value(reply["invoked"].clone())
+                .map_err(|e| WireError::new(ErrorCode::Application, e.to_string()))
         } else {
             Err(serde_json::from_value(reply["error"].clone())
                 .unwrap_or_else(|_| WireError::new(ErrorCode::Application, reply.to_string())))
@@ -4252,7 +5157,11 @@ impl Host {
     ) -> Result<(u16, Vec<(String, String)>, BodyStream), WireError> {
         let requested_us = now_us();
         let (manifest, deployment, _nodes, _key) = self.service_route(ex, service)?;
-        let local = self.local_services.get().cloned().ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no local services"))?;
+        let local = self
+            .local_services
+            .get()
+            .cloned()
+            .ok_or_else(|| WireError::new(ErrorCode::Unavailable, "no local services"))?;
         let txid = self.gate(ex, "fetch", &message["ticket"]).await?;
         self.decide(ex, "service-fetch", txid, Vec::new(), requested_us)?;
         let path = request
@@ -4264,7 +5173,10 @@ impl Host {
         let mut headers: Vec<(String, String)> = request
             .headers
             .iter()
-            .filter(|(name, _)| !name.eq_ignore_ascii_case(crate::service::CALLER_HEADER) && !name.eq_ignore_ascii_case(crate::service::URL_HEADER))
+            .filter(|(name, _)| {
+                !name.eq_ignore_ascii_case(crate::service::CALLER_HEADER)
+                    && !name.eq_ignore_ascii_case(crate::service::URL_HEADER)
+            })
             .cloned()
             .collect();
         headers.push((crate::service::URL_HEADER.to_string(), request.url.clone()));
@@ -4272,7 +5184,16 @@ impl Host {
             Some(parts) => RequestBody::Streaming(parts),
             None => RequestBody::Whole(request.body_bytes().into()),
         };
-        local.fetch_stream(&manifest.deployment, &deployment, &request.method, &path, headers, body).await
+        local
+            .fetch_stream(
+                &manifest.deployment,
+                &deployment,
+                &request.method,
+                &path,
+                headers,
+                body,
+            )
+            .await
     }
 
     /// A cell's request to another deployment's app process (`service().fetch`).
@@ -4285,12 +5206,13 @@ impl Host {
     ) -> Result<http::WireResponse, WireError> {
         let requested_us = now_us();
         let (manifest, _deployment, nodes, key) = self.service_route(ex, service)?;
-        let chain: Chain = serde_json::from_value(message["chain"].clone()).unwrap_or_else(|_| Chain {
-            id: format!("{:016x}", rand::random::<u64>()),
-            stack: Vec::new(),
-            deadline: now_us() / 1000.0 + self.cfg.default_deadline.as_secs_f64() * 1000.0,
-            caller: None,
-        });
+        let chain: Chain =
+            serde_json::from_value(message["chain"].clone()).unwrap_or_else(|_| Chain {
+                id: format!("{:016x}", rand::random::<u64>()),
+                stack: Vec::new(),
+                deadline: now_us() / 1000.0 + self.cfg.default_deadline.as_secs_f64() * 1000.0,
+                caller: None,
+            });
         let remaining_ms = (chain.deadline - now_us() / 1000.0).max(1.0);
         let txid = self.gate(ex, "fetch", &message["ticket"]).await?;
         self.decide(ex, "service-fetch", txid, Vec::new(), requested_us)?;
@@ -4305,22 +5227,43 @@ impl Host {
         let mut headers: Vec<(String, String)> = request
             .headers
             .iter()
-            .filter(|(name, _)| !name.eq_ignore_ascii_case(crate::service::CALLER_HEADER) && !name.eq_ignore_ascii_case(crate::service::URL_HEADER))
+            .filter(|(name, _)| {
+                !name.eq_ignore_ascii_case(crate::service::CALLER_HEADER)
+                    && !name.eq_ignore_ascii_case(crate::service::URL_HEADER)
+            })
             .cloned()
             .collect();
         headers.push((crate::service::URL_HEADER.to_string(), request.url.clone()));
         if let Some(local) = self.local_services.get() {
-            let (status, headers, body) = local.fetch(&manifest.deployment, &_deployment, &request.method, &path, headers, request.body_bytes().into()).await?;
+            let (status, headers, body) = local
+                .fetch(
+                    &manifest.deployment,
+                    &_deployment,
+                    &request.method,
+                    &path,
+                    headers,
+                    request.body_bytes().into(),
+                )
+                .await?;
             return Ok(http::WireResponse {
                 status,
                 headers,
                 body: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &body),
             });
         }
-        let signature = crate::service::sign(&key, &crate::service::signing_input(&manifest.deployment, &target, &chain));
-        headers.push((crate::service::FROM_HEADER.to_string(), manifest.deployment.clone()));
+        let signature = crate::service::sign(
+            &key,
+            &crate::service::signing_input(&manifest.deployment, &target, &chain),
+        );
+        headers.push((
+            crate::service::FROM_HEADER.to_string(),
+            manifest.deployment.clone(),
+        ));
         headers.push((crate::service::SIGNATURE_HEADER.to_string(), signature));
-        headers.push(("x-cell-chain".to_string(), serde_json::to_string(&chain).unwrap_or_default()));
+        headers.push((
+            "x-cell-chain".to_string(),
+            serde_json::to_string(&chain).unwrap_or_default(),
+        ));
         let (status, headers, body) = Host::post_to_service(
             &nodes,
             &request.method,
@@ -4366,9 +5309,17 @@ impl Host {
         // `__import`) are the runtime's alone; `__gate` only reads counters.
         // (A WebSocket's events come from the app process that holds it:
         // this deployment's, or a deployment the namespace lets call it.)
-        let socket_event = matches!(method, "__ws_message" | "__ws_close") && matches!(caller, Caller::App | Caller::Deployment(_));
-        if method.starts_with("__") && method != "__gate" && caller != Caller::Runtime && !socket_event {
-            return Err(WireError::new(ErrorCode::Capability, format!("{method} is the runtime's")));
+        let socket_event = matches!(method, "__ws_message" | "__ws_close")
+            && matches!(caller, Caller::App | Caller::Deployment(_));
+        if method.starts_with("__")
+            && method != "__gate"
+            && caller != Caller::Runtime
+            && !socket_event
+        {
+            return Err(WireError::new(
+                ErrorCode::Capability,
+                format!("{method} is the runtime's"),
+            ));
         }
         // Spike 11: the namespace says who may call its cells.
         if let Some(manifest) = self.manifest.get() {
@@ -4386,7 +5337,10 @@ impl Host {
         // waiting call is suspended at its I/O, and the new one runs beside
         // it (a self-call, A -> B -> A). Only a cell that runs one event at a
         // time would wait on itself, so only there is a cycle refused.
-        if self.cycle_detection.load(Ordering::SeqCst) && !self.cfg.interleave && chain.stack.contains(&key) {
+        if self.cycle_detection.load(Ordering::SeqCst)
+            && !self.cfg.interleave
+            && chain.stack.contains(&key)
+        {
             return Err(WireError::new(
                 ErrorCode::CallCycle,
                 format!(
@@ -4408,7 +5362,10 @@ impl Host {
                 .map_err(|e| WireError::new(ErrorCode::Application, format!("{e:#}")))?
         } else {
             self.held(&target.id()).ok_or_else(|| {
-                WireError::new(ErrorCode::NotOwner, format!("this host does not hold {key}"))
+                WireError::new(
+                    ErrorCode::NotOwner,
+                    format!("this host does not hold {key}"),
+                )
             })?
         };
         let work = async {
@@ -4423,10 +5380,9 @@ impl Host {
                     format!("this host no longer holds {key}"),
                 ));
             }
-            let ex = self
-                .activate(&cell)
-                .await
-                .map_err(|e| WireError::new(ErrorCode::Application, format!("activation: {e:#}")))?;
+            let ex = self.activate(&cell).await.map_err(|e| {
+                WireError::new(ErrorCode::Application, format!("activation: {e:#}"))
+            })?;
             // Spike 10: a cell flooded with calls is refused past its
             // share, so its neighbours keep theirs (spike 11: its
             // namespace's limit when it names one).

@@ -51,6 +51,9 @@ pub fn enter() {
 
 /// A command whose process starts in `workers` (see the module's doc).
 pub trait IntoWorkers {
+    // A builder step, as `Command`'s own (`arg`, `env`) are: it takes and
+    // gives back `&mut Command`.
+    #[allow(clippy::wrong_self_convention)]
     fn into_workers(&mut self) -> &mut Self;
 }
 
@@ -89,7 +92,8 @@ mod tests {
         // lowering a score needs privilege, so an unprivileged run gives the
         // parent a score other than 0 instead) …
         if std::fs::write("/proc/self/oom_score_adj", "-900").is_err() {
-            std::fs::write("/proc/self/oom_score_adj", "100").expect("raising a score needs no privilege");
+            std::fs::write("/proc/self/oom_score_adj", "100")
+                .expect("raising a score needs no privilege");
         }
         let parent = std::fs::read_to_string("/proc/self/oom_score_adj").unwrap();
         assert_ne!(parent.trim(), "0");

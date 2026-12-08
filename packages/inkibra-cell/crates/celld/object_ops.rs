@@ -154,10 +154,13 @@ fn returns(name: &str) -> bool {
 
 /// A client that connects `host` to `at` and nowhere else, one per pair.
 fn pinned(host: &str, at: std::net::SocketAddr) -> reqwest::Client {
-    static CLIENTS: OnceLock<std::sync::Mutex<HashMap<(String, std::net::SocketAddr), reqwest::Client>>> =
-        OnceLock::new();
+    static CLIENTS: OnceLock<
+        std::sync::Mutex<HashMap<(String, std::net::SocketAddr), reqwest::Client>>,
+    > = OnceLock::new();
     let clients = CLIENTS.get_or_init(Default::default);
-    let mut clients = clients.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut clients = clients
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     clients
         .entry((host.to_string(), at))
         .or_insert_with(|| {
@@ -708,6 +711,11 @@ mod tests {
         assert_eq!(answer.0, 200);
         let request = served.await.unwrap();
         assert!(request.starts_with("GET /b/k "), "{request}");
-        assert!(request.to_ascii_lowercase().contains(&format!("host: store.invalid:{}", at.port())), "{request}");
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains(&format!("host: store.invalid:{}", at.port())),
+            "{request}"
+        );
     }
 }

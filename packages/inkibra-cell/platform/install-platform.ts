@@ -2,8 +2,8 @@
 // service a tenant's account Worker asks about itself and its machines
 // (GitSpace's packages/platform/src/index.ts, compute-provider.ts), in front
 // of GitSpace's sandbox Worker, on the fleet the install runs on. There is
-// no Workers for Platforms here: the install's own script deploys the
-// account Worker (deployments/01-inkibra-cell/gitspace.ts), so this answers
+// no Workers for Platforms here: the drill deploys the account Worker
+// (drills/gitspace.ts), so this answers
 //
 //   GET  /__platform/tenants/<tenant>/state                  the tenant is active, on the release installed (Bearer PLATFORM_TOKEN)
 //   POST /__platform/tenants/<tenant>/deploy | /revert       refused: the install upgrades from its script, not from the account
@@ -94,7 +94,7 @@ export function withInstallPlatform<W extends Handler>(worker: W): Handler {
             error: {
               code: 'PLATFORM_DEPLOY_UNSUPPORTED',
               message:
-                'This install upgrades GitSpace from its install script (deployments/01-inkibra-cell/gitspace.ts), not from the account',
+                'This install upgrades GitSpace from its install script, not from the account',
             },
           },
           { status: 409 },

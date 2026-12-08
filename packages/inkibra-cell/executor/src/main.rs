@@ -193,7 +193,10 @@ fn main() -> Result<()> {
                 "the template did not become ready: {:?}",
                 host.template_events.lock().unwrap()
             );
-            report.insert("template".into(), json!(host.template_events.lock().unwrap().clone()));
+            report.insert(
+                "template".into(),
+                json!(host.template_events.lock().unwrap().clone()),
+            );
         }
         host.pool_ready().await;
         if wants("isolation") {

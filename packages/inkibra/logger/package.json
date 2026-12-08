@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/logger",
-  "version": "4.1.1",
+  "version": "4.1.2",
   "engines": {
     "bun": "v1.4.4"
   },

@@ -3,6 +3,13 @@
 // sent in one push), with its words.
 
 export const MAX_PUSH_BYTES = 64 * 1024 * 1024;
+/**
+ * On a push the front door (`git-http.ts`) found over the limit: the bytes it
+ * sent. Its body is then its commands alone (`pushHead`): the repository
+ * authorises the push as any other and refuses it, without the data. The
+ * front door sets it and drops a client's own.
+ */
+export const PUSH_BYTES_HEADER = 'x-artifacts-push-bytes';
 /** Cloudflare's per-object (per-file) limit, uncompressed. */
 export const MAX_OBJECT_BYTES = 32 * 1024 * 1024;
 
@@ -89,6 +96,31 @@ const concat = (parts: Uint8Array[]): Uint8Array<ArrayBuffer> => {
   return out;
 };
 
+/**
+ * The commands at the start of a push's body, their flush included: what
+ * `tooLargePush` reads of it. `whole` is false when `body` ends before the
+ * flush; `head` then stops at the last command it holds whole.
+ */
+export function pushHead(body: Uint8Array): {
+  head: Uint8Array;
+  whole: boolean;
+} {
+  const decoder = new TextDecoder();
+  let at = 0;
+  while (body.length - at >= 4) {
+    const length = Number.parseInt(
+      decoder.decode(body.subarray(at, at + 4)),
+      16,
+    );
+    // The flush that ends the commands; anything else that is no line ends them too.
+    if (length === 0) return { head: body.subarray(0, at + 4), whole: true };
+    if (!(length >= 4)) return { head: body.subarray(0, at), whole: true };
+    if (at + length > body.length) break;
+    at += length;
+  }
+  return { head: body.subarray(0, at), whole: false };
+}
+
 /** A push's commands (the refs it updates) and the capabilities on its first. */
 export function pushCommands(body: Uint8Array): {
   refs: string[];
@@ -122,12 +154,19 @@ export function pushCommands(body: Uint8Array): {
 
 const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 
-/** Cloudflare's refusal of a push over the per-push limit, as receive-pack's answer. */
-export function tooLargePush(body: Uint8Array): Uint8Array<ArrayBuffer> {
+/**
+ * Cloudflare's refusal of a push over the per-push limit, as receive-pack's
+ * answer. `body` need only hold the push's commands (`pushHead`) when `bytes`
+ * says what the whole push sent.
+ */
+export function tooLargePush(
+  body: Uint8Array,
+  bytes: number = body.length,
+): Uint8Array<ArrayBuffer> {
   const { refs, capabilities } = pushCommands(body);
-  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(body.length)}, limit is ${mib(MAX_PUSH_BYTES)}`;
+  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(bytes)}, limit is ${mib(MAX_PUSH_BYTES)}`;
   const progress = [
-    `error: artifacts_git_receive_pack_request_too_large: this push sent ${body.length.toLocaleString('en-US')} bytes (${mib(body.length)}); the per-push limit is ${MAX_PUSH_BYTES.toLocaleString('en-US')} bytes (${mib(MAX_PUSH_BYTES)}).\n`,
+    `error: artifacts_git_receive_pack_request_too_large: this push sent ${bytes.toLocaleString('en-US')} bytes (${mib(bytes)}); the per-push limit is ${MAX_PUSH_BYTES.toLocaleString('en-US')} bytes (${mib(MAX_PUSH_BYTES)}).\n`,
     'error: the limit applies to the data sent in one push, not to repository storage; retrying the same push will fail again.\n',
     'error: push in smaller steps, for example older commits first with git push <remote> <commit>:<branch>, or split large changes across commits.\n',
   ];

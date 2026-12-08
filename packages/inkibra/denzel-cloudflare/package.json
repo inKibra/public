@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/denzel-cloudflare",
-  "version": "1.1.9",
+  "version": "1.1.11",
   "license": "MIT",
   "description": "Cloudflare Workers runtime adapter for @inkibra/router",
   "main": "index.ts",
@@ -9,6 +9,7 @@
     ".": "./index.ts",
     "./durable-object-quarantine": "./durable-object-quarantine.ts",
     "./durable-object-routes": "./durable-object-routes.ts",
+    "./durable-object-storage-dump": "./durable-object-storage-dump.ts",
     "./secret-binding-codec": "./secret-binding-codec.ts",
     "./secret-binding-codec.schemas": "./secret-binding-codec.schemas.ts",
     "./workflow-operation-transport": "./workflow-operation-transport.ts",

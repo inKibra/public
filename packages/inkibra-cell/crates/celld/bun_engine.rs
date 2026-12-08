@@ -30,13 +30,15 @@
 //! real clocks and the filesystem directly.
 #![allow(clippy::disallowed_methods, clippy::disallowed_types)]
 
-use inkibra_cell_executor::child_cgroup::IntoWorkers as _;
 use anyhow::{Context, Result};
+use inkibra_cell_executor::child_cgroup::IntoWorkers as _;
 use inkibra_cell_executor::host::{
-    Authority, BoxFuture, CellRef, Chain, Config, ErrorCode, Host, Invoked, OutputTicket, Router, Stamp,
-    WireError,
+    Authority, BoxFuture, CellRef, Chain, Config, ErrorCode, Host, Invoked, OutputTicket, Router,
+    Stamp, WireError,
 };
-use inkibra_cell_executor::protocol::{AssignStorage, StorageMode, StorageVersionRef, WireRequest, WireResponse};
+use inkibra_cell_executor::protocol::{
+    AssignStorage, StorageMode, StorageVersionRef, WireRequest, WireResponse,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
@@ -120,6 +122,24 @@ pub fn prepare_process() -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// Where the app listener (`INKIBRA_CELL_APP_LISTEN`) learns a request's
+/// scheme. `INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO=1` says the proxy in front
+/// of the node sets `X-Forwarded-Proto` on every request (a Cloudflare Tunnel,
+/// whose edge replaces a client's own; a load balancer that ends TLS; a fleet
+/// node's boot script says so), so a Worker's `request.url` names `https:`
+/// for a request the internet made over TLS, as it does on Workers. Without
+/// it the header is the client's to write, and the scheme is the node's own
+/// HTTP. Only the scheme is taken: the host stays the request's `Host`.
+fn app_scheme() -> Result<inkibra_cell_executor::proxy::Scheme> {
+    Ok(
+        if crate::env_vars::flag("INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO", false)? {
+            inkibra_cell_executor::proxy::Scheme::ForwardedProto
+        } else {
+            inkibra_cell_executor::proxy::Scheme::Http
+        },
+    )
 }
 
 fn env_path(name: &str) -> Result<PathBuf> {
@@ -236,7 +256,10 @@ pub struct Env {
 /// Milliseconds since this process first asked.
 fn uptime_ms() -> u64 {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// A forked environment's source (docs/environments.md, "Lazy fork"): a
@@ -253,7 +276,11 @@ struct Fork {
 
 impl Fork {
     fn new(source_prefix: String, checkpoint: String) -> Self {
-        Self { source_prefix, checkpoint, cells: tokio::sync::OnceCell::new() }
+        Self {
+            source_prefix,
+            checkpoint,
+            cells: tokio::sync::OnceCell::new(),
+        }
     }
 }
 
@@ -267,7 +294,8 @@ struct InUse(Arc<Env>);
 
 impl InUse {
     fn new(env: Arc<Env>) -> Self {
-        env.in_flight.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        env.in_flight
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         env.touch();
         Self(env)
     }
@@ -277,7 +305,9 @@ impl Drop for InUse {
     fn drop(&mut self) {
         // Used until now: touched before it stops counting.
         self.0.touch();
-        self.0.in_flight.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0
+            .in_flight
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -290,11 +320,20 @@ struct AppProcess {
 }
 
 impl Env {
-    fn new(prefix: String, label: String, run: PathBuf, source: Option<ReleaseSource>, state_source: Option<ReleaseSource>) -> Self {
+    fn new(
+        prefix: String,
+        label: String,
+        run: PathBuf,
+        source: Option<ReleaseSource>,
+        state_source: Option<ReleaseSource>,
+    ) -> Self {
         Self {
             deployment: String::new(),
             name: String::new(),
-            id: state_source.as_ref().map(|source| source.environment.clone()).unwrap_or_default(),
+            id: state_source
+                .as_ref()
+                .map(|source| source.environment.clone())
+                .unwrap_or_default(),
             secrets: Mutex::new(None),
             sealed: Mutex::new(None),
             source_sets: Mutex::new(HashMap::new()),
@@ -326,7 +365,8 @@ impl Env {
     }
 
     fn touch(&self) {
-        self.last_used.store(uptime_ms(), std::sync::atomic::Ordering::Relaxed);
+        self.last_used
+            .store(uptime_ms(), std::sync::atomic::Ordering::Relaxed);
     }
 
     fn is_idle(&self) -> bool {
@@ -343,7 +383,11 @@ impl Env {
     }
 
     fn seq(&self) -> u64 {
-        self.applied.lock().unwrap().as_ref().map_or(0, |state| state.seq)
+        self.applied
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |state| state.seq)
     }
 
     fn hosts(&self) -> Vec<Arc<Host>> {
@@ -368,9 +412,19 @@ impl Fleet {
         let Ok(url) = std::env::var("INKIBRA_CELL_FLEET") else {
             return Ok(None);
         };
-        let name = std::env::var("INKIBRA_CELL_FLEET_NAME").context("INKIBRA_CELL_FLEET needs INKIBRA_CELL_FLEET_NAME")?;
-        let poll = Duration::from_millis(std::env::var("INKIBRA_CELL_ROUTES_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(30_000));
-        Ok(Some(Self { name, root: SourceRoot::from_url(&url, "INKIBRA_CELL_FLEET")?, poll }))
+        let name = std::env::var("INKIBRA_CELL_FLEET_NAME")
+            .context("INKIBRA_CELL_FLEET needs INKIBRA_CELL_FLEET_NAME")?;
+        let poll = Duration::from_millis(
+            std::env::var("INKIBRA_CELL_ROUTES_POLL_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(30_000),
+        );
+        Ok(Some(Self {
+            name,
+            root: SourceRoot::from_url(&url, "INKIBRA_CELL_FLEET")?,
+            poll,
+        }))
     }
 }
 
@@ -432,6 +486,9 @@ pub struct BunEngine {
     /// The node's image helper (`images/helper.ts`): one process for the
     /// node, started with the first request and gone when it has been idle.
     images: tokio::sync::Mutex<Option<std::process::Child>>,
+    /// The node's capabilities helper (`cloudflare/capabilities/helper.ts`):
+    /// the fleet's AI and mail, with the credentials only the node holds.
+    capabilities: tokio::sync::Mutex<CapabilitiesHelper>,
     /// The loader helpers (`loader/`), by the environment they serve (its
     /// key prefix): each with its socket.
     loaders: tokio::sync::Mutex<HashMap<String, (std::process::Child, PathBuf)>>,
@@ -526,7 +583,6 @@ pub struct BunEngine {
     app_socket: Mutex<Option<PathBuf>>,
 }
 
-
 /// Spike 12: one release's record of this node's work, cumulative since the
 /// process started (the controller differences them per session).
 #[derive(Default, Clone, serde::Serialize)]
@@ -572,7 +628,10 @@ impl HostBase {
             // default 2): a cell's first start on a node skips a process
             // spawn while one waits. Each costs a process's memory for as
             // long as its release runs here, so a small node keeps fewer.
-            pool_size: std::env::var("INKIBRA_CELL_WARM_EXECUTORS").ok().and_then(|v| v.parse().ok()).unwrap_or(2),
+            pool_size: std::env::var("INKIBRA_CELL_WARM_EXECUTORS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2),
             create_cells_on_demand: false,
             external_storage: true,
             // Events interleave at mediated I/O unless the node is told
@@ -614,7 +673,13 @@ impl HostBase {
 
     /// A host with what every release shares, for the environment whose
     /// keys begin with `prefix`; the caller gives it its bundle and manifest.
-    fn host(&self, prefix: &str, bundle_dir: PathBuf, run: PathBuf, debug: Option<Duration>) -> Arc<Host> {
+    fn host(
+        &self,
+        prefix: &str,
+        bundle_dir: PathBuf,
+        run: PathBuf,
+        debug: Option<Duration>,
+    ) -> Arc<Host> {
         let cfg = self.config(bundle_dir, run);
         let host = Host::new(match debug {
             Some(left) => Self::debug_config(cfg, left),
@@ -624,14 +689,18 @@ impl HostBase {
         host.set_socket_sink(Arc::new(EngineSockets));
         host.set_authority(Arc::new(EngineAuthority));
         host.set_router(Arc::new(EngineRouter));
-        host.set_node_services(Arc::new(EngineNode { prefix: prefix.to_string() }));
+        host.set_node_services(Arc::new(EngineNode {
+            prefix: prefix.to_string(),
+        }));
         host.set_containers(Arc::new(EngineContainers));
         // The node's own configuration and secrets files are for a node
         // that runs one environment. On a fleet they would be every
         // environment's: each has its own sealed set instead.
         if !prefix.is_empty() {
             // Another deployment's cells and app are on this same fleet.
-            host.set_local_services(Arc::new(EnvServices { prefix: prefix.to_string() }));
+            host.set_local_services(Arc::new(EnvServices {
+                prefix: prefix.to_string(),
+            }));
         }
         if prefix.is_empty() {
             if let Some(bindings) = &self.bindings {
@@ -676,7 +745,8 @@ impl SourceRoot {
         } else if let Some((bucket, prefix)) = url.strip_prefix("s3://").map(split) {
             // An S3-compatible endpoint (MinIO, R2) when one is named; AWS
             // itself otherwise (the region from AWS_REGION, as celld's own).
-            let mut builder = object_store::aws::AmazonS3Builder::from_env().with_bucket_name(bucket);
+            let mut builder =
+                object_store::aws::AmazonS3Builder::from_env().with_bucket_name(bucket);
             if let Some(endpoint) = std::env::var("INKIBRA_CELL_RELEASES_ENDPOINT")
                 .or_else(|_| std::env::var("INKIBRA_CELL_STATE_ENDPOINT"))
                 .or_else(|_| std::env::var("INKIBRA_CELL_FLEET_ENDPOINT"))
@@ -691,7 +761,9 @@ impl SourceRoot {
             // Spike 13: Cloud Storage, authenticated like celld's own gs://
             // fleet bucket (Application Default Credentials: the VM's
             // service account through the metadata server).
-            let store = object_store::gcp::GoogleCloudStorageBuilder::from_env().with_bucket_name(bucket).build()?;
+            let store = object_store::gcp::GoogleCloudStorageBuilder::from_env()
+                .with_bucket_name(bucket)
+                .build()?;
             Ok(SourceRoot::Bucket(Arc::new(store), prefix))
         } else {
             anyhow::bail!("{what} is s3://bucket/..., gs://bucket/... or file:///...");
@@ -704,8 +776,17 @@ impl SourceRoot {
             SourceRoot::Dir(_) => None,
             SourceRoot::Bucket(store, prefix) => {
                 // (A `Bucket`'s prefix is what every key begins with, its slash included.)
-                let prefix = if prefix.is_empty() { String::new() } else { format!("{prefix}/") };
-                Some(crate::bucket::Bucket::over_store(store.clone(), crate::bucket::StorageBackend::S3, "releases".into(), prefix))
+                let prefix = if prefix.is_empty() {
+                    String::new()
+                } else {
+                    format!("{prefix}/")
+                };
+                Some(crate::bucket::Bucket::over_store(
+                    store.clone(),
+                    crate::bucket::StorageBackend::S3,
+                    "releases".into(),
+                    prefix,
+                ))
             }
         }
     }
@@ -714,8 +795,12 @@ impl SourceRoot {
     fn child(&self, path: &str) -> Self {
         match self {
             SourceRoot::Dir(dir) => SourceRoot::Dir(dir.join(path)),
-            SourceRoot::Bucket(store, prefix) if prefix.is_empty() => SourceRoot::Bucket(store.clone(), path.to_string()),
-            SourceRoot::Bucket(store, prefix) => SourceRoot::Bucket(store.clone(), format!("{prefix}/{path}")),
+            SourceRoot::Bucket(store, prefix) if prefix.is_empty() => {
+                SourceRoot::Bucket(store.clone(), path.to_string())
+            }
+            SourceRoot::Bucket(store, prefix) => {
+                SourceRoot::Bucket(store.clone(), format!("{prefix}/{path}"))
+            }
         }
     }
 
@@ -794,8 +879,12 @@ impl ReleaseSource {
         let Ok(url) = std::env::var(var) else {
             return Ok(None);
         };
-        let environment = std::env::var("INKIBRA_CELL_ENVIRONMENT").with_context(|| format!("{var} needs INKIBRA_CELL_ENVIRONMENT"))?;
-        Ok(Some(Self { environment, root: SourceRoot::from_url(&url, var)? }))
+        let environment = std::env::var("INKIBRA_CELL_ENVIRONMENT")
+            .with_context(|| format!("{var} needs INKIBRA_CELL_ENVIRONMENT"))?;
+        Ok(Some(Self {
+            environment,
+            root: SourceRoot::from_url(&url, var)?,
+        }))
     }
 
     /// The object, `None` when it does not exist, or the error reading it.
@@ -827,14 +916,27 @@ impl ReleaseSource {
     /// neither moves the node backwards.
     async fn environment_state(&self, known: Option<&StateWire>) -> Result<Option<StateWire>> {
         let cached: Option<StateWire> = match self.read(&self.state_key()).await? {
-            Some(bytes) => Some(serde_json::from_slice(&bytes).context("the environment's state.json does not parse")?),
+            Some(bytes) => Some(
+                serde_json::from_slice(&bytes)
+                    .context("the environment's state.json does not parse")?,
+            ),
             None => None,
         };
         let mut state = match (cached, known) {
             (Some(cached), Some(known)) if known.seq > cached.seq => known.clone(),
             (Some(cached), _) => cached,
             (None, Some(known)) => known.clone(),
-            (None, None) => StateWire { seq: 0, hash: None, state: EnvStateWire { head: None, storage: Value::Null, secrets: Value::Null, services: Value::Null, config: Value::Null } },
+            (None, None) => StateWire {
+                seq: 0,
+                hash: None,
+                state: EnvStateWire {
+                    head: None,
+                    storage: Value::Null,
+                    secrets: Value::Null,
+                    services: Value::Null,
+                    config: Value::Null,
+                },
+            },
         };
         while let Some(bytes) = self.read(&self.ledger_key(state.seq + 1)).await? {
             state = state.followed_by(&bytes)?;
@@ -884,15 +986,23 @@ impl StateWire {
     /// one and name this state's entry as the one before it.
     fn followed_by(&self, bytes: &[u8]) -> Result<StateWire> {
         use sha2::Digest;
-        let entry: LedgerEntryWire = serde_json::from_slice(bytes).with_context(|| format!("ledger entry {} does not parse", self.seq + 1))?;
+        let entry: LedgerEntryWire = serde_json::from_slice(bytes)
+            .with_context(|| format!("ledger entry {} does not parse", self.seq + 1))?;
         anyhow::ensure!(
             entry.n == self.seq + 1 && entry.prev == self.hash,
             "ledger entry {} does not follow entry {} (the chain is broken)",
             self.seq + 1,
             self.seq
         );
-        let hash: String = sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
-        Ok(StateWire { seq: entry.n, hash: Some(hash), state: entry.state })
+        let hash: String = sha2::Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        Ok(StateWire {
+            seq: entry.n,
+            hash: Some(hash),
+            state: entry.state,
+        })
     }
 
     fn config_version(&self) -> Option<u64> {
@@ -940,20 +1050,43 @@ const BUNDLE_MAX_BYTES: u64 = 1 << 30;
 async fn read_bundle(source: &ReleaseSource, what: &str, wire: &BundleWire) -> Result<Vec<u8>> {
     let sha = &wire.sha256;
     let bytes = match wire.encoding.as_deref() {
-        None => source.get(&format!("bundles/{sha}.js")).await.with_context(|| format!("{what} {sha} is missing"))?,
+        None => source
+            .get(&format!("bundles/{sha}.js"))
+            .await
+            .with_context(|| format!("{what} {sha} is missing"))?,
         Some("gzip") => {
-            let stored = source.get(&format!("bundles/{sha}.js.gz")).await.with_context(|| format!("{what} {sha} (gzip) is missing"))?;
+            let stored = source
+                .get(&format!("bundles/{sha}.js.gz"))
+                .await
+                .with_context(|| format!("{what} {sha} (gzip) is missing"))?;
             let mut bytes = Vec::with_capacity(stored.len() * 5);
-            std::io::Read::read_to_end(&mut std::io::Read::take(flate2::read::GzDecoder::new(stored.as_slice()), BUNDLE_MAX_BYTES + 1), &mut bytes)
-                .with_context(|| format!("{what} {sha} does not decompress"))?;
-            anyhow::ensure!((bytes.len() as u64) <= BUNDLE_MAX_BYTES, "{what} {sha} decompresses past {BUNDLE_MAX_BYTES} bytes");
+            std::io::Read::read_to_end(
+                &mut std::io::Read::take(
+                    flate2::read::GzDecoder::new(stored.as_slice()),
+                    BUNDLE_MAX_BYTES + 1,
+                ),
+                &mut bytes,
+            )
+            .with_context(|| format!("{what} {sha} does not decompress"))?;
+            anyhow::ensure!(
+                (bytes.len() as u64) <= BUNDLE_MAX_BYTES,
+                "{what} {sha} decompresses past {BUNDLE_MAX_BYTES} bytes"
+            );
             bytes
         }
-        Some(other) => anyhow::bail!("{what} {sha} is stored as {other:?}, which this node does not read"),
+        Some(other) => {
+            anyhow::bail!("{what} {sha} is stored as {other:?}, which this node does not read")
+        }
     };
     use sha2::Digest;
-    let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    anyhow::ensure!(&digest == sha, "{what} {sha} does not match its address ({digest})");
+    let digest: String = sha2::Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    anyhow::ensure!(
+        &digest == sha,
+        "{what} {sha} does not match its address ({digest})"
+    );
     Ok(bytes)
 }
 
@@ -983,29 +1116,38 @@ impl BunEngine {
             Some(path) => {
                 let bindings: Value = serde_json::from_slice(&std::fs::read(&path)?)
                     .context("INKIBRA_CELL_ENV_FILE is not JSON")?;
-                anyhow::ensure!(bindings.is_object(), "INKIBRA_CELL_ENV_FILE must hold an object");
+                anyhow::ensure!(
+                    bindings.is_object(),
+                    "INKIBRA_CELL_ENV_FILE must hold an object"
+                );
                 Some(bindings)
             }
             None => None,
         };
         let secrets = match std::env::var_os("INKIBRA_CELL_SECRETS_FILE") {
             Some(path) => {
-                let secrets: Value = serde_json::from_slice(&std::fs::read(&path)?).context("INKIBRA_CELL_SECRETS_FILE is not JSON")?;
-                Some(inkibra_cell_executor::manifest::Secrets::from_value(&secrets))
+                let secrets: Value = serde_json::from_slice(&std::fs::read(&path)?)
+                    .context("INKIBRA_CELL_SECRETS_FILE is not JSON")?;
+                Some(inkibra_cell_executor::manifest::Secrets::from_value(
+                    &secrets,
+                ))
             }
             None => None,
         };
         let services = if let Ok(services) = std::env::var("INKIBRA_CELL_SERVICES") {
-            let deployments: HashMap<String, Vec<String>> =
-                serde_json::from_str(&services).context("INKIBRA_CELL_SERVICES must map deployments to node addresses")?;
+            let deployments: HashMap<String, Vec<String>> = serde_json::from_str(&services)
+                .context("INKIBRA_CELL_SERVICES must map deployments to node addresses")?;
             Some(inkibra_cell_executor::host::ServiceDirectory {
                 deployments,
                 key: std::env::var("INKIBRA_CELL_SERVICE_KEY").unwrap_or_default(),
             })
         } else {
-            std::env::var("INKIBRA_CELL_SERVICE_KEY")
-                .ok()
-                .map(|key| inkibra_cell_executor::host::ServiceDirectory { deployments: HashMap::new(), key })
+            std::env::var("INKIBRA_CELL_SERVICE_KEY").ok().map(|key| {
+                inkibra_cell_executor::host::ServiceDirectory {
+                    deployments: HashMap::new(),
+                    key,
+                }
+            })
         };
         let base = HostBase {
             exe: exe.clone(),
@@ -1048,14 +1190,31 @@ impl BunEngine {
             };
             // An environment imported from a checkpoint (`cell import`): its
             // cells are seeded from it, by the same scopes.
-            let fork = std::env::var("INKIBRA_CELL_SEED_CHECKPOINT").ok().map(|checkpoint| Fork::new(String::new(), checkpoint));
+            let fork = std::env::var("INKIBRA_CELL_SEED_CHECKPOINT")
+                .ok()
+                .map(|checkpoint| Fork::new(String::new(), checkpoint));
             // `.../deployments/<d>`: the deployment's name is where its records are.
             let deployment = std::env::var("INKIBRA_CELL_RELEASES")
                 .or_else(|_| std::env::var("INKIBRA_CELL_STATE"))
                 .ok()
-                .and_then(|url| url.trim_end_matches('/').rsplit('/').next().map(str::to_string))
+                .and_then(|url| {
+                    url.trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .map(str::to_string)
+                })
                 .unwrap_or_default();
-            let env = Arc::new(Env { fork, deployment, ..Env::new(String::new(), String::new(), run.clone(), source, state_source) });
+            let env = Arc::new(Env {
+                fork,
+                deployment,
+                ..Env::new(
+                    String::new(),
+                    String::new(),
+                    run.clone(),
+                    source,
+                    state_source,
+                )
+            });
             let (head, state) = match &env.source {
                 Some(source) => {
                     let (state, release) = loop {
@@ -1064,10 +1223,19 @@ impl BunEngine {
                                 if let Some(release) = state.state.head.clone() {
                                     break (state, release);
                                 }
-                                eprintln!("  releases: environment {} has no release yet", source.environment);
+                                eprintln!(
+                                    "  releases: environment {} has no release yet",
+                                    source.environment
+                                );
                             }
-                            Ok(None) => eprintln!("  releases: environment {} has no ledger yet", source.environment),
-                            Err(error) => eprintln!("  releases: reading environment {}: {error:#}", source.environment),
+                            Ok(None) => eprintln!(
+                                "  releases: environment {} has no ledger yet",
+                                source.environment
+                            ),
+                            Err(error) => eprintln!(
+                                "  releases: reading environment {}: {error:#}",
+                                source.environment
+                            ),
                         }
                         crate::asyncrt::sleep(Duration::from_secs(2)).await;
                     };
@@ -1083,20 +1251,30 @@ impl BunEngine {
                     // Spike 11: the release manifest the host enforces.
                     if let Some(path) = std::env::var_os("INKIBRA_CELL_MANIFEST") {
                         let manifest: inkibra_cell_executor::manifest::Manifest =
-                            serde_json::from_slice(&std::fs::read(&path)?).context("INKIBRA_CELL_MANIFEST is not a manifest")?;
+                            serde_json::from_slice(&std::fs::read(&path)?)
+                                .context("INKIBRA_CELL_MANIFEST is not a manifest")?;
                         host.set_manifest(manifest);
                     }
                     start_pool(&host).await;
                     (("local".to_string(), host), None)
                 }
             };
-            env.built.lock().unwrap().insert(head.0.clone(), head.1.clone());
-            *env.storage.write().unwrap() = state.as_ref().map_or(Value::Null, |s| s.state.storage.clone());
+            env.built
+                .lock()
+                .unwrap()
+                .insert(head.0.clone(), head.1.clone());
+            *env.storage.write().unwrap() = state
+                .as_ref()
+                .map_or(Value::Null, |s| s.state.storage.clone());
             *env.head.write().unwrap() = Some(head.clone());
             envs.insert(String::new(), env.clone());
             only = Some((env, head.1, state));
         }
-        let switch_concurrency = std::env::var("INKIBRA_CELL_SWITCH_CONCURRENCY").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(4).max(1);
+        let switch_concurrency = std::env::var("INKIBRA_CELL_SWITCH_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(4)
+            .max(1);
         let engine = Arc::new(BunEngine {
             envs: std::sync::RwLock::new(envs),
             fleet,
@@ -1114,6 +1292,7 @@ impl BunEngine {
             census: Mutex::new(HashMap::new()),
             cell_hosts: Mutex::new(HashMap::new()),
             images: tokio::sync::Mutex::new(None),
+            capabilities: tokio::sync::Mutex::new(CapabilitiesHelper::default()),
             loaders: tokio::sync::Mutex::new(HashMap::new()),
             held: Mutex::new(HashMap::new()),
             logs: Mutex::new(HashMap::new()),
@@ -1160,9 +1339,16 @@ impl BunEngine {
                     let socket = run.join("app.sock");
                     let _ = std::fs::remove_file(&socket);
                     let app = host.spawn_app(&socket, Path::new(&entry)).await?;
-                    let proxy = inkibra_cell_executor::proxy::Proxy::start_on(&listen, &socket).await?;
+                    let proxy = inkibra_cell_executor::proxy::Proxy::start_on(
+                        &listen,
+                        &socket,
+                        app_scheme()?,
+                    )
+                    .await?;
                     *engine.app_socket.lock().unwrap() = Some(socket.clone());
-                    engine.event(json!({ "t": "app", "session": session, "listen": listen, "pid": app.pid }));
+                    engine.event(
+                        json!({ "t": "app", "session": session, "listen": listen, "pid": app.pid }),
+                    );
                     *engine.app.lock().unwrap() = Some((app, proxy));
                 }
             }
@@ -1174,22 +1360,35 @@ impl BunEngine {
                 });
                 // Static assets are the node's to answer, before the app.
                 let serving = engine.clone();
-                let intercept: inkibra_cell_executor::proxy::Intercept = Arc::new(move |hostname, method, target, headers| {
-                    let engine = serving.clone();
-                    Box::pin(async move {
-                        if let Some(answer) = engine.release_nudge_ingress(&method, &target) {
-                            return Some(answer);
-                        }
-                        engine.asset_ingress(&hostname, &method, &target, &headers).await
-                    })
-                });
+                let intercept: inkibra_cell_executor::proxy::Intercept =
+                    Arc::new(move |hostname, method, target, headers| {
+                        let engine = serving.clone();
+                        Box::pin(async move {
+                            if let Some(answer) = engine.release_nudge_ingress(&method, &target) {
+                                return Some(answer);
+                            }
+                            engine
+                                .asset_ingress(&hostname, &method, &target, &headers)
+                                .await
+                        })
+                    });
                 // A debugger's requests (`cell dev debug`).
                 let debugging = engine.clone();
-                let debugger: inkibra_cell_executor::proxy::Debugger = Arc::new(move |method, target, headers| {
-                    let engine = debugging.clone();
-                    Box::pin(async move { engine.debug_ingress(&method, &target, &headers).await })
-                });
-                let proxy = inkibra_cell_executor::proxy::Proxy::start_routed_with(&listen, resolve, intercept, Some(debugger)).await?;
+                let debugger: inkibra_cell_executor::proxy::Debugger =
+                    Arc::new(move |method, target, headers| {
+                        let engine = debugging.clone();
+                        Box::pin(
+                            async move { engine.debug_ingress(&method, &target, &headers).await },
+                        )
+                    });
+                let proxy = inkibra_cell_executor::proxy::Proxy::start_routed_with(
+                    &listen,
+                    resolve,
+                    intercept,
+                    Some(debugger),
+                    app_scheme()?,
+                )
+                .await?;
                 engine.event(json!({ "t": "app-proxy", "session": session, "listen": listen }));
                 *engine.proxy.lock().unwrap() = Some(proxy);
             }
@@ -1292,7 +1491,9 @@ impl BunEngine {
         let env = self.env_of_scope(scope)?;
         let live = env.live.lock().unwrap();
         let stop = live.as_ref()?.get("stopped")?.get(scope)?.clone();
-        let over = stop["untilMs"].as_f64().is_some_and(|until| until <= now_us() / 1000.0);
+        let over = stop["untilMs"]
+            .as_f64()
+            .is_some_and(|until| until <= now_us() / 1000.0);
         (!over).then_some(stop)
     }
 
@@ -1314,7 +1515,11 @@ impl BunEngine {
                 "CELL_RETIRED: an operator retired this cell ({}): {}{}",
                 retired["by"].as_str().unwrap_or("unknown"),
                 retired["reason"].as_str().unwrap_or("no reason given"),
-                if retired["purgedAt"].is_string() { " (its data was removed)" } else { "" }
+                if retired["purgedAt"].is_string() {
+                    " (its data was removed)"
+                } else {
+                    ""
+                }
             );
         }
         match self.stopped(scope) {
@@ -1329,29 +1534,53 @@ impl BunEngine {
 
     /// A cell's frame for a client's WebSocket held by an app process on
     /// this node (`<this node's internal address>|<environment prefix>|<n>`).
-    pub fn deliver_socket(&self, socket: &str, frame: inkibra_cell_executor::protocol::SocketFrame) -> Result<(), WireError> {
+    pub fn deliver_socket(
+        &self,
+        socket: &str,
+        frame: inkibra_cell_executor::protocol::SocketFrame,
+    ) -> Result<(), WireError> {
         let mut parts = socket.splitn(3, '|');
         let (_, prefix) = (parts.next(), parts.next().unwrap_or_default());
-        let env = self.envs.read().unwrap().get(prefix).cloned().ok_or_else(|| err(ErrorCode::NoEnvironment, "the socket's environment is not running here"))?;
+        let env = self
+            .envs
+            .read()
+            .unwrap()
+            .get(prefix)
+            .cloned()
+            .ok_or_else(|| {
+                err(
+                    ErrorCode::NoEnvironment,
+                    "the socket's environment is not running here",
+                )
+            })?;
         env.touch();
-        let delivered = env.hosts().iter().fold(false, |any, host| host.deliver_socket(socket, frame.clone()) || any);
+        let delivered = env.hosts().iter().fold(false, |any, host| {
+            host.deliver_socket(socket, frame.clone()) || any
+        });
         if delivered {
             Ok(())
         } else {
-            Err(err(ErrorCode::NotFound, "no app process here holds that socket"))
+            Err(err(
+                ErrorCode::NotFound,
+                "no app process here holds that socket",
+            ))
         }
     }
 
     /// `/cell-ws-out` on the internal listener: a frame from a cell on another node.
     pub fn socket_out(&self, body: &[u8]) -> Value {
         let message: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
-        let frame = serde_json::from_value::<inkibra_cell_executor::protocol::SocketFrame>(message["frame"].clone());
+        let frame = serde_json::from_value::<inkibra_cell_executor::protocol::SocketFrame>(
+            message["frame"].clone(),
+        );
         match (message["socket"].as_str(), frame) {
             (Some(socket), Ok(frame)) => match self.deliver_socket(socket, frame) {
                 Ok(()) => json!({ "ok": true }),
                 Err(error) => json!({ "ok": false, "error": error }),
             },
-            _ => json!({ "ok": false, "error": err(ErrorCode::Application, "a frame names its socket") }),
+            _ => {
+                json!({ "ok": false, "error": err(ErrorCode::Application, "a frame names its socket") })
+            }
         }
     }
 
@@ -1362,8 +1591,16 @@ impl BunEngine {
         let Some(target) = target_of(scope) else {
             return json!({ "ok": false, "error": err(ErrorCode::Application, "scope has no class") });
         };
-        let chain = Chain { id: format!("{:016x}", rand::random::<u64>()), stack: Vec::new(), deadline: now_us() / 1000.0 + 120_000.0, caller: Some("runtime".into()) };
-        match EngineRouter.call(target, "__storage".into(), json!([]), Some(chain)).await {
+        let chain = Chain {
+            id: format!("{:016x}", rand::random::<u64>()),
+            stack: Vec::new(),
+            deadline: now_us() / 1000.0 + 120_000.0,
+            caller: Some("runtime".into()),
+        };
+        match EngineRouter
+            .call(target, "__storage".into(), json!([]), Some(chain))
+            .await
+        {
             Ok(invoked) => json!({ "ok": true, "storage": invoked.value }),
             Err(error) => json!({ "ok": false, "error": error }),
         }
@@ -1376,8 +1613,16 @@ impl BunEngine {
         let Some(target) = target_of(scope) else {
             return json!({ "ok": false, "error": err(ErrorCode::Application, "scope has no class") });
         };
-        let chain = Chain { id: format!("{:016x}", rand::random::<u64>()), stack: Vec::new(), deadline: now_us() / 1000.0 + 120_000.0, caller: Some("runtime".into()) };
-        match EngineRouter.call(target, "__retire".into(), json!([]), Some(chain)).await {
+        let chain = Chain {
+            id: format!("{:016x}", rand::random::<u64>()),
+            stack: Vec::new(),
+            deadline: now_us() / 1000.0 + 120_000.0,
+            caller: Some("runtime".into()),
+        };
+        match EngineRouter
+            .call(target, "__retire".into(), json!([]), Some(chain))
+            .await
+        {
             Ok(invoked) => json!({ "ok": true, "retired": invoked.value }),
             Err(error) => json!({ "ok": false, "error": error }),
         }
@@ -1387,16 +1632,31 @@ impl BunEngine {
     /// it is, and why.
     pub fn refusal_error(&self, scope: &str) -> Option<WireError> {
         if let Err(error) = self.environment_refusal(scope) {
-            return Some(err(ErrorCode::NoEnvironment, format!("{error:#}").trim_start_matches("ENVIRONMENT: ").to_string()));
+            return Some(err(
+                ErrorCode::NoEnvironment,
+                format!("{error:#}")
+                    .trim_start_matches("ENVIRONMENT: ")
+                    .to_string(),
+            ));
         }
         if let Err(error) = self.stop_refusal(scope) {
             let message = format!("{error:#}");
             return Some(match message.strip_prefix("CELL_RETIRED: ") {
                 Some(why) => err(ErrorCode::CellRetired, why.to_string()),
-                None => err(ErrorCode::CellStopped, message.trim_start_matches("CELL_STOPPED: ").to_string()),
+                None => err(
+                    ErrorCode::CellStopped,
+                    message.trim_start_matches("CELL_STOPPED: ").to_string(),
+                ),
             });
         }
-        self.storage_refusal(scope).err().map(|error| err(ErrorCode::MigrationRequired, format!("{error:#}").trim_start_matches("MIGRATION_REQUIRED: ").to_string()))
+        self.storage_refusal(scope).err().map(|error| {
+            err(
+                ErrorCode::MigrationRequired,
+                format!("{error:#}")
+                    .trim_start_matches("MIGRATION_REQUIRED: ")
+                    .to_string(),
+            )
+        })
     }
 
     /// Follows the fleet's routing table (`cli/environments.ts`): every
@@ -1457,8 +1717,12 @@ impl BunEngine {
             return;
         }
         static ENVS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let active: HashMap<String, &RouteWire> =
-            routes.environments.iter().filter(|route| route.state == "active").map(|route| (format!("{}${}$", route.deployment, route.id), route)).collect();
+        let active: HashMap<String, &RouteWire> = routes
+            .environments
+            .iter()
+            .filter(|route| route.state == "active")
+            .map(|route| (format!("{}${}$", route.deployment, route.id), route))
+            .collect();
         let mut started = Vec::new();
         let mut stopped = Vec::new();
         {
@@ -1467,29 +1731,61 @@ impl BunEngine {
                 if envs.contains_key(prefix) {
                     continue;
                 }
-                let source = ReleaseSource { environment: route.id.clone(), root: fleet.root.child(&format!("deployments/{}", route.deployment)) };
+                let source = ReleaseSource {
+                    environment: route.id.clone(),
+                    root: fleet
+                        .root
+                        .child(&format!("deployments/{}", route.deployment)),
+                };
                 // A short directory: executors' sockets live under it.
-                let run = self.base.run.join("envs").join(ENVS.fetch_add(1, Ordering::SeqCst).to_string());
-                let fork = route.fork.as_ref().map(|fork| Fork::new(format!("{}${}$", route.deployment, fork.environment), fork.checkpoint.clone()));
+                let run = self
+                    .base
+                    .run
+                    .join("envs")
+                    .join(ENVS.fetch_add(1, Ordering::SeqCst).to_string());
+                let fork = route.fork.as_ref().map(|fork| {
+                    Fork::new(
+                        format!("{}${}$", route.deployment, fork.environment),
+                        fork.checkpoint.clone(),
+                    )
+                });
                 let env = Arc::new(Env {
                     fork,
                     deployment: route.deployment.clone(),
                     name: route.name.clone(),
-                    ..Env::new(prefix.clone(), format!("{}/{}", route.deployment, route.name), run, Some(source.clone()), Some(source))
+                    ..Env::new(
+                        prefix.clone(),
+                        format!("{}/{}", route.deployment, route.name),
+                        run,
+                        Some(source.clone()),
+                        Some(source),
+                    )
                 });
                 envs.insert(prefix.clone(), env.clone());
                 started.push((env, route.id.clone()));
             }
-            let gone: Vec<String> = envs.keys().filter(|prefix| !active.contains_key(*prefix)).cloned().collect();
+            let gone: Vec<String> = envs
+                .keys()
+                .filter(|prefix| !active.contains_key(*prefix))
+                .cloned()
+                .collect();
             for prefix in gone {
                 if let Some(env) = envs.remove(&prefix) {
                     stopped.push(env);
                 }
             }
         }
-        *self.hostnames.write().unwrap() =
-            active.iter().flat_map(|(prefix, route)| route.hostnames.iter().map(move |hostname| (hostname.to_ascii_lowercase(), prefix.clone()))).collect();
-        self.routes_generation.store(routes.generation, Ordering::SeqCst);
+        *self.hostnames.write().unwrap() = active
+            .iter()
+            .flat_map(|(prefix, route)| {
+                route
+                    .hostnames
+                    .iter()
+                    .map(move |hostname| (hostname.to_ascii_lowercase(), prefix.clone()))
+            })
+            .collect();
+        self.routes_generation
+            .store(routes.generation, Ordering::SeqCst);
         for (env, id) in started {
             self.event(json!({ "t": "environment", "environment": env.label, "id": id, "generation": routes.generation, "session": self.session }));
             self.watch_environment(env);
@@ -1566,11 +1862,23 @@ impl BunEngine {
     /// same name.
     fn service_environment(&self, caller: &str, deployment: &str) -> Result<Arc<Env>, WireError> {
         let envs = self.envs.read().unwrap();
-        let from = envs.get(caller).ok_or_else(|| err(ErrorCode::Unavailable, "the calling environment is not running here"))?;
-        let bound = from.applied.lock().unwrap().as_ref().and_then(|state| state.state.services[deployment]["environment"].as_str().map(str::to_string));
+        let from = envs.get(caller).ok_or_else(|| {
+            err(
+                ErrorCode::Unavailable,
+                "the calling environment is not running here",
+            )
+        })?;
+        let bound = from.applied.lock().unwrap().as_ref().and_then(|state| {
+            state.state.services[deployment]["environment"]
+                .as_str()
+                .map(str::to_string)
+        });
         let target = match &bound {
             Some(id) => envs.get(&format!("{deployment}${id}$")).cloned(),
-            None => envs.values().find(|env| env.deployment == deployment && env.name == from.name).cloned(),
+            None => envs
+                .values()
+                .find(|env| env.deployment == deployment && env.name == from.name)
+                .cloned(),
         };
         target.ok_or_else(|| {
             err(
@@ -1595,7 +1903,10 @@ impl BunEngine {
     /// the environment's app, on its head release, started by the first
     /// request. An unknown hostname (no environment, or one stopped or
     /// deleted) is a 404.
-    async fn app_for(&self, hostname: &str) -> Result<(PathBuf, inkibra_cell_executor::proxy::Lease), (u16, String)> {
+    async fn app_for(
+        &self,
+        hostname: &str,
+    ) -> Result<(PathBuf, inkibra_cell_executor::proxy::Lease), (u16, String)> {
         let prefix = self.environment_at(hostname);
         let env = prefix.and_then(|prefix| self.envs.read().unwrap().get(&prefix).cloned());
         let Some(env) = env else {
@@ -1625,16 +1936,29 @@ impl BunEngine {
             return Err((404, format!("{}'s release has no app\n", env.label)));
         }
         static APPS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let socket = env.run.join(format!("app-{}.sock", APPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+        let socket = env.run.join(format!(
+            "app-{}.sock",
+            APPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
         let started = std::time::Instant::now();
-        let executor = host.spawn_app(&socket, &entry).await.map_err(|error| (502, format!("{}'s app did not start: {error:#}\n", env.label)))?;
+        let executor = host.spawn_app(&socket, &entry).await.map_err(|error| {
+            (
+                502,
+                format!("{}'s app did not start: {error:#}\n", env.label),
+            )
+        })?;
         self.event(json!({
             "t": "app", "environment": env.label, "release": release, "pid": executor.pid,
             "ms": started.elapsed().as_secs_f64() * 1000.0, "session": self.session,
         }));
         // The head moved: the app process of the release before it finishes
         // what it is answering, then ends.
-        if let Some(old) = app.replace(AppProcess { release, host, executor, socket: socket.clone() }) {
+        if let Some(old) = app.replace(AppProcess {
+            release,
+            host,
+            executor,
+            socket: socket.clone(),
+        }) {
             crate::asyncrt::spawn(async move {
                 crate::asyncrt::sleep(Duration::from_secs(10)).await;
                 drop(old.host.take_child(&old.executor));
@@ -1651,9 +1975,22 @@ impl BunEngine {
         let mut health = (0, 0, Vec::new());
         for env in self.all_envs() {
             let built = env.built.lock().unwrap();
-            health.0 += built.values().map(|host| host.live_processes()).sum::<usize>();
-            health.1 = health.1.max(built.values().map(|host| host.spawn_failures()).max().unwrap_or(0));
-            health.2.extend(built.keys().map(|release| format!("{}{release}", env.prefix)));
+            health.0 += built
+                .values()
+                .map(|host| host.live_processes())
+                .sum::<usize>();
+            health.1 = health.1.max(
+                built
+                    .values()
+                    .map(|host| host.spawn_failures())
+                    .max()
+                    .unwrap_or(0),
+            );
+            health.2.extend(
+                built
+                    .keys()
+                    .map(|release| format!("{}{release}", env.prefix)),
+            );
         }
         health
     }
@@ -1666,20 +2003,38 @@ impl BunEngine {
     /// The host a running cell started on (its environment's head, for one
     /// that is starting).
     fn host_of(&self, id: &str) -> Option<Arc<Host>> {
-        let running = self.cell_hosts.lock().unwrap().get(id).map(|(_, host)| host.clone());
+        let running = self
+            .cell_hosts
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|(_, host)| host.clone());
         running.or_else(|| self.release_for(id).map(|(_, host)| host))
     }
 
     fn release_of(&self, id: &str) -> String {
-        let running = self.cell_hosts.lock().unwrap().get(id).map(|(release, _)| release.clone());
-        running.or_else(|| self.release_for(id).map(|(release, _)| release)).unwrap_or_default()
+        let running = self
+            .cell_hosts
+            .lock()
+            .unwrap()
+            .get(id)
+            .map(|(release, _)| release.clone());
+        running
+            .or_else(|| self.release_for(id).map(|(release, _)| release))
+            .unwrap_or_default()
     }
 
     /// Counts for the cell's environment and `release`.
     fn record(&self, id: &str, release: &str, update: impl FnOnce(&mut ReleaseStats)) {
         if let Some(env) = self.env_of_id(id) {
             env.touch();
-            update(env.stats.lock().unwrap().entry(release.to_string()).or_default());
+            update(
+                env.stats
+                    .lock()
+                    .unwrap()
+                    .entry(release.to_string())
+                    .or_default(),
+            );
         }
     }
 
@@ -1693,7 +2048,14 @@ impl BunEngine {
     /// and its per-release counts every `INKIBRA_CELL_HEALTH_REPORT_S` (30).
     fn watch_environment(self: &Arc<Self>, env: Arc<Env>) {
         let engine = self.clone();
-        let millis = |name: &str, default: u64| Duration::from_millis(std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default));
+        let millis = |name: &str, default: u64| {
+            Duration::from_millis(
+                std::env::var(name)
+                    .ok()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(default),
+            )
+        };
         let poll = millis("INKIBRA_CELL_STATE_POLL_MS", 5000);
         // An idle environment is read less often: nothing of it runs here.
         let idle_poll = millis("INKIBRA_CELL_IDLE_POLL_MS", 30_000).max(poll);
@@ -1790,8 +2152,16 @@ impl BunEngine {
     /// on this node: its app, its executors and their warm pool. It stays
     /// listed and followed; `wake` builds its head again at its next use.
     async fn rest_if_idle(&self, env: &Env, after: Duration) {
-        let unused = |env: &Env| uptime_ms().saturating_sub(env.last_used.load(std::sync::atomic::Ordering::Relaxed)) >= after.as_millis() as u64;
-        if env.is_idle() || env.head().is_none() || !unused(env) || env.sockets.load(std::sync::atomic::Ordering::Relaxed) > 0 || env.busy() {
+        let unused = |env: &Env| {
+            uptime_ms().saturating_sub(env.last_used.load(std::sync::atomic::Ordering::Relaxed))
+                >= after.as_millis() as u64
+        };
+        if env.is_idle()
+            || env.head().is_none()
+            || !unused(env)
+            || env.sockets.load(std::sync::atomic::Ordering::Relaxed) > 0
+            || env.busy()
+        {
             return;
         }
         // A cell with an outbound WebSocket open is in use, whatever else is quiet.
@@ -1801,8 +2171,14 @@ impl BunEngine {
         }
         let _one = env.waking.lock().await;
         let hosts = env.hosts();
-        let resident: Vec<String> =
-            self.cell_hosts.lock().unwrap().iter().filter(|(_, (_, host))| hosts.iter().any(|h| Arc::ptr_eq(h, host))).map(|(id, _)| scope_of(id)).collect();
+        let resident: Vec<String> = self
+            .cell_hosts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, (_, host))| hosts.iter().any(|h| Arc::ptr_eq(h, host)))
+            .map(|(id, _)| scope_of(id))
+            .collect();
         if !unused(env) || env.busy() {
             return;
         }
@@ -1846,9 +2222,15 @@ impl BunEngine {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        let source = env.state_source.as_ref().context("the environment has no state to read")?;
+        let source = env
+            .state_source
+            .as_ref()
+            .context("the environment has no state to read")?;
         let known = env.applied.lock().unwrap().clone();
-        let state = source.environment_state(known.as_ref()).await?.context("the environment has no state")?;
+        let state = source
+            .environment_state(known.as_ref())
+            .await?
+            .context("the environment has no state")?;
         let release = head_key(&state).context("the environment has no release")?;
         self.apply_secrets(env, &state).await?;
         self.build_head(env, &release, &state).await?;
@@ -1887,8 +2269,17 @@ impl BunEngine {
         // node that owns the cell is told to look, once, when the stop ends.
         {
             let mut seen = self.stops_seen.lock().unwrap();
-            seen.extend(stopped.iter().filter(|scope| self.stop_refusal(scope).is_err()).cloned());
-            if !seen.is_empty() && !self.stops_watched.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            seen.extend(
+                stopped
+                    .iter()
+                    .filter(|scope| self.stop_refusal(scope).is_err())
+                    .cloned(),
+            );
+            if !seen.is_empty()
+                && !self
+                    .stops_watched
+                    .swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
                 if let Some(engine) = ENGINE.get().cloned() {
                     crate::asyncrt::spawn(async move {
                         loop {
@@ -1923,13 +2314,20 @@ impl BunEngine {
                     })
                     .detach();
                 } else {
-                    self.stops_watched.store(false, std::sync::atomic::Ordering::SeqCst);
+                    self.stops_watched
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
                 }
             }
         }
         let running: Vec<String> = {
             let places = self.places.lock().unwrap();
-            stopped.into_iter().filter(|scope| self.stop_refusal(scope).is_err() && places.values().any(|(placed, _, _)| placed == scope)).collect()
+            stopped
+                .into_iter()
+                .filter(|scope| {
+                    self.stop_refusal(scope).is_err()
+                        && places.values().any(|(placed, _, _)| placed == scope)
+                })
+                .collect()
         };
         if let (false, Some(engine)) = (running.is_empty(), ENGINE.get().cloned()) {
             crate::asyncrt::spawn(async move {
@@ -1964,8 +2362,16 @@ impl BunEngine {
         let Some(set) = state.state.secrets["set"].as_str() else {
             return Ok(());
         };
-        let source = env.state_source.as_ref().context("no source for the environment's secrets")?;
-        let cached = env.sealed.lock().unwrap().clone().filter(|(address, _)| address == set);
+        let source = env
+            .state_source
+            .as_ref()
+            .context("no source for the environment's secrets")?;
+        let cached = env
+            .sealed
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|(address, _)| address == set);
         let sealed = match cached {
             Some((_, sealed)) => sealed,
             None => {
@@ -1981,9 +2387,17 @@ impl BunEngine {
             .as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(name, from)| Some((name.clone(), from["deployment"].as_str()?.to_string(), from["environment"].as_str()?.to_string(), from["name"].as_str()?.to_string())))
+            .filter_map(|(name, from)| {
+                Some((
+                    name.clone(),
+                    from["deployment"].as_str()?.to_string(),
+                    from["environment"].as_str()?.to_string(),
+                    from["name"].as_str()?.to_string(),
+                ))
+            })
             .collect();
-        let mut sources: std::collections::BTreeMap<(String, String), Option<String>> = std::collections::BTreeMap::new();
+        let mut sources: std::collections::BTreeMap<(String, String), Option<String>> =
+            std::collections::BTreeMap::new();
         for (_, deployment, environment, _) in &references {
             let key = (deployment.clone(), environment.clone());
             if !sources.contains_key(&key) {
@@ -1992,17 +2406,32 @@ impl BunEngine {
         }
         // What is opened: this set, and each source's set as it is now.
         let opened = std::iter::once(set.to_string())
-            .chain(sources.iter().map(|((d, e), set)| format!("{d}/{e}={}", set.as_deref().unwrap_or("none"))))
+            .chain(
+                sources
+                    .iter()
+                    .map(|((d, e), set)| format!("{d}/{e}={}", set.as_deref().unwrap_or("none"))),
+            )
             .collect::<Vec<_>>()
             .join(" ");
-        if env.secrets.lock().unwrap().as_ref().is_some_and(|(have, _)| have == &opened) {
+        if env
+            .secrets
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(have, _)| have == &opened)
+        {
             return Ok(());
         }
         let key = self.fleet_key.as_ref().context("the environment has secrets and this node has no fleet key (INKIBRA_CELL_FLEET_KEY_FILE)")?;
         let mut values = HashMap::new();
         let mut refused = Vec::new();
         for (name, value) in sealed["values"].as_object().into_iter().flatten() {
-            match key.open(&env.deployment, &env.id, name, value.as_str().unwrap_or_default()) {
+            match key.open(
+                &env.deployment,
+                &env.id,
+                name,
+                value.as_str().unwrap_or_default(),
+            ) {
                 Ok(opened) => {
                     values.insert(name.clone(), opened);
                 }
@@ -2013,12 +2442,22 @@ impl BunEngine {
         for (name, deployment, environment, source_name) in &references {
             let from = (deployment.clone(), environment.clone());
             let resolved: Result<String> = async {
-                let address = sources.get(&from).cloned().flatten().with_context(|| format!("{deployment}/{environment} has no secrets"))?;
+                let address = sources
+                    .get(&from)
+                    .cloned()
+                    .flatten()
+                    .with_context(|| format!("{deployment}/{environment} has no secrets"))?;
                 if !source_values.contains_key(&from) {
-                    let root = self.deployment_root(env, deployment).with_context(|| format!("deployment {deployment} is not reachable from this node"))?;
+                    let root = self.deployment_root(env, deployment).with_context(|| {
+                        format!("deployment {deployment} is not reachable from this node")
+                    })?;
                     source_values.insert(from.clone(), read_secret_set(&root, &address).await?);
                 }
-                let value = source_values[&from]["values"][source_name.as_str()].as_str().with_context(|| format!("{deployment}/{environment} has no secret {source_name} of its own"))?;
+                let value = source_values[&from]["values"][source_name.as_str()]
+                    .as_str()
+                    .with_context(|| {
+                        format!("{deployment}/{environment} has no secret {source_name} of its own")
+                    })?;
                 key.open(deployment, environment, source_name, value)
             }
             .await;
@@ -2050,16 +2489,28 @@ impl BunEngine {
         if deployment == env.deployment {
             return env.state_source.as_ref().map(|source| source.root.clone());
         }
-        self.fleet.as_ref().map(|fleet| fleet.root.child(&format!("deployments/{deployment}")))
+        self.fleet
+            .as_ref()
+            .map(|fleet| fleet.root.child(&format!("deployments/{deployment}")))
     }
 
     /// The address of `deployment`/`environment`'s current secret set: from
     /// memory when this node runs that environment, else from the bucket
     /// (read at most once a minute).
     async fn source_set(&self, env: &Env, deployment: &str, environment: &str) -> Option<String> {
-        let running = self.envs.read().unwrap().get(&format!("{deployment}${environment}$")).cloned();
+        let running = self
+            .envs
+            .read()
+            .unwrap()
+            .get(&format!("{deployment}${environment}$"))
+            .cloned();
         if let Some(running) = running {
-            return running.applied.lock().unwrap().as_ref().and_then(|state| state.state.secrets["set"].as_str().map(str::to_string));
+            return running
+                .applied
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|state| state.state.secrets["set"].as_str().map(str::to_string));
         }
         let key = (deployment.to_string(), environment.to_string());
         if let Some((set, at)) = env.source_sets.lock().unwrap().get(&key).cloned() {
@@ -2068,14 +2519,29 @@ impl BunEngine {
             }
         }
         let root = self.deployment_root(env, deployment)?;
-        let state = ReleaseSource { environment: environment.to_string(), root }.environment_state(None).await.ok().flatten();
+        let state = ReleaseSource {
+            environment: environment.to_string(),
+            root,
+        }
+        .environment_state(None)
+        .await
+        .ok()
+        .flatten();
         let set = state.and_then(|state| state.state.secrets["set"].as_str().map(str::to_string));
-        env.source_sets.lock().unwrap().insert(key, (set.clone(), std::time::Instant::now()));
+        env.source_sets
+            .lock()
+            .unwrap()
+            .insert(key, (set.clone(), std::time::Instant::now()));
         set
     }
 
     /// `release` became the environment's head.
-    async fn apply_head(self: &Arc<Self>, env: &Arc<Env>, release: &str, state: &StateWire) -> Result<()> {
+    async fn apply_head(
+        self: &Arc<Self>,
+        env: &Arc<Env>,
+        release: &str,
+        state: &StateWire,
+    ) -> Result<()> {
         let before = env.head().map(|(release, _)| release);
         let host = self.build_head(env, release, state).await?;
         self.event(json!({ "t": "release-head", "environment": env.label, "session": self.session, "seq": state.seq, "release": release, "before": before }));
@@ -2101,12 +2567,21 @@ impl BunEngine {
         let source = env.source.as_ref().context("no release source")?;
         ensure_artifacts(source, &host.cfg.bundle_dir, &state.state.storage).await?;
         *env.storage.write().unwrap() = state.state.storage.clone();
-        env.built.lock().unwrap().insert(release.to_string(), host.clone());
+        env.built
+            .lock()
+            .unwrap()
+            .insert(release.to_string(), host.clone());
         if let Some((_, secrets)) = env.secrets.lock().unwrap().clone() {
             host.set_secrets(secrets);
         }
         // The first head of an environment gets its flags and settings with it.
-        let live = env.live.lock().unwrap().clone().or_else(|| state.state.config.is_object().then(|| state.state.config.clone()));
+        let live = env.live.lock().unwrap().clone().or_else(|| {
+            state
+                .state
+                .config
+                .is_object()
+                .then(|| state.state.config.clone())
+        });
         if let Some(live) = live {
             host.set_live(live);
         }
@@ -2127,24 +2602,39 @@ impl BunEngine {
             .unwrap()
             .iter()
             .filter(|(_, (_, host))| hosts.iter().any(|h| Arc::ptr_eq(h, host)))
-            .filter_map(|(id, (release, _))| (&wanted != release).then(|| (id.clone(), release.clone(), wanted.clone())))
+            .filter_map(|(id, (release, _))| {
+                (&wanted != release).then(|| (id.clone(), release.clone(), wanted.clone()))
+            })
             .collect();
         let count = misplaced.len();
         for (id, from, to) in misplaced {
             // A namespace may hold a release for a cell's outbound
             // WebSockets (`sockets.onRelease: 'hold'`): the cell stays on
             // its release until they close, or the hold runs out.
-            let old = self.cell_hosts.lock().unwrap().get(&id).map(|(_, host)| host.clone());
-            let hold = old.as_ref().filter(|host| host.websockets_of(&id) > 0).and_then(|host| {
-                let class = target_of(&scope_of(&id))?.cell;
-                host.manifest()?.socket_hold(&class)
-            });
+            let old = self
+                .cell_hosts
+                .lock()
+                .unwrap()
+                .get(&id)
+                .map(|(_, host)| host.clone());
+            let hold = old
+                .as_ref()
+                .filter(|host| host.websockets_of(&id) > 0)
+                .and_then(|host| {
+                    let class = target_of(&scope_of(&id))?.cell;
+                    host.manifest()?.socket_hold(&class)
+                });
             match hold {
                 Some(hold) => {
                     let (since, first) = {
                         let mut held = self.held.lock().unwrap();
                         let first = !held.contains_key(&id);
-                        (*held.entry(id.clone()).or_insert_with(std::time::Instant::now), first)
+                        (
+                            *held
+                                .entry(id.clone())
+                                .or_insert_with(std::time::Instant::now),
+                            first,
+                        )
                     };
                     if since.elapsed() < hold {
                         if first {
@@ -2155,7 +2645,12 @@ impl BunEngine {
                 }
                 None => {}
             }
-            let waited = self.held.lock().unwrap().remove(&id).map(|since| since.elapsed().as_secs_f64() * 1000.0);
+            let waited = self
+                .held
+                .lock()
+                .unwrap()
+                .remove(&id)
+                .map(|since| since.elapsed().as_secs_f64() * 1000.0);
             if !self.evicting.lock().unwrap().insert(id.clone()) {
                 continue;
             }
@@ -2208,7 +2703,12 @@ impl BunEngine {
 
     /// The cell's gate (created on first use).
     fn gate(&self, id: &str) -> Arc<tokio::sync::RwLock<()>> {
-        self.gates.lock().unwrap().entry(id.to_string()).or_default().clone()
+        self.gates
+            .lock()
+            .unwrap()
+            .entry(id.to_string())
+            .or_default()
+            .clone()
     }
 
     /// Spike 12: moves a running cell onto the head release
@@ -2258,10 +2758,15 @@ impl BunEngine {
         // (Through celld's paged layer while the cell is being paged in: a
         // plain read of a file with holes fails, and a cell taken for
         // never-stored would skip its migration.)
-        let before = self.storage_position(&scope, epoch, &db_path).await.unwrap_or(StoragePosition::Fresh);
+        let before = self
+            .storage_position(&scope, epoch, &db_path)
+            .await
+            .unwrap_or(StoragePosition::Fresh);
         let plan = self.storage_plan(&target.cell, StorageMode::Serve, &new);
         let behind = match (&plan, &before) {
-            (Some(plan), StoragePosition::At { version, moving }) => *moving || version != &plan.head,
+            (Some(plan), StoragePosition::At { version, moving }) => {
+                *moving || version != &plan.head
+            }
             _ => false,
         };
         if behind {
@@ -2274,7 +2779,14 @@ impl BunEngine {
         // is found behind like any cell that was asleep: the point is then
         // a pin at that boundary, "the cell before this epoch", and nothing
         // is copied.
-        if behind && self.takes_recovery_point(&scope, &target.cell, &before, plan.as_ref().map(|p| p.head.as_str())) {
+        if behind
+            && self.takes_recovery_point(
+                &scope,
+                &target.cell,
+                &before,
+                plan.as_ref().map(|p| p.head.as_str()),
+            )
+        {
             if let (Some(ltx), Some(core)) = (LTX.get(), self.core.get().cloned()) {
                 ltx.decline_snapshot(&scope, epoch);
                 // Calls that arrive meanwhile are told to retry.
@@ -2292,10 +2804,26 @@ impl BunEngine {
         }
         let started = async {
             if behind {
-                self.note_census(&scope, epoch, &before, plan.as_ref().map(|p| p.head.as_str())).await;
-                self.to_head(&new, &target, &scope, epoch, &dir, false).await?;
+                self.note_census(
+                    &scope,
+                    epoch,
+                    &before,
+                    plan.as_ref().map(|p| p.head.as_str()),
+                )
+                .await;
+                self.to_head(&new, &target, &scope, epoch, &dir, false)
+                    .await?;
                 if let Some(plan) = &plan {
-                    self.note_census(&scope, epoch, &StoragePosition::At { version: plan.head.clone(), moving: false }, Some(&plan.head)).await;
+                    self.note_census(
+                        &scope,
+                        epoch,
+                        &StoragePosition::At {
+                            version: plan.head.clone(),
+                            moving: false,
+                        },
+                        Some(&plan.head),
+                    )
+                    .await;
                 }
             }
             let cell = new.install_cell(&target, &dir, &unused)?;
@@ -2339,7 +2867,10 @@ impl BunEngine {
             anyhow::bail!("{scope} was stopped during the switch");
         }
         self.record(id, &to, |stats| stats.starts += 1);
-        self.cell_hosts.lock().unwrap().insert(id.to_string(), (to, new));
+        self.cell_hosts
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), (to, new));
         Ok(())
     }
 
@@ -2347,15 +2878,31 @@ impl BunEngine {
     async fn retire_unused(&self, env: &Env) {
         let head = env.head().map(|(release, _)| release);
         let retired: Vec<(String, Arc<Host>)> = {
-            let in_use: Vec<Arc<Host>> = self.cell_hosts.lock().unwrap().values().map(|(_, host)| host.clone()).collect();
+            let in_use: Vec<Arc<Host>> = self
+                .cell_hosts
+                .lock()
+                .unwrap()
+                .values()
+                .map(|(_, host)| host.clone())
+                .collect();
             let mut built = env.built.lock().unwrap();
-            let gone: Vec<String> =
-                built.iter().filter(|(id, host)| Some(*id) != head.as_ref() && !in_use.iter().any(|h| Arc::ptr_eq(h, host))).map(|(id, _)| id.clone()).collect();
-            gone.into_iter().filter_map(|id| built.remove(&id).map(|host| (id, host))).collect()
+            let gone: Vec<String> = built
+                .iter()
+                .filter(|(id, host)| {
+                    Some(*id) != head.as_ref() && !in_use.iter().any(|h| Arc::ptr_eq(h, host))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            gone.into_iter()
+                .filter_map(|id| built.remove(&id).map(|host| (id, host)))
+                .collect()
         };
         // An app process on a release that is no longer the head ends with it.
         if let Ok(mut app) = env.app.try_lock() {
-            if app.as_ref().is_some_and(|running| Some(&running.release) != head.as_ref()) {
+            if app
+                .as_ref()
+                .is_some_and(|running| Some(&running.release) != head.as_ref())
+            {
                 if let Some(old) = app.take() {
                     drop(old.host.take_child(&old.executor));
                 }
@@ -2375,8 +2922,13 @@ impl BunEngine {
     /// (`cli/release.ts` reads them: `cell status`, `cell deploy --wait`).
     async fn report_health(&self, env: &Env, source: &ReleaseSource) {
         let hosts = env.hosts();
-        let cells: HashMap<String, usize> =
-            self.cell_hosts.lock().unwrap().values().filter(|(_, host)| hosts.iter().any(|h| Arc::ptr_eq(h, host))).fold(HashMap::new(), |mut acc, (release, _)| {
+        let cells: HashMap<String, usize> = self
+            .cell_hosts
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|(_, host)| hosts.iter().any(|h| Arc::ptr_eq(h, host)))
+            .fold(HashMap::new(), |mut acc, (release, _)| {
                 *acc.entry(release.clone()).or_default() += 1;
                 acc
             });
@@ -2404,7 +2956,10 @@ impl BunEngine {
             "releases": env.stats.lock().unwrap().clone(), "cells": cells, "processes": processes,
         });
         source
-            .put(&format!("envs/{}/health/{}.json", source.environment, self.node), report.to_string().into_bytes())
+            .put(
+                &format!("envs/{}/health/{}.json", source.environment, self.node),
+                report.to_string().into_bytes(),
+            )
             .await;
     }
 
@@ -2473,26 +3028,57 @@ impl BunEngine {
                 .map(|(_, v)| v.clone())
         };
         let json_reply = |status: u16, value: Value| {
-            (status, vec![("content-type".to_string(), "application/json".to_string())], bytes::Bytes::from(value.to_string()))
+            (
+                status,
+                vec![("content-type".to_string(), "application/json".to_string())],
+                bytes::Bytes::from(value.to_string()),
+            )
         };
-        let key = self.base.services.as_ref().map(|services| services.key.clone()).unwrap_or_default();
-        let (Some(from), Some(signature)) = (header(service::FROM_HEADER), header(service::SIGNATURE_HEADER)) else {
-            return json_reply(403, json!({ "ok": false, "error": err(ErrorCode::Capability, "an unsigned service request") }));
+        let key = self
+            .base
+            .services
+            .as_ref()
+            .map(|services| services.key.clone())
+            .unwrap_or_default();
+        let (Some(from), Some(signature)) = (
+            header(service::FROM_HEADER),
+            header(service::SIGNATURE_HEADER),
+        ) else {
+            return json_reply(
+                403,
+                json!({ "ok": false, "error": err(ErrorCode::Capability, "an unsigned service request") }),
+            );
         };
         if key.is_empty() {
-            return json_reply(403, json!({ "ok": false, "error": err(ErrorCode::Capability, "this node takes no service calls (no key)") }));
+            return json_reply(
+                403,
+                json!({ "ok": false, "error": err(ErrorCode::Capability, "this node takes no service calls (no key)") }),
+            );
         }
         if let Some(scope) = target.strip_prefix("/svc/call/") {
             let request: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
             let Ok(mut chain) = serde_json::from_value::<Chain>(request["chain"].clone()) else {
-                return json_reply(400, json!({ "ok": false, "error": err(ErrorCode::Application, "a service call needs a chain") }));
+                return json_reply(
+                    400,
+                    json!({ "ok": false, "error": err(ErrorCode::Application, "a service call needs a chain") }),
+                );
             };
-            if !service::verify(&key, &service::signing_input(&from, scope, &chain), &signature) {
+            if !service::verify(
+                &key,
+                &service::signing_input(&from, scope, &chain),
+                &signature,
+            ) {
                 self.event(json!({ "t": "service-refused", "from": from, "scope": scope, "session": self.session }));
-                return json_reply(403, json!({ "ok": false, "error": err(ErrorCode::Capability, "the service request's signature does not verify") }));
+                return json_reply(
+                    403,
+                    json!({ "ok": false, "error": err(ErrorCode::Capability, "the service request's signature does not verify") }),
+                );
             }
             let Some(target) = target_of(scope) else {
-                return json_reply(400, json!({ "ok": false, "error": err(ErrorCode::Application, "scope has no class") }));
+                return json_reply(
+                    400,
+                    json!({ "ok": false, "error": err(ErrorCode::Application, "scope has no class") }),
+                );
             };
             chain.caller = Some(format!("deployment:{from}"));
             let method = request["method"].as_str().unwrap_or_default().to_string();
@@ -2507,33 +3093,52 @@ impl BunEngine {
             };
         }
         if let Some(path) = target.strip_prefix("/svc/fetch") {
-            let chain: Option<Chain> = header("x-cell-chain").and_then(|c| serde_json::from_str(&c).ok());
+            let chain: Option<Chain> =
+                header("x-cell-chain").and_then(|c| serde_json::from_str(&c).ok());
             let Some(chain) = chain else {
                 return json_reply(400, json!({ "error": "a service request needs its chain" }));
             };
             let path = if path.is_empty() { "/" } else { path };
-            if !service::verify(&key, &service::signing_input(&from, &format!("{method} {path}"), &chain), &signature) {
+            if !service::verify(
+                &key,
+                &service::signing_input(&from, &format!("{method} {path}"), &chain),
+                &signature,
+            ) {
                 self.event(json!({ "t": "service-refused", "from": from, "path": path, "session": self.session }));
-                return json_reply(403, json!({ "error": "the service request's signature does not verify" }));
+                return json_reply(
+                    403,
+                    json!({ "error": "the service request's signature does not verify" }),
+                );
             }
             // (On a fleet a service request would have to name the
             // environment whose app it wants; that is not built.)
             let socket = self.app_socket.lock().unwrap().clone();
             let Some(socket) = socket else {
-                return json_reply(404, json!({ "error": "this deployment hosts no app process" }));
+                return json_reply(
+                    404,
+                    json!({ "error": "this deployment hosts no app process" }),
+                );
             };
             let mut forward: Vec<(String, String)> = headers
                 .iter()
                 .filter(|(k, _)| {
                     let k = k.to_ascii_lowercase();
-                    k != service::CALLER_HEADER && k != service::SIGNATURE_HEADER && k != service::FROM_HEADER
+                    k != service::CALLER_HEADER
+                        && k != service::SIGNATURE_HEADER
+                        && k != service::FROM_HEADER
                 })
                 .cloned()
                 .collect();
-            forward.push((service::CALLER_HEADER.to_string(), format!("deployment:{from}")));
+            forward.push((
+                service::CALLER_HEADER.to_string(),
+                format!("deployment:{from}"),
+            ));
             return match app_request(&socket, method, path, &forward, body).await {
                 Ok(reply) => reply,
-                Err(error) => json_reply(502, json!({ "error": format!("the app process: {error:#}") })),
+                Err(error) => json_reply(
+                    502,
+                    json!({ "error": format!("the app process: {error:#}") }),
+                ),
             };
         }
         json_reply(404, json!({ "error": "no such service route" }))
@@ -2661,22 +3266,33 @@ impl BunEngine {
         static ON: OnceLock<bool> = OnceLock::new();
         *ON.get_or_init(|| {
             std::env::var("INKIBRA_CELL_PAGING").map_or(true, |value| value != "0")
-                && std::env::current_exe().ok().and_then(|exe| exe.parent().map(|dir| dir.join("libcellpager.so").exists())).unwrap_or(false)
+                && std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| exe.parent().map(|dir| dir.join("libcellpager.so").exists()))
+                    .unwrap_or(false)
         })
     }
 
     /// The registration of a cell that still has pages to fetch.
     fn filling(&self, scope: &str, epoch: u64) -> Option<String> {
         let ltx = LTX.get()?;
-        ltx.filling(scope, epoch).then(|| ltx.paged_vfs_name(scope, epoch)).flatten()
+        ltx.filling(scope, epoch)
+            .then(|| ltx.paged_vfs_name(scope, epoch))
+            .flatten()
     }
 
     /// A cell's storage position, read through celld's paged layer while
     /// the cell is being paged in.
-    async fn storage_position(&self, scope: &str, epoch: u64, db_path: &Path) -> Result<StoragePosition> {
+    async fn storage_position(
+        &self,
+        scope: &str,
+        epoch: u64,
+        db_path: &Path,
+    ) -> Result<StoragePosition> {
         let vfs = self.filling(scope, epoch);
         let path = db_path.to_path_buf();
-        tokio::task::spawn_blocking(move || read_storage_position_through(&path, vfs.as_deref())).await?
+        tokio::task::spawn_blocking(move || read_storage_position_through(&path, vfs.as_deref()))
+            .await?
     }
 
     /// Something is about to read all of the cell's file from another
@@ -2687,7 +3303,11 @@ impl BunEngine {
             return Ok(());
         }
         let started = std::time::Instant::now();
-        let filled = LTX.get().context("no replication")?.fill(scope, epoch).await?;
+        let filled = LTX
+            .get()
+            .context("no replication")?
+            .fill(scope, epoch)
+            .await?;
         anyhow::ensure!(filled, "{scope} could not be fetched whole");
         self.event(json!({ "t": "paged-filled", "scope": scope, "epoch": epoch, "why": "its storage is behind the head", "ms": started.elapsed().as_secs_f64() * 1000.0, "session": self.session }));
         Ok(())
@@ -2696,15 +3316,25 @@ impl BunEngine {
     /// Before a cell is started: when it is being paged in, its page service
     /// runs and its executor reads it through the pager, in one of the
     /// class's filling processes; otherwise it is an ordinary cell.
-    fn mark_paged(&self, cell: &inkibra_cell_executor::host::Cell, scope: &str, epoch: u64, dir: &Path) {
+    fn mark_paged(
+        &self,
+        cell: &inkibra_cell_executor::host::Cell,
+        scope: &str,
+        epoch: u64,
+        dir: &Path,
+    ) {
         let paged = (|| {
             let vfs = self.filling(scope, epoch)?;
             let page_size = celld_ltx::paged_vfs::page_size(&vfs)?;
             let mut services = self.page_services.lock().unwrap();
-            if services.get(scope).is_none_or(|(served, _)| *served != epoch) {
+            if services
+                .get(scope)
+                .is_none_or(|(served, _)| *served != epoch)
+            {
                 match crate::page_service::PageService::start(dir, &vfs, &dir.join("db.sqlite")) {
                     Ok(service) => {
-                        if let Some((_, old)) = services.insert(scope.to_string(), (epoch, service)) {
+                        if let Some((_, old)) = services.insert(scope.to_string(), (epoch, service))
+                        {
                             old.stop();
                         }
                         self.event(json!({ "t": "paged", "scope": scope, "epoch": epoch, "page_size": page_size, "session": self.session }));
@@ -2747,7 +3377,10 @@ impl BunEngine {
     /// environment seeds it).
     pub fn restored(&self, scope: &str, epoch: u64, restored: bool) {
         if !restored {
-            self.fresh.lock().unwrap().insert((scope.to_string(), epoch));
+            self.fresh
+                .lock()
+                .unwrap()
+                .insert((scope.to_string(), epoch));
         }
     }
 
@@ -2768,16 +3401,37 @@ impl BunEngine {
                 (
                     version.clone(),
                     StorageVersionRef {
-                        artifact: if hash.is_empty() { String::new() } else { format!("/bundle/storage/{hash}.js") },
+                        artifact: if hash.is_empty() {
+                            String::new()
+                        } else {
+                            format!("/bundle/storage/{hash}.js")
+                        },
                         hash,
-                        from: entry["from"].as_array().map(|from| from.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default(),
-                        fingerprint: entry["fingerprint"].as_str().filter(|f| !f.is_empty()).map(str::to_string),
+                        from: entry["from"]
+                            .as_array()
+                            .map(|from| {
+                                from.iter()
+                                    .filter_map(|v| v.as_str().map(str::to_string))
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        fingerprint: entry["fingerprint"]
+                            .as_str()
+                            .filter(|f| !f.is_empty())
+                            .map(str::to_string),
                     },
                 )
             })
             .collect();
-        let step_rows = std::env::var("INKIBRA_CELL_STORAGE_STEP_ROWS").ok().and_then(|v| v.parse().ok());
-        Some(AssignStorage { mode, head, graph, step_rows })
+        let step_rows = std::env::var("INKIBRA_CELL_STORAGE_STEP_ROWS")
+            .ok()
+            .and_then(|v| v.parse().ok());
+        Some(AssignStorage {
+            mode,
+            head,
+            graph,
+            step_rows,
+        })
     }
 
     /// Fails at once for a cell whose storage could not be brought to the
@@ -2786,7 +3440,12 @@ impl BunEngine {
         let seq = self.env_of_scope(scope).map_or(0, |env| env.seq());
         let mut refused = self.storage_refused.lock().unwrap();
         match refused.get(scope) {
-            Some(refusal) if refusal.seq == seq && refusal.until.is_none_or(|until| std::time::Instant::now() < until) => {
+            Some(refusal)
+                if refusal.seq == seq
+                    && refusal
+                        .until
+                        .is_none_or(|until| std::time::Instant::now() < until) =>
+            {
                 anyhow::bail!("MIGRATION_REQUIRED: {}", refusal.reason)
             }
             // The pause has passed: try again. The entry stays, for its count of failures.
@@ -2809,13 +3468,21 @@ impl BunEngine {
         let seq = env.as_ref().map_or(0, |env| env.seq());
         let (failures, waits_for_release) = {
             let mut refused = self.storage_refused.lock().unwrap();
-            let failures = refused.get(scope).filter(|r| r.seq == seq).map_or(0, |r| r.failures) + 1;
-            let waits_for_release = matches!(code, "NO_PATH" | "REFUSED" | "UNKNOWN_VERSION" | "FINGERPRINT") || failures >= STORAGE_ATTEMPTS;
+            let failures = refused
+                .get(scope)
+                .filter(|r| r.seq == seq)
+                .map_or(0, |r| r.failures)
+                + 1;
+            let waits_for_release = matches!(
+                code,
+                "NO_PATH" | "REFUSED" | "UNKNOWN_VERSION" | "FINGERPRINT"
+            ) || failures >= STORAGE_ATTEMPTS;
             refused.insert(
                 scope.to_string(),
                 StorageRefusal {
                     seq,
-                    until: (!waits_for_release).then(|| std::time::Instant::now() + Duration::from_secs(5)),
+                    until: (!waits_for_release)
+                        .then(|| std::time::Instant::now() + Duration::from_secs(5)),
                     failures,
                     reason: format!("{code}: {reason}"),
                 },
@@ -2828,14 +3495,22 @@ impl BunEngine {
         }));
         if waits_for_release {
             // Where `cell migrations status` finds it.
-            let last = self.census.lock().unwrap().get(scope).and_then(|text| serde_json::from_str::<Value>(text).ok());
+            let last = self
+                .census
+                .lock()
+                .unwrap()
+                .get(scope)
+                .and_then(|text| serde_json::from_str::<Value>(text).ok());
             let mut entry = last.unwrap_or_else(|| json!({ "versions": [], "moving": true }));
             entry["refused"] = json!(format!("{code}: {reason}"));
             entry["node"] = json!(self.node);
             entry["at_ms"] = json!(now_us() / 1000.0);
             if let Some(source) = env.and_then(|env| env.state_source.clone()) {
                 let key = format!("envs/{}/census/{scope}.json", source.environment);
-                crate::asyncrt::spawn(async move { source.put(&key, entry.to_string().into_bytes()).await }).detach();
+                crate::asyncrt::spawn(async move {
+                    source.put(&key, entry.to_string().into_bytes()).await
+                })
+                .detach();
             }
             self.census.lock().unwrap().remove(scope);
         }
@@ -2845,8 +3520,19 @@ impl BunEngine {
     /// version's housekeeping settled, each migration run. The cell must not
     /// be open anywhere else.
     #[allow(clippy::too_many_arguments)]
-    async fn caught_up(&self, host: &Arc<Host>, target: &CellRef, scope: &str, epoch: u64, dir: &Path, seeding: Seeding, pinnable: bool) -> Result<()> {
-        let plan = self.storage_plan(&target.cell, StorageMode::CatchUp, host).context("the head declares no storage for this cell")?;
+    async fn caught_up(
+        &self,
+        host: &Arc<Host>,
+        target: &CellRef,
+        scope: &str,
+        epoch: u64,
+        dir: &Path,
+        seeding: Seeding,
+        pinnable: bool,
+    ) -> Result<()> {
+        let plan = self
+            .storage_plan(&target.cell, StorageMode::CatchUp, host)
+            .context("the head declares no storage for this cell")?;
         let env = self.env_of_scope(scope);
         if seeding == Seeding::None {
             if let Some(env) = &env {
@@ -2860,7 +3546,10 @@ impl BunEngine {
                 // The cell as it is now, kept before anything changes it
                 // (docs/cell-migrations.md, "Recovery points"). Without the
                 // copy there is no migration.
-                if let Err(error) = self.recovery_point(env, &target.cell, scope, epoch, dir, &plan.head, pinnable).await {
+                if let Err(error) = self
+                    .recovery_point(env, &target.cell, scope, epoch, dir, &plan.head, pinnable)
+                    .await
+                {
                     self.hold_storage(scope, env.seq(), &format!("RECOVERY_POINT: {error:#}"));
                     self.event(json!({ "t": "recovery-point-error", "scope": scope, "error": format!("{error:#}"), "session": self.session }));
                     anyhow::bail!("MIGRATION_REQUIRED: RECOVERY_POINT: {error:#}");
@@ -2884,9 +3573,13 @@ impl BunEngine {
         let _ = host.remove_cell(&id).await;
         let outcome = match (activated, outcome) {
             (Ok(_), Some(outcome)) => outcome,
-            (Ok(_), None) => json!({ "ok": false, "code": "CATCH_UP_FAILED", "message": "the process answered nothing about the cell's storage" }),
+            (Ok(_), None) => {
+                json!({ "ok": false, "code": "CATCH_UP_FAILED", "message": "the process answered nothing about the cell's storage" })
+            }
             // The process died, was killed or ran out of time: the attempt is in the cell's ledger.
-            (Err(error), _) => json!({ "ok": false, "code": "CATCH_UP_FAILED", "message": format!("{error:#}") }),
+            (Err(error), _) => {
+                json!({ "ok": false, "code": "CATCH_UP_FAILED", "message": format!("{error:#}") })
+            }
         };
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         let ok = outcome["ok"] == json!(true);
@@ -2898,7 +3591,10 @@ impl BunEngine {
             self.event(json!({ "t": "storage-caught-up", "scope": scope, "epoch": epoch, "outcome": outcome, "ms": ms, "session": self.session }));
             return Ok(());
         }
-        let code = outcome["code"].as_str().unwrap_or("CATCH_UP_FAILED").to_string();
+        let code = outcome["code"]
+            .as_str()
+            .unwrap_or("CATCH_UP_FAILED")
+            .to_string();
         let message = outcome["message"].as_str().unwrap_or_default().to_string();
         self.refuse_storage(scope, &code, &message);
         anyhow::bail!("MIGRATION_REQUIRED: {code}: {message}")
@@ -2908,8 +3604,16 @@ impl BunEngine {
     /// does not: the operator paused them (`cell migrations pause`), or
     /// this node did, after too many of its last ones failed.
     fn migrations_paused(&self, env: &Env) -> Option<String> {
-        if env.live.lock().unwrap().as_ref().is_some_and(|live| live["environment"]["migrations"] == json!("paused")) {
-            return Some("migrations are paused for this environment (cell migrations resume)".into());
+        if env
+            .live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|live| live["environment"]["migrations"] == json!("paused"))
+        {
+            return Some(
+                "migrations are paused for this environment (cell migrations resume)".into(),
+            );
         }
         let mut auto = env.auto_paused.lock().unwrap();
         match auto.as_ref() {
@@ -2929,8 +3633,16 @@ impl BunEngine {
     /// a migration that fails on real data is stopped after a handful of
     /// cells, not after every cell has tried it.
     fn note_catch_up(&self, env: &Env, ok: bool, outcome: &Value) {
-        let number = |name: &str, default: usize| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default);
-        let (window, limit) = (number("INKIBRA_CELL_MIGRATION_PAUSE_WINDOW", 10), number("INKIBRA_CELL_MIGRATION_PAUSE_FAILURES", 5));
+        let number = |name: &str, default: usize| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default)
+        };
+        let (window, limit) = (
+            number("INKIBRA_CELL_MIGRATION_PAUSE_WINDOW", 10),
+            number("INKIBRA_CELL_MIGRATION_PAUSE_FAILURES", 5),
+        );
         let failed = {
             let mut last = env.catch_ups.lock().unwrap();
             last.push_back(ok);
@@ -2955,8 +3667,19 @@ impl BunEngine {
     /// refused for a few seconds without counting against it.
     fn hold_storage(&self, scope: &str, seq: u64, reason: &str) {
         let mut refused = self.storage_refused.lock().unwrap();
-        let failures = refused.get(scope).filter(|r| r.seq == seq).map_or(0, |r| r.failures);
-        refused.insert(scope.to_string(), StorageRefusal { seq, until: Some(std::time::Instant::now() + Duration::from_secs(5)), failures, reason: reason.to_string() });
+        let failures = refused
+            .get(scope)
+            .filter(|r| r.seq == seq)
+            .map_or(0, |r| r.failures);
+        refused.insert(
+            scope.to_string(),
+            StorageRefusal {
+                seq,
+                until: Some(std::time::Instant::now() + Duration::from_secs(5)),
+                failures,
+                reason: reason.to_string(),
+            },
+        );
     }
 
     /// Before a cell's storage is migrated: its database as it is, copied
@@ -2968,18 +3691,41 @@ impl BunEngine {
     /// already began keeps the point it has: its database is no longer the
     /// one from before.
     #[allow(clippy::too_many_arguments)]
-    async fn recovery_point(&self, env: &Env, class: &str, scope: &str, epoch: u64, dir: &Path, head: &str, pinnable: bool) -> Result<()> {
+    async fn recovery_point(
+        &self,
+        env: &Env,
+        class: &str,
+        scope: &str,
+        epoch: u64,
+        dir: &Path,
+        head: &str,
+        pinnable: bool,
+    ) -> Result<()> {
         let Some(source) = env.state_source.as_ref() else {
             return Ok(());
         };
-        if env.live.lock().unwrap().as_ref().is_some_and(|live| live["environment"]["recoveryPoints"] == json!("off")) {
+        if env
+            .live
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|live| live["environment"]["recoveryPoints"] == json!("off"))
+        {
             return Ok(());
         }
         let db = dir.join("db.sqlite");
-        let StoragePosition::At { version, moving: false } = read_storage_position(&db)? else {
+        let StoragePosition::At {
+            version,
+            moving: false,
+        } = read_storage_position(&db)?
+        else {
             return Ok(());
         };
-        if !wants_recovery_point(&env.storage.read().unwrap()[class]["versions"], &version, head) {
+        if !wants_recovery_point(
+            &env.storage.read().unwrap()[class]["versions"],
+            &version,
+            head,
+        ) {
             return Ok(());
         }
         let started = std::time::Instant::now();
@@ -2990,7 +3736,10 @@ impl BunEngine {
         // be a later state than the one the move began from.
         if let Ok(Some(existing)) = source.read(&format!("{key}.json")).await {
             if let Ok(existing) = serde_json::from_slice::<Value>(&existing) {
-                if existing["pin"].is_object() && existing["seq"] == json!(env.seq()) && existing["to"] == json!(head) {
+                if existing["pin"].is_object()
+                    && existing["seq"] == json!(env.seq())
+                    && existing["to"] == json!(head)
+                {
                     return Ok(());
                 }
             }
@@ -2998,7 +3747,10 @@ impl BunEngine {
         let bytes = tokio::task::spawn_blocking(move || serialize_sqlite(&db)).await??;
         let digest: String = {
             use sha2::Digest;
-            sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect()
+            sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
         };
         let size = bytes.len();
         // A pin, where the bucket already holds the cell as it is now
@@ -3006,18 +3758,28 @@ impl BunEngine {
         // earlier ones and nothing has opened it, so "before this epoch"
         // names it. Nothing is copied; celld keeps those epochs while the
         // pin stands, and a restore rebuilds the cell from them.
-        let why_copy = if pinnable { "no replication" } else { "the cell has run in this epoch" };
+        let why_copy = if pinnable {
+            "no replication"
+        } else {
+            "the cell has run in this epoch"
+        };
         if let (true, Some(ltx)) = (pinnable, LTX.get()) {
             {
                 let file = dir.join("db.sqlite");
                 let content = tokio::task::spawn_blocking(move || content_digest(&file)).await??;
-                ltx.set_recovery_pin(scope, true).await.context("pinning the cell's history")?;
+                ltx.set_recovery_pin(scope, true)
+                    .await
+                    .context("pinning the cell's history")?;
                 let record = json!({
                     "scope": scope, "version": version, "to": head, "seq": env.seq(), "epoch": epoch,
                     "bytes": size, "sha256": digest, "at_ms": now_us() / 1000.0, "node": self.node,
                     "pin": { "below_epoch": epoch, "content": content },
                 });
-                source.root.try_put(&format!("{key}.json"), record.to_string().into_bytes()).await.context("writing the pin's record")?;
+                source
+                    .root
+                    .try_put(&format!("{key}.json"), record.to_string().into_bytes())
+                    .await
+                    .context("writing the pin's record")?;
                 self.event(json!({
                     "t": "recovery-point", "scope": scope, "version": version, "to": head, "bytes": size, "kind": "pin", "uploaded": 0,
                     "below_epoch": epoch, "ms": started.elapsed().as_secs_f64() * 1000.0, "session": self.session,
@@ -3027,12 +3789,20 @@ impl BunEngine {
         }
         // A copy otherwise: the cell has written in this epoch (it was
         // awake when the release landed), so no boundary names it.
-        source.root.try_put(&format!("{key}.sqlite"), bytes).await.context("writing the cell's copy")?;
+        source
+            .root
+            .try_put(&format!("{key}.sqlite"), bytes)
+            .await
+            .context("writing the cell's copy")?;
         let record = json!({
             "scope": scope, "version": version, "to": head, "seq": env.seq(), "epoch": epoch,
             "bytes": size, "sha256": digest, "at_ms": now_us() / 1000.0, "node": self.node,
         });
-        source.root.try_put(&format!("{key}.json"), record.to_string().into_bytes()).await.context("writing the copy's record")?;
+        source
+            .root
+            .try_put(&format!("{key}.json"), record.to_string().into_bytes())
+            .await
+            .context("writing the copy's record")?;
         self.event(json!({
             "t": "recovery-point", "scope": scope, "version": version, "to": head, "bytes": size, "kind": "copy", "uploaded": size,
             "why": why_copy,
@@ -3043,14 +3813,39 @@ impl BunEngine {
 
     /// Whether moving this cell from where it is to `head` takes a recovery
     /// point (`recovery_point`'s own conditions).
-    fn takes_recovery_point(&self, scope: &str, class: &str, at: &StoragePosition, head: Option<&str>) -> bool {
-        let (Some(env), Some(head), StoragePosition::At { version, moving: false }) = (self.env_of_scope(scope), head, at) else {
+    fn takes_recovery_point(
+        &self,
+        scope: &str,
+        class: &str,
+        at: &StoragePosition,
+        head: Option<&str>,
+    ) -> bool {
+        let (
+            Some(env),
+            Some(head),
+            StoragePosition::At {
+                version,
+                moving: false,
+            },
+        ) = (self.env_of_scope(scope), head, at)
+        else {
             return false;
         };
-        if env.state_source.is_none() || env.live.lock().unwrap().as_ref().is_some_and(|live| live["environment"]["recoveryPoints"] == json!("off")) {
+        if env.state_source.is_none()
+            || env
+                .live
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|live| live["environment"]["recoveryPoints"] == json!("off"))
+        {
             return false;
         }
-        let wanted = wants_recovery_point(&env.storage.read().unwrap()[class]["versions"], version, head);
+        let wanted = wants_recovery_point(
+            &env.storage.read().unwrap()[class]["versions"],
+            version,
+            head,
+        );
         wanted
     }
 
@@ -3059,7 +3854,13 @@ impl BunEngine {
     /// copy in a checkpoint.
     async fn restore_requested(&self, env: &Env, scope: &str) -> Option<RestoreFrom> {
         let source = env.state_source.as_ref()?;
-        let bytes = source.read(&format!("envs/{}/recovery/{scope}/restore.json", source.environment)).await.ok()??;
+        let bytes = source
+            .read(&format!(
+                "envs/{}/recovery/{scope}/restore.json",
+                source.environment
+            ))
+            .await
+            .ok()??;
         let request: Value = serde_json::from_slice(&bytes).ok()?;
         if !request["done"].is_null() {
             return None;
@@ -3074,54 +3875,104 @@ impl BunEngine {
     /// The copy `from` names, checked against its record, written to the
     /// cell's directory as the seed that replaces what the cell holds.
     /// Returns the copy's size.
-    async fn restore_seed(&self, env: &Env, scope: &str, dir: &Path, from: &RestoreFrom) -> Result<usize> {
-        let source = env.state_source.as_ref().context("no source for the cell's copy")?;
+    async fn restore_seed(
+        &self,
+        env: &Env,
+        scope: &str,
+        dir: &Path,
+        from: &RestoreFrom,
+    ) -> Result<usize> {
+        let source = env
+            .state_source
+            .as_ref()
+            .context("no source for the cell's copy")?;
         let mut pinned: Option<Vec<u8>> = None;
         let (copy, expected, what) = match from {
             RestoreFrom::Point(version) => {
                 let key = format!("envs/{}/recovery/{scope}/{version}", source.environment);
-                let record: Value = serde_json::from_slice(&source.read(&format!("{key}.json")).await?.with_context(|| format!("{scope} has no recovery point at {version}"))?)?;
+                let record: Value = serde_json::from_slice(
+                    &source
+                        .read(&format!("{key}.json"))
+                        .await?
+                        .with_context(|| format!("{scope} has no recovery point at {version}"))?,
+                )?;
                 // A pin: the cell as it was before that epoch, rebuilt now
                 // from what its earlier epochs hold in the bucket.
                 if let Some(below) = record["pin"]["below_epoch"].as_u64() {
                     let ltx = LTX.get().context("this node replicates no cells")?;
-                    let snapshot = ltx.restore_below(scope, Some(below)).await?.with_context(|| format!("{scope} has nothing below epoch {below}"))?;
+                    let snapshot = ltx
+                        .restore_below(scope, Some(below))
+                        .await?
+                        .with_context(|| format!("{scope} has nothing below epoch {below}"))?;
                     // celld verified every file it applied and that each
                     // follows the one before. What is left to check is that
                     // this is the cell at the version the point was taken at.
                     match read_storage_position(snapshot.path())? {
-                        StoragePosition::At { version: at, moving: false } if &at == version => {}
-                        other => anyhow::bail!("{scope} below epoch {below} is {other:?}, not {version}"),
+                        StoragePosition::At {
+                            version: at,
+                            moving: false,
+                        } if &at == version => {}
+                        other => {
+                            anyhow::bail!("{scope} below epoch {below} is {other:?}, not {version}")
+                        }
                     }
                     // And that it holds what the cell held when it was pinned.
                     if let Some(expected) = record["pin"]["content"].as_str() {
                         let file = snapshot.path().to_path_buf();
-                        let rebuilt = tokio::task::spawn_blocking(move || content_digest(&file)).await??;
+                        let rebuilt =
+                            tokio::task::spawn_blocking(move || content_digest(&file)).await??;
                         anyhow::ensure!(rebuilt == expected, "{scope} below epoch {below} is not the cell that was pinned (the bucket's history of it is incomplete or changed)");
                     }
                     self.event(json!({ "t": "restore-from-pin", "scope": scope, "version": version, "below_epoch": below, "session": self.session }));
-                    pinned = Some(tokio::task::spawn_blocking(move || serialize_sqlite(snapshot.path())).await??);
+                    pinned = Some(
+                        tokio::task::spawn_blocking(move || serialize_sqlite(snapshot.path()))
+                            .await??,
+                    );
                 }
-                (format!("{key}.sqlite"), record["sha256"].as_str().unwrap_or_default().to_string(), format!("recovery point at {version}"))
+                (
+                    format!("{key}.sqlite"),
+                    record["sha256"].as_str().unwrap_or_default().to_string(),
+                    format!("recovery point at {version}"),
+                )
             }
             RestoreFrom::Checkpoint(checkpoint) => {
-                let manifest: Value = serde_json::from_slice(&source.read(&format!("checkpoints/{checkpoint}/manifest.json")).await?.with_context(|| format!("checkpoint {checkpoint} has no manifest"))?)?;
-                let listed = manifest["cells"][scope]["sha256"].as_str().with_context(|| format!("checkpoint {checkpoint} does not hold {scope}"))?;
-                (format!("checkpoints/{checkpoint}/cells/{scope}.sqlite"), listed.to_string(), format!("copy in checkpoint {checkpoint}"))
+                let manifest: Value = serde_json::from_slice(
+                    &source
+                        .read(&format!("checkpoints/{checkpoint}/manifest.json"))
+                        .await?
+                        .with_context(|| format!("checkpoint {checkpoint} has no manifest"))?,
+                )?;
+                let listed = manifest["cells"][scope]["sha256"]
+                    .as_str()
+                    .with_context(|| format!("checkpoint {checkpoint} does not hold {scope}"))?;
+                (
+                    format!("checkpoints/{checkpoint}/cells/{scope}.sqlite"),
+                    listed.to_string(),
+                    format!("copy in checkpoint {checkpoint}"),
+                )
             }
         };
         let was_pinned = pinned.is_some();
         let bytes = match pinned {
             Some(bytes) => bytes,
-            None => source.read(&copy).await?.with_context(|| format!("{scope}'s {what} is missing"))?,
+            None => source
+                .read(&copy)
+                .await?
+                .with_context(|| format!("{scope}'s {what} is missing"))?,
         };
         // (A pin's record holds the digest of the node's own file when it was
         // taken, which differs from the rebuilt one by the replica's own
         // bookkeeping row; it is not compared.)
         if !was_pinned {
             use sha2::Digest;
-            let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-            anyhow::ensure!(digest == expected, "{scope}'s {what} does not match its record");
+            let digest: String = sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            anyhow::ensure!(
+                digest == expected,
+                "{scope}'s {what} does not match its record"
+            );
         }
         let file = dir.join(".seed.sqlite");
         std::fs::write(&file, &bytes)?;
@@ -3136,7 +3987,14 @@ impl BunEngine {
 
     /// Records how a restore ended: in the node's events, and, when the
     /// copy is in place, on the request (so no node does it again).
-    async fn restore_done(&self, env: &Env, scope: &str, from: &RestoreFrom, restored: &Result<usize>, started: std::time::Instant) {
+    async fn restore_done(
+        &self,
+        env: &Env,
+        scope: &str,
+        from: &RestoreFrom,
+        restored: &Result<usize>,
+        started: std::time::Instant,
+    ) {
         let from = match from {
             RestoreFrom::Point(version) => json!({ "version": version }),
             RestoreFrom::Checkpoint(checkpoint) => json!({ "checkpoint": checkpoint }),
@@ -3149,42 +4007,71 @@ impl BunEngine {
         if let (Ok(_), Some(source)) = (restored, env.state_source.as_ref()) {
             let mut request = from;
             request["done"] = json!({ "at_ms": now_us() / 1000.0, "node": self.node, "ok": true });
-            source.put(&format!("envs/{}/recovery/{scope}/restore.json", source.environment), request.to_string().into_bytes()).await;
+            source
+                .put(
+                    &format!("envs/{}/recovery/{scope}/restore.json", source.environment),
+                    request.to_string().into_bytes(),
+                )
+                .await;
         }
     }
 
     /// Brings a cell that is not at the head to it: restored from the copy
     /// `cell restore` named first, when it named one, then migrated like
     /// any cell behind the head.
-    async fn to_head(&self, host: &Arc<Host>, target: &CellRef, scope: &str, epoch: u64, dir: &Path, pinnable: bool) -> Result<()> {
+    async fn to_head(
+        &self,
+        host: &Arc<Host>,
+        target: &CellRef,
+        scope: &str,
+        epoch: u64,
+        dir: &Path,
+        pinnable: bool,
+    ) -> Result<()> {
         let env = self.env_of_scope(scope);
         let requested = match &env {
             Some(env) => self.restore_requested(env, scope).await,
             None => None,
         };
         let (Some(env), Some(from)) = (env, requested) else {
-            return self.caught_up(host, target, scope, epoch, dir, Seeding::None, pinnable).await;
+            return self
+                .caught_up(host, target, scope, epoch, dir, Seeding::None, pinnable)
+                .await;
         };
         let started = std::time::Instant::now();
         let before = read_storage_position(&dir.join("db.sqlite")).ok();
         let restored: Result<usize> = async {
             let bytes = self.restore_seed(&env, scope, dir, &from).await?;
             self.storage_refused.lock().unwrap().remove(scope);
-            let moved = self.caught_up(host, target, scope, epoch, dir, Seeding::Restore, false).await;
+            let moved = self
+                .caught_up(host, target, scope, epoch, dir, Seeding::Restore, false)
+                .await;
             let _ = std::fs::remove_file(dir.join(SEED_FILE));
             // The copy is in place when the cell's storage is no longer what
             // it was; what failed then, if anything, is its way to the head.
             if let Err(error) = &moved {
-                anyhow::ensure!(read_storage_position(&dir.join("db.sqlite")).ok() != before, "{error:#}");
+                anyhow::ensure!(
+                    read_storage_position(&dir.join("db.sqlite")).ok() != before,
+                    "{error:#}"
+                );
             }
             Ok(bytes)
         }
         .await;
-        self.restore_done(&env, scope, &from, &restored, started).await;
+        self.restore_done(&env, scope, &from, &restored, started)
+            .await;
         restored?;
         // At the head now, or refused there for its own reason.
         match read_storage_position(&dir.join("db.sqlite"))? {
-            StoragePosition::At { moving: false, version: at } if self.storage_plan(&target.cell, StorageMode::Serve, host).is_some_and(|plan| plan.head == at) => Ok(()),
+            StoragePosition::At {
+                moving: false,
+                version: at,
+            } if self
+                .storage_plan(&target.cell, StorageMode::Serve, host)
+                .is_some_and(|plan| plan.head == at) =>
+            {
+                Ok(())
+            }
             _ => anyhow::bail!("MIGRATION_REQUIRED: the restored copy is not at the head"),
         }
     }
@@ -3211,7 +4098,9 @@ impl BunEngine {
         }
         match self.restore_in_place(&id).await {
             Ok(()) => json!({ "ok": true, "restored": true }),
-            Err(error) => json!({ "ok": false, "error": err(ErrorCode::MigrationRequired, format!("{error:#}")) }),
+            Err(error) => {
+                json!({ "ok": false, "error": err(ErrorCode::MigrationRequired, format!("{error:#}")) })
+            }
         }
     }
 
@@ -3223,20 +4112,37 @@ impl BunEngine {
         self.abort_alarm(&scope_of(id));
         let gate = self.gate(id);
         let _alone = gate.write().await;
-        let (scope, epoch, dir) = self.places.lock().unwrap().get(id).cloned().context("the cell is not running here")?;
-        let (_, host) = self.cell_hosts.lock().unwrap().get(id).cloned().context("the cell is not running here")?;
+        let (scope, epoch, dir) = self
+            .places
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .context("the cell is not running here")?;
+        let (_, host) = self
+            .cell_hosts
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .context("the cell is not running here")?;
         let target = target_of(&scope).with_context(|| format!("scope has no class: {scope}"))?;
-        let env = self.env_of_scope(&scope).context("the cell's environment is not running here")?;
+        let env = self
+            .env_of_scope(&scope)
+            .context("the cell's environment is not running here")?;
         let Some(from) = self.restore_requested(&env, &scope).await else {
             return Ok(());
         };
         let unused = dir.join(".bun-replica-unused");
         let _ = host.remove_cell(id).await;
-        let stored = self.storage_plan(&target.cell, StorageMode::Serve, &host).is_some();
+        let stored = self
+            .storage_plan(&target.cell, StorageMode::Serve, &host)
+            .is_some();
         let reopened = async {
             if stored {
                 // The copy, then its way to the head, in a process of its own.
-                self.to_head(&host, &target, &scope, epoch, &dir, false).await?;
+                self.to_head(&host, &target, &scope, epoch, &dir, false)
+                    .await?;
             }
             let cell = host.install_cell(&target, &dir, &unused)?;
             cell.set_owner(&scope, epoch);
@@ -3256,7 +4162,8 @@ impl BunEngine {
                     (Err(error), _) => Err(error),
                     (Ok(_), Err(error)) => Err(anyhow::anyhow!("{error:#}")),
                 };
-                self.restore_done(&env, &scope, &from, &restored, started).await;
+                self.restore_done(&env, &scope, &from, &restored, started)
+                    .await;
                 activated?;
                 restored?;
                 return anyhow::Ok(());
@@ -3312,7 +4219,8 @@ impl BunEngine {
                 return;
             }
         };
-        self.note_census(scope, epoch, &position, Some(&plan.head)).await;
+        self.note_census(scope, epoch, &position, Some(&plan.head))
+            .await;
         match &position {
             // A never-stored cell is created by its own executor.
             StoragePosition::Fresh => return,
@@ -3329,9 +4237,22 @@ impl BunEngine {
             return;
         };
         // Its outcome is remembered either way; the start reads it.
-        if self.to_head(&host, &target, scope, epoch, dir, pinnable).await.is_ok() {
+        if self
+            .to_head(&host, &target, scope, epoch, dir, pinnable)
+            .await
+            .is_ok()
+        {
             // At the head now: the census no longer lists where it came from.
-            self.note_census(scope, epoch, &StoragePosition::At { version: plan.head.clone(), moving: false }, Some(&plan.head)).await;
+            self.note_census(
+                scope,
+                epoch,
+                &StoragePosition::At {
+                    version: plan.head.clone(),
+                    moving: false,
+                },
+                Some(&plan.head),
+            )
+            .await;
         }
     }
 
@@ -3340,9 +4261,18 @@ impl BunEngine {
     /// at both versions until a later restore finds it at the head, so the
     /// census may name a version the cell has left but never misses one it
     /// is at.
-    async fn note_census(&self, scope: &str, epoch: u64, position: &StoragePosition, head: Option<&str>) {
+    async fn note_census(
+        &self,
+        scope: &str,
+        epoch: u64,
+        position: &StoragePosition,
+        head: Option<&str>,
+    ) {
         let env = self.env_of_scope(scope);
-        let (Some(source), StoragePosition::At { version, moving }) = (env.as_ref().and_then(|env| env.state_source.as_ref()), position) else {
+        let (Some(source), StoragePosition::At { version, moving }) = (
+            env.as_ref().and_then(|env| env.state_source.as_ref()),
+            position,
+        ) else {
             return;
         };
         let mut versions = vec![version.clone()];
@@ -3354,14 +4284,25 @@ impl BunEngine {
         }
         let entry = json!({ "versions": versions, "moving": behind });
         let text = entry.to_string();
-        if self.census.lock().unwrap().get(scope).is_some_and(|last| last == &text) {
+        if self
+            .census
+            .lock()
+            .unwrap()
+            .get(scope)
+            .is_some_and(|last| last == &text)
+        {
             return;
         }
         let mut entry = entry;
         entry["epoch"] = json!(epoch);
         entry["node"] = json!(self.node);
         entry["at_ms"] = json!(now_us() / 1000.0);
-        source.put(&format!("envs/{}/census/{scope}.json", source.environment), entry.to_string().into_bytes()).await;
+        source
+            .put(
+                &format!("envs/{}/census/{scope}.json", source.environment),
+                entry.to_string().into_bytes(),
+            )
+            .await;
         self.census.lock().unwrap().insert(scope.to_string(), text);
     }
 
@@ -3375,7 +4316,11 @@ impl BunEngine {
         // restored: no replica exists, whatever the epoch) may be seeded from
         // the checkpoint it was imported from. An import that failed wrote
         // nothing, so the next activation seeds again.
-        let fresh = self.fresh.lock().unwrap().remove(&(scope.to_string(), epoch));
+        let fresh = self
+            .fresh
+            .lock()
+            .unwrap()
+            .remove(&(scope.to_string(), epoch));
         // The executor host keeps a capture process per cell only when it
         // owns storage; here it never starts one.
         let unused = dir.join(".bun-replica-unused");
@@ -3386,9 +4331,13 @@ impl BunEngine {
         self.environment_refusal(scope)?;
         self.stop_refusal(scope)?;
         if let Some(env) = self.env_of_scope(scope) {
-            self.wake(&env).await.with_context(|| format!("{scope}: waking its environment"))?;
+            self.wake(&env)
+                .await
+                .with_context(|| format!("{scope}: waking its environment"))?;
         }
-        let (release, host) = self.release_for(&id).context("the cell's environment has no release")?;
+        let (release, host) = self
+            .release_for(&id)
+            .context("the cell's environment has no release")?;
         // A cell whose storage could not be brought to the head does not start.
         self.storage_refusal(scope)?;
         // A fork's never-stored cell begins as the checkpoint's copy of it,
@@ -3396,11 +4345,18 @@ impl BunEngine {
         // start (and is read again at the next): it is never taken for a
         // cell the checkpoint does not hold.
         let seed = match (fresh, self.env_of_scope(scope)) {
-            (true, Some(env)) => match self.fork_seed(&env, scope, dir).await.with_context(|| format!("{scope}: its copy in the fork's checkpoint"))? {
+            (true, Some(env)) => match self
+                .fork_seed(&env, scope, dir)
+                .await
+                .with_context(|| format!("{scope}: its copy in the fork's checkpoint"))?
+            {
                 Some(seed) => Some(seed),
                 // `cell copy` / `cell move` put a copy of another
                 // environment's cell here for it.
-                None => self.copy_seed(&env, scope, dir).await.with_context(|| format!("{scope}: the copy an operator made for it"))?,
+                None => self
+                    .copy_seed(&env, scope, dir)
+                    .await
+                    .with_context(|| format!("{scope}: the copy an operator made for it"))?,
             },
             _ => None,
         };
@@ -3408,8 +4364,13 @@ impl BunEngine {
         if let Some(seed) = &seed {
             // A copy with a storage version goes to the head in a process of
             // its own (seeded there), as any cell behind the head does.
-            if matches!(seed.position, StoragePosition::At { .. }) && self.storage_plan(&target.cell, StorageMode::CatchUp, &host).is_some() {
-                self.caught_up(&host, &target, scope, epoch, dir, Seeding::Fork, false).await?;
+            if matches!(seed.position, StoragePosition::At { .. })
+                && self
+                    .storage_plan(&target.cell, StorageMode::CatchUp, &host)
+                    .is_some()
+            {
+                self.caught_up(&host, &target, scope, epoch, dir, Seeding::Fork, false)
+                    .await?;
                 seed_at_start = false;
             }
         }
@@ -3440,8 +4401,14 @@ impl BunEngine {
             }));
         }
         self.record(&id, &release, |stats| stats.starts += 1);
-        self.cell_hosts.lock().unwrap().insert(id.clone(), (release.clone(), host));
-        self.places.lock().unwrap().insert(id.clone(), (scope.to_string(), epoch, dir.to_path_buf()));
+        self.cell_hosts
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (release.clone(), host));
+        self.places
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (scope.to_string(), epoch, dir.to_path_buf()));
         self.event(json!({
             "t": "started", "scope": scope, "epoch": epoch, "session": self.session, "release": release,
             "executor": executor.eid, "start_ms": (now_us() - started) / 1000.0,
@@ -3460,31 +4427,65 @@ impl BunEngine {
         let (Some(fork), Some(source)) = (env.fork.as_ref(), env.source.as_ref()) else {
             return Ok(None);
         };
-        let cells = fork
-            .cells
-            .get_or_try_init(|| async {
-                let key = format!("checkpoints/{}/manifest.json", fork.checkpoint);
-                let bytes = source.read(&key).await?.with_context(|| format!("checkpoint {} has no manifest", fork.checkpoint))?;
-                let manifest: Value = serde_json::from_slice(&bytes).with_context(|| format!("checkpoint {}'s manifest", fork.checkpoint))?;
-                let cells = manifest["cells"].as_object().with_context(|| format!("checkpoint {}'s manifest lists no cells", fork.checkpoint))?;
-                anyhow::Ok(cells.iter().map(|(scope, cell)| (scope.clone(), cell["sha256"].as_str().unwrap_or_default().to_string())).collect::<HashMap<_, _>>())
-            })
-            .await?;
+        let cells =
+            fork.cells
+                .get_or_try_init(|| async {
+                    let key = format!("checkpoints/{}/manifest.json", fork.checkpoint);
+                    let bytes = source.read(&key).await?.with_context(|| {
+                        format!("checkpoint {} has no manifest", fork.checkpoint)
+                    })?;
+                    let manifest: Value = serde_json::from_slice(&bytes)
+                        .with_context(|| format!("checkpoint {}'s manifest", fork.checkpoint))?;
+                    let cells = manifest["cells"].as_object().with_context(|| {
+                        format!("checkpoint {}'s manifest lists no cells", fork.checkpoint)
+                    })?;
+                    anyhow::Ok(
+                        cells
+                            .iter()
+                            .map(|(scope, cell)| {
+                                (
+                                    scope.clone(),
+                                    cell["sha256"].as_str().unwrap_or_default().to_string(),
+                                )
+                            })
+                            .collect::<HashMap<_, _>>(),
+                    )
+                })
+                .await?;
         let Some((class, key)) = scope.split_once(':') else {
             return Ok(None);
         };
-        let from = format!("{class}:{}{}", fork.source_prefix, key.strip_prefix(&env.prefix).unwrap_or(key));
+        let from = format!(
+            "{class}:{}{}",
+            fork.source_prefix,
+            key.strip_prefix(&env.prefix).unwrap_or(key)
+        );
         let Some(expected) = cells.get(&from) else {
             return Ok(None);
         };
         let bytes = source
-            .read(&format!("checkpoints/{}/cells/{from}.sqlite", fork.checkpoint))
+            .read(&format!(
+                "checkpoints/{}/cells/{from}.sqlite",
+                fork.checkpoint
+            ))
             .await?
-            .with_context(|| format!("checkpoint {} lists {from} but holds no copy of it", fork.checkpoint))?;
+            .with_context(|| {
+                format!(
+                    "checkpoint {} lists {from} but holds no copy of it",
+                    fork.checkpoint
+                )
+            })?;
         {
             use sha2::Digest;
-            let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-            anyhow::ensure!(&digest == expected, "checkpoint {}'s copy of {from} does not match its manifest", fork.checkpoint);
+            let digest: String = sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            anyhow::ensure!(
+                &digest == expected,
+                "checkpoint {}'s copy of {from} does not match its manifest",
+                fork.checkpoint
+            );
         }
         let file = dir.join(".seed.sqlite");
         std::fs::write(&file, &bytes)?;
@@ -3492,7 +4493,12 @@ impl BunEngine {
         let _ = std::fs::remove_file(&file);
         let (position, payload) = read?;
         std::fs::write(dir.join(SEED_FILE), payload.to_string())?;
-        Ok(Some(Seed { from, checkpoint: fork.checkpoint.clone(), bytes: bytes.len(), position }))
+        Ok(Some(Seed {
+            from,
+            checkpoint: fork.checkpoint.clone(),
+            bytes: bytes.len(),
+            position,
+        }))
     }
 
     /// The seed for a never-stored cell an operator copied here from another
@@ -3506,21 +4512,36 @@ impl BunEngine {
     async fn copy_seed(&self, env: &Env, scope: &str, dir: &Path) -> Result<Option<Seed>> {
         let copy = {
             let live = env.live.lock().unwrap();
-            live.as_ref().and_then(|config| config.get("copies")?.get(scope).cloned())
+            live.as_ref()
+                .and_then(|config| config.get("copies")?.get(scope).cloned())
         };
         let Some(copy) = copy else {
             return Ok(None);
         };
-        let source = env.state_source.as_ref().context("no source for the cell's copy")?;
+        let source = env
+            .state_source
+            .as_ref()
+            .context("no source for the cell's copy")?;
         let from = copy["from"].as_str().unwrap_or_default().to_string();
         let bytes = source
-            .read(&format!("envs/{}/copies/{scope}.sqlite", source.environment))
+            .read(&format!(
+                "envs/{}/copies/{scope}.sqlite",
+                source.environment
+            ))
             .await?
-            .with_context(|| format!("the config names a copy of {from} for {scope} but the bucket holds none"))?;
+            .with_context(|| {
+                format!("the config names a copy of {from} for {scope} but the bucket holds none")
+            })?;
         {
             use sha2::Digest;
-            let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-            anyhow::ensure!(Some(digest.as_str()) == copy["sha256"].as_str(), "the copy of {from} for {scope} does not match its record");
+            let digest: String = sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            anyhow::ensure!(
+                Some(digest.as_str()) == copy["sha256"].as_str(),
+                "the copy of {from} for {scope} does not match its record"
+            );
         }
         let file = dir.join(".seed.sqlite");
         std::fs::write(&file, &bytes)?;
@@ -3528,7 +4549,12 @@ impl BunEngine {
         let _ = std::fs::remove_file(&file);
         let (position, payload) = read?;
         std::fs::write(dir.join(SEED_FILE), payload.to_string())?;
-        Ok(Some(Seed { from, checkpoint: "copy".to_string(), bytes: bytes.len(), position }))
+        Ok(Some(Seed {
+            from,
+            checkpoint: "copy".to_string(),
+            bytes: bytes.len(),
+            position,
+        }))
     }
 
     /// Spike 12: `bunx cell export`: the cell's database as one SQLite file.
@@ -3540,24 +4566,39 @@ impl BunEngine {
         runtime: &crate::runtime::RuntimeManager,
         scope: &str,
     ) -> Result<Option<(Vec<u8>, &'static str, u64)>> {
-        anyhow::ensure!(celld_logic::cell::valid_cell_scope(scope), "{scope} is not a cell scope");
-        let replication = runtime.replication.clone().context("this node replicates no cells")?;
-        let id = target_of(scope).with_context(|| format!("scope has no class: {scope}"))?.id();
+        anyhow::ensure!(
+            celld_logic::cell::valid_cell_scope(scope),
+            "{scope} is not a cell scope"
+        );
+        let replication = runtime
+            .replication
+            .clone()
+            .context("this node replicates no cells")?;
+        let id = target_of(scope)
+            .with_context(|| format!("scope has no class: {scope}"))?
+            .id();
         // (A cell that is being paged in has no whole file here: its copy
         // is what the bucket holds of it.)
-        if let Some(epoch) = self.epoch(&id).filter(|epoch| replication.ltx().paged_vfs_name(scope, *epoch).is_none()) {
+        if let Some(epoch) = self
+            .epoch(&id)
+            .filter(|epoch| replication.ltx().paged_vfs_name(scope, *epoch).is_none())
+        {
             let active = scope.to_string();
             let replica = replication.clone();
-            let snapshot = tokio::task::spawn_blocking(move || replica.snapshot_active(&active, epoch)).await??;
+            let snapshot =
+                tokio::task::spawn_blocking(move || replica.snapshot_active(&active, epoch))
+                    .await??;
             if let Some(snapshot) = snapshot {
-                let bytes = tokio::task::spawn_blocking(move || serialize_sqlite(snapshot.path())).await??;
+                let bytes = tokio::task::spawn_blocking(move || serialize_sqlite(snapshot.path()))
+                    .await??;
                 return Ok(Some((bytes, "active", epoch)));
             }
         }
         match replication.restore_snapshot(scope).await? {
             Some(snapshot) => {
                 let epoch = snapshot.epoch;
-                let bytes = tokio::task::spawn_blocking(move || serialize_sqlite(snapshot.path())).await??;
+                let bytes = tokio::task::spawn_blocking(move || serialize_sqlite(snapshot.path()))
+                    .await??;
                 Ok(Some((bytes, "replicated", epoch)))
             }
             None => Ok(None),
@@ -3618,7 +4659,8 @@ impl BunEngine {
         let called = match called {
             // This node has seen a newer epoch answer for the cell: an
             // answer from this older one is a paused owner's, refused.
-            Ok(invoked) if !self.saw_answer(scope, invoked.epoch) => Err(err(ErrorCode::StaleEpoch,
+            Ok(invoked) if !self.saw_answer(scope, invoked.epoch) => Err(err(
+                ErrorCode::StaleEpoch,
                 format!(
                     "{scope}: epoch {} answered after a newer one",
                     invoked.epoch
@@ -3782,13 +4824,19 @@ impl BunEngine {
         // A cell whose environment was stopped or deleted while it ran: its
         // handler is not called. The alarm stays as it is, unconsumed, for
         // the environment's return; the cell is being stopped meanwhile.
-        let host = if self.env_of_scope(scope).is_some() { self.host_of(&target.id()) } else { None };
+        let host = if self.env_of_scope(scope).is_some() {
+            self.host_of(&target.id())
+        } else {
+            None
+        };
         // (A failed firing leaves the alarm armed and covered, and the core
         // tries it again half a second later; the stop gets in between.)
         let Some(host) = host else {
             self.alarm_aborts.lock().unwrap().remove(scope);
             self.event(json!({ "t": "alarm-held", "scope": scope, "epoch": epoch, "scheduled_ms": scheduled_ms, "session": self.session }));
-            anyhow::bail!("ENVIRONMENT: {scope} belongs to no environment this fleet runs; its alarm is held");
+            anyhow::bail!(
+                "ENVIRONMENT: {scope} belongs to no environment this fleet runs; its alarm is held"
+            );
         };
         // Held for the firing: a release switch waits for it (spike 12).
         let gate = self.gate(&target.id());
@@ -3805,7 +4853,9 @@ impl BunEngine {
             };
             if !resumed {
                 self.alarm_aborts.lock().unwrap().remove(scope);
-                let alarm = self.alarm_snapshot(scope).unwrap_or_else(|| celld_logic::wake::AlarmSnapshot::without_wake(None));
+                let alarm = self
+                    .alarm_snapshot(scope)
+                    .unwrap_or_else(|| celld_logic::wake::AlarmSnapshot::without_wake(None));
                 return Ok((alarm, None));
             }
         }
@@ -3859,7 +4909,10 @@ impl BunEngine {
         self.alarm_aborts.lock().unwrap().remove(scope);
         self.record(&target.id(), &release, |stats| {
             stats.alarms += 1;
-            if result.as_ref().map_or(true, |invoked| invoked.value["ok"] == json!(false)) {
+            if result
+                .as_ref()
+                .map_or(true, |invoked| invoked.value["ok"] == json!(false))
+            {
                 stats.alarm_failures += 1;
             }
         });
@@ -3960,7 +5013,8 @@ impl BunEngine {
     }
 
     async fn call(&self, scope: &str, body: &[u8]) -> Result<Invoked, WireError> {
-        let target = target_of(scope).ok_or_else(|| err(ErrorCode::Application, "scope has no class"))?;
+        let target =
+            target_of(scope).ok_or_else(|| err(ErrorCode::Application, "scope has no class"))?;
         let request: Value =
             serde_json::from_slice(body).map_err(|e| err(ErrorCode::Application, e.to_string()))?;
         let chain: Chain =
@@ -3981,8 +5035,17 @@ impl BunEngine {
         // cancelled or panicking dispatch drops its future, and the guard).
         let _registered = CORE_REQUEST.try_with(Clone::clone).ok().map(|core| {
             let request = core.1;
-            self.requests.lock().unwrap().entry(key.clone()).or_default().push(core);
-            RunningRequest { requests: &self.requests, key: key.clone(), request }
+            self.requests
+                .lock()
+                .unwrap()
+                .entry(key.clone())
+                .or_default()
+                .push(core);
+            RunningRequest {
+                requests: &self.requests,
+                key: key.clone(),
+                request,
+            }
         });
         let id = target.id();
         // Held for the call: a release switch waits for it (spike 12).
@@ -3992,11 +5055,17 @@ impl BunEngine {
         // A cell partway through a migration has no executor until the
         // migration finishes: the node retries it at each poll.
         let result = if self.stranded.lock().unwrap().contains(&id) {
-            Err(err(ErrorCode::Unavailable, "the cell's storage is being migrated; retry"))
+            Err(err(
+                ErrorCode::Unavailable,
+                "the cell's storage is being migrated; retry",
+            ))
         } else {
             match self.host_of(&id) {
                 Some(host) => host.call(&target, &method, args, Some(chain), None).await,
-                None => Err(err(ErrorCode::Unavailable, "the cell belongs to no environment this fleet runs")),
+                None => Err(err(
+                    ErrorCode::Unavailable,
+                    "the cell belongs to no environment this fleet runs",
+                )),
             }
         };
         self.record(&id, &release, |stats| {
@@ -4024,7 +5093,10 @@ impl Drop for RunningRequest<'_> {
     fn drop(&mut self) {
         let mut requests = self.requests.lock().unwrap();
         if let Some(running) = requests.get_mut(&self.key) {
-            if let Some(at) = running.iter().rposition(|(_, request)| *request == self.request) {
+            if let Some(at) = running
+                .iter()
+                .rposition(|(_, request)| *request == self.request)
+            {
                 running.remove(at);
             }
             if running.is_empty() {
@@ -4060,18 +5132,29 @@ impl BunEngine {
             return (None, None);
         }
         let mut bases = self.position_bases.lock().unwrap();
-        bases.entry(scope.to_string()).or_default().shift(ticket.runtime, position, observed)
+        bases
+            .entry(scope.to_string())
+            .or_default()
+            .shift(ticket.runtime, position, observed)
     }
 }
 
 impl PositionBase {
-    fn shift(&mut self, runtime: u64, position: Option<u64>, observed: Option<u64>) -> (Option<u64>, Option<u64>) {
+    fn shift(
+        &mut self,
+        runtime: u64,
+        position: Option<u64>,
+        observed: Option<u64>,
+    ) -> (Option<u64>, Option<u64>) {
         if self.runtime != runtime {
             self.base = self.highest + 1;
             self.runtime = runtime;
         }
         let base = self.base;
-        let shifted = (position.map(|raw| raw + base), observed.map(|raw| raw + base));
+        let shifted = (
+            position.map(|raw| raw + base),
+            observed.map(|raw| raw + base),
+        );
         self.highest = self.highest.max(shifted.0.or(shifted.1).unwrap_or(0));
         shifted
     }
@@ -4127,9 +5210,15 @@ async fn app_request(
         let _ = connection.await;
     })
     .detach();
-    let mut builder = hyper::Request::builder().method(method).uri(path).header("host", "app.internal");
+    let mut builder = hyper::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "app.internal");
     for (name, value) in headers {
-        if matches!(name.to_ascii_lowercase().as_str(), "host" | "connection" | "transfer-encoding" | "content-length") {
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "host" | "connection" | "transfer-encoding" | "content-length"
+        ) {
             continue;
         }
         builder = builder.header(name.as_str(), value.as_str());
@@ -4169,9 +5258,12 @@ impl Authority for EngineAuthority {
     ) -> BoxFuture<'a, Result<(), WireError>> {
         Box::pin(async move {
             let engine = engine().ok_or_else(|| err(ErrorCode::Fenced, "no engine"))?;
-            let epoch = engine
-                .epoch(cell)
-                .ok_or_else(|| err(ErrorCode::Fenced, format!("this node no longer runs {cell}")))?;
+            let epoch = engine.epoch(cell).ok_or_else(|| {
+                err(
+                    ErrorCode::Fenced,
+                    format!("this node no longer runs {cell}"),
+                )
+            })?;
             let (position, observed) = engine.gate_positions(&scope_of(cell), ticket);
             let gate = crate::actor::GateTicket {
                 channel: match ticket.channel {
@@ -4223,9 +5315,12 @@ impl Authority for EngineAuthority {
 
     fn stamp(&self, cell: &str) -> Result<Stamp, WireError> {
         let engine = engine().ok_or_else(|| err(ErrorCode::Fenced, "no engine"))?;
-        let epoch = engine
-            .epoch(cell)
-            .ok_or_else(|| err(ErrorCode::Fenced, format!("this node no longer runs {cell}")))?;
+        let epoch = engine.epoch(cell).ok_or_else(|| {
+            err(
+                ErrorCode::Fenced,
+                format!("this node no longer runs {cell}"),
+            )
+        })?;
         Ok(Stamp {
             node: engine.session.clone(),
             epoch,
@@ -4244,10 +5339,17 @@ impl inkibra_cell_executor::host::SocketSink for EngineSockets {
         Some(format!("{advertise}|{key_prefix}"))
     }
 
-    fn send<'a>(&'a self, socket: &'a str, frame: inkibra_cell_executor::protocol::SocketFrame) -> BoxFuture<'a, Result<(), WireError>> {
+    fn send<'a>(
+        &'a self,
+        socket: &'a str,
+        frame: inkibra_cell_executor::protocol::SocketFrame,
+    ) -> BoxFuture<'a, Result<(), WireError>> {
         Box::pin(async move {
             let engine = engine().ok_or_else(|| err(ErrorCode::Unavailable, "no engine"))?;
-            let core = engine.core.get().ok_or_else(|| err(ErrorCode::Unavailable, "the node is starting"))?;
+            let core = engine
+                .core
+                .get()
+                .ok_or_else(|| err(ErrorCode::Unavailable, "the node is starting"))?;
             let holder = socket.split('|').next().unwrap_or_default();
             if holder == core.advertise {
                 return engine.deliver_socket(socket, frame);
@@ -4262,12 +5364,23 @@ impl inkibra_cell_executor::host::SocketSink for EngineSockets {
                 .timeout(Duration::from_secs(10))
                 .send()
                 .await
-                .map_err(|error| err(ErrorCode::Unavailable, format!("the socket's holder {holder}: {error}")))?;
-            let reply: Value = response.json().await.map_err(|error| err(ErrorCode::Unavailable, format!("the socket's holder {holder}: {error}")))?;
+                .map_err(|error| {
+                    err(
+                        ErrorCode::Unavailable,
+                        format!("the socket's holder {holder}: {error}"),
+                    )
+                })?;
+            let reply: Value = response.json().await.map_err(|error| {
+                err(
+                    ErrorCode::Unavailable,
+                    format!("the socket's holder {holder}: {error}"),
+                )
+            })?;
             if reply["ok"] == json!(true) {
                 Ok(())
             } else {
-                Err(serde_json::from_value(reply["error"].clone()).unwrap_or_else(|_| err(ErrorCode::Unavailable, reply.to_string())))
+                Err(serde_json::from_value(reply["error"].clone())
+                    .unwrap_or_else(|_| err(ErrorCode::Unavailable, reply.to_string())))
             }
         })
     }
@@ -4277,7 +5390,12 @@ impl inkibra_cell_executor::host::SocketSink for EngineSockets {
             return;
         };
         // (Once a socket: a cell's frames waiting behind the first all fail.)
-        if !engine.lost_sockets.lock().unwrap().insert(socket.to_string()) {
+        if !engine
+            .lost_sockets
+            .lock()
+            .unwrap()
+            .insert(socket.to_string())
+        {
             return;
         }
         let scope = scope_of(cell);
@@ -4300,8 +5418,11 @@ impl inkibra_cell_executor::host::SocketSink for EngineSockets {
     }
 
     fn open(&self, key_prefix: &str, count: u64) {
-        if let Some(env) = engine().and_then(|engine| engine.envs.read().unwrap().get(key_prefix).cloned()) {
-            env.sockets.store(count, std::sync::atomic::Ordering::Relaxed);
+        if let Some(env) =
+            engine().and_then(|engine| engine.envs.read().unwrap().get(key_prefix).cloned())
+        {
+            env.sockets
+                .store(count, std::sync::atomic::Ordering::Relaxed);
             env.touch();
         }
     }
@@ -4317,11 +5438,26 @@ struct EnvServices {
 }
 
 impl inkibra_cell_executor::host::LocalServices for EnvServices {
-    fn call<'a>(&'a self, _from: &'a str, deployment: &'a str, target: CellRef, method: String, args: Value, chain: Chain) -> BoxFuture<'a, Result<Invoked, WireError>> {
+    fn call<'a>(
+        &'a self,
+        _from: &'a str,
+        deployment: &'a str,
+        target: CellRef,
+        method: String,
+        args: Value,
+        chain: Chain,
+    ) -> BoxFuture<'a, Result<Invoked, WireError>> {
         Box::pin(async move {
             let engine = engine().ok_or_else(|| err(ErrorCode::Unavailable, "no engine"))?;
             let to = engine.service_environment(&self.prefix, deployment)?;
-            EngineRouter.call(CellRef::new(&target.cell, &format!("{}{}", to.prefix, target.key)), method, args, Some(chain)).await
+            EngineRouter
+                .call(
+                    CellRef::new(&target.cell, &format!("{}{}", to.prefix, target.key)),
+                    method,
+                    args,
+                    Some(chain),
+                )
+                .await
         })
     }
 
@@ -4339,15 +5475,45 @@ impl inkibra_cell_executor::host::LocalServices for EnvServices {
             // A cell's request to its own deployment's app stays in its environment.
             let own = from == deployment;
             let to = if own {
-                engine.envs.read().unwrap().get(&self.prefix).cloned().ok_or_else(|| err(ErrorCode::Unavailable, "the calling environment is not running here"))?
+                engine
+                    .envs
+                    .read()
+                    .unwrap()
+                    .get(&self.prefix)
+                    .cloned()
+                    .ok_or_else(|| {
+                        err(
+                            ErrorCode::Unavailable,
+                            "the calling environment is not running here",
+                        )
+                    })?
             } else {
                 engine.service_environment(&self.prefix, deployment)?
             };
             let _in_use = InUse::new(to.clone());
-            let socket = engine.app_of(&to).await.map_err(|(status, message)| err(ErrorCode::Unavailable, format!("{}'s app: {status} {}", to.label, message.trim())))?;
-            let caller = if own { inkibra_cell_executor::service::SELF_CALLER.to_string() } else { format!("deployment:{from}") };
-            headers.push((inkibra_cell_executor::service::CALLER_HEADER.to_string(), caller));
-            app_request(&socket, method, path, &headers, body).await.map_err(|error| err(ErrorCode::Unavailable, format!("{}'s app: {error:#}", to.label)))
+            let socket = engine.app_of(&to).await.map_err(|(status, message)| {
+                err(
+                    ErrorCode::Unavailable,
+                    format!("{}'s app: {status} {}", to.label, message.trim()),
+                )
+            })?;
+            let caller = if own {
+                inkibra_cell_executor::service::SELF_CALLER.to_string()
+            } else {
+                format!("deployment:{from}")
+            };
+            headers.push((
+                inkibra_cell_executor::service::CALLER_HEADER.to_string(),
+                caller,
+            ));
+            app_request(&socket, method, path, &headers, body)
+                .await
+                .map_err(|error| {
+                    err(
+                        ErrorCode::Unavailable,
+                        format!("{}'s app: {error:#}", to.label),
+                    )
+                })
         })
     }
 
@@ -4359,23 +5525,62 @@ impl inkibra_cell_executor::host::LocalServices for EnvServices {
         path: &'a str,
         mut headers: Vec<(String, String)>,
         body: inkibra_cell_executor::host::RequestBody,
-    ) -> BoxFuture<'a, Result<(u16, Vec<(String, String)>, inkibra_cell_executor::host::BodyStream), WireError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<
+            (
+                u16,
+                Vec<(String, String)>,
+                inkibra_cell_executor::host::BodyStream,
+            ),
+            WireError,
+        >,
+    > {
         Box::pin(async move {
             let engine = engine().ok_or_else(|| err(ErrorCode::Unavailable, "no engine"))?;
             let own = from == deployment;
             let to = if own {
-                engine.envs.read().unwrap().get(&self.prefix).cloned().ok_or_else(|| err(ErrorCode::Unavailable, "the calling environment is not running here"))?
+                engine
+                    .envs
+                    .read()
+                    .unwrap()
+                    .get(&self.prefix)
+                    .cloned()
+                    .ok_or_else(|| {
+                        err(
+                            ErrorCode::Unavailable,
+                            "the calling environment is not running here",
+                        )
+                    })?
             } else {
                 engine.service_environment(&self.prefix, deployment)?
             };
             // Held until the body ends: an open stream is a use.
             let in_use = InUse::new(to.clone());
-            let socket = engine.app_of(&to).await.map_err(|(status, message)| err(ErrorCode::Unavailable, format!("{}'s app: {status} {}", to.label, message.trim())))?;
-            let caller = if own { inkibra_cell_executor::service::SELF_CALLER.to_string() } else { format!("deployment:{from}") };
-            headers.push((inkibra_cell_executor::service::CALLER_HEADER.to_string(), caller));
-            let (status, headers, incoming) = app_request_streaming(&socket, method, path, &headers, body)
-                .await
-                .map_err(|error| err(ErrorCode::Unavailable, format!("{}'s app: {error:#}", to.label)))?;
+            let socket = engine.app_of(&to).await.map_err(|(status, message)| {
+                err(
+                    ErrorCode::Unavailable,
+                    format!("{}'s app: {status} {}", to.label, message.trim()),
+                )
+            })?;
+            let caller = if own {
+                inkibra_cell_executor::service::SELF_CALLER.to_string()
+            } else {
+                format!("deployment:{from}")
+            };
+            headers.push((
+                inkibra_cell_executor::service::CALLER_HEADER.to_string(),
+                caller,
+            ));
+            let (status, headers, incoming) =
+                app_request_streaming(&socket, method, path, &headers, body)
+                    .await
+                    .map_err(|error| {
+                        err(
+                            ErrorCode::Unavailable,
+                            format!("{}'s app: {error:#}", to.label),
+                        )
+                    })?;
             let label = to.label.clone();
             // The body is read as it arrives, while the reader is there; the
             // environment is in use until it ends.
@@ -4418,10 +5623,14 @@ async fn app_request_streaming(
     use http_body_util::{BodyExt, Full, StreamBody};
     use tokio_stream::StreamExt;
     let body = match body {
-        inkibra_cell_executor::host::RequestBody::Whole(bytes) => Full::new(bytes).map_err(|never| match never {}).boxed(),
+        inkibra_cell_executor::host::RequestBody::Whole(bytes) => {
+            Full::new(bytes).map_err(|never| match never {}).boxed()
+        }
         inkibra_cell_executor::host::RequestBody::Streaming(parts) => StreamBody::new(
-            tokio_stream::wrappers::UnboundedReceiverStream::new(parts)
-                .map(|part| part.map(hyper::body::Frame::data).map_err(std::io::Error::other)),
+            tokio_stream::wrappers::UnboundedReceiverStream::new(parts).map(|part| {
+                part.map(hyper::body::Frame::data)
+                    .map_err(std::io::Error::other)
+            }),
         )
         .boxed(),
     };
@@ -4432,9 +5641,15 @@ async fn app_request_streaming(
         let _ = connection.await;
     })
     .detach();
-    let mut builder = hyper::Request::builder().method(method).uri(path).header("host", "app.internal");
+    let mut builder = hyper::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "app.internal");
     for (name, value) in headers {
-        if matches!(name.to_ascii_lowercase().as_str(), "host" | "connection" | "transfer-encoding" | "content-length") {
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "host" | "connection" | "transfer-encoding" | "content-length"
+        ) {
             continue;
         }
         builder = builder.header(name.as_str(), value.as_str());
@@ -4478,7 +5693,13 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                         instance_type: container.instance_type.clone(),
                         max_instances: container.max_instances,
                         runtime: container.runtime.clone(),
-                        packs: container.packs.as_ref().map(|packs| crate::container::PacksSpec { mount: packs.mount.clone(), outbox: packs.outbox.clone() }),
+                        packs: container
+                            .packs
+                            .as_ref()
+                            .map(|packs| crate::container::PacksSpec {
+                                mount: packs.mount.clone(),
+                                outbox: packs.outbox.clone(),
+                            }),
                     });
                     engine.attach_spec(scope, spec).await.map_err(failed)?
                 }
@@ -4491,11 +5712,20 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .filter_map(|pair| Some((pair.get(0)?.as_str()?.to_string(), pair.get(1)?.as_str()?.to_string())))
+                            .filter_map(|pair| {
+                                Some((
+                                    pair.get(0)?.as_str()?.to_string(),
+                                    pair.get(1)?.as_str()?.to_string(),
+                                ))
+                            })
                             .collect()
                     };
                     let params = crate::container::StartParams {
-                        entrypoint: args["entrypoint"].as_array().map(|list| list.iter().filter_map(|item| item.as_str().map(str::to_string)).collect()),
+                        entrypoint: args["entrypoint"].as_array().map(|list| {
+                            list.iter()
+                                .filter_map(|item| item.as_str().map(str::to_string))
+                                .collect()
+                        }),
                         env: strings(&args["env"]),
                         enable_internet: args["enableInternet"].as_bool().unwrap_or(false),
                         labels: strings(&args["labels"]),
@@ -4505,7 +5735,12 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                             Value::String(name) => crate::container::instance_resources(name),
                             Value::Object(custom) => Some((
                                 custom.get("vcpu").and_then(Value::as_f64).unwrap_or(0.0625),
-                                custom.get("memoryMib").and_then(Value::as_u64).unwrap_or(256) * 1024 * 1024,
+                                custom
+                                    .get("memoryMib")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(256)
+                                    * 1024
+                                    * 1024,
                             )),
                             _ => None,
                         },
@@ -4517,7 +5752,10 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                 }
                 "monitor" => {
                     let run = cell.current_run();
-                    let code = engine.monitor(&cell, run).await.map_err(|error| err(ErrorCode::Application, error))?;
+                    let code = engine
+                        .monitor(&cell, run)
+                        .await
+                        .map_err(|error| err(ErrorCode::Application, error))?;
                     Ok(json!({ "exitCode": code }))
                 }
                 "destroy" => {
@@ -4525,20 +5763,29 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                     Ok(json!({}))
                 }
                 "signal" => {
-                    engine.signal(&cell, args["signal"].as_u64().unwrap_or(15) as u32).await.map_err(failed)?;
+                    engine
+                        .signal(&cell, args["signal"].as_u64().unwrap_or(15) as u32)
+                        .await
+                        .map_err(failed)?;
                     Ok(json!({}))
                 }
                 "inactivity" => {
-                    cell.set_inactivity(Duration::from_millis(args["ms"].as_u64().unwrap_or(0).max(1)));
+                    cell.set_inactivity(Duration::from_millis(
+                        args["ms"].as_u64().unwrap_or(0).max(1),
+                    ));
                     Ok(json!({}))
                 }
                 "address" => {
                     let port = args["port"].as_u64().unwrap_or(0) as u16;
-                    let address = cell.address(port).map_err(|error| err(ErrorCode::Application, error))?;
+                    let address = cell
+                        .address(port)
+                        .map_err(|error| err(ErrorCode::Application, error))?;
                     Ok(json!({ "address": address }))
                 }
                 "inspect" => Ok(match cell.inspect() {
-                    Some((image, labels)) => json!({ "info": { "image": image, "labels": labels.into_iter().map(|(name, value)| (name, Value::String(value))).collect::<serde_json::Map<String, Value>>() } }),
+                    Some((image, labels)) => {
+                        json!({ "info": { "image": image, "labels": labels.into_iter().map(|(name, value)| (name, Value::String(value))).collect::<serde_json::Map<String, Value>>() } })
+                    }
                     None => json!({ "info": null }),
                 }),
                 "exec" => {
@@ -4547,16 +5794,31 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                             .as_array()
                             .into_iter()
                             .flatten()
-                            .filter_map(|pair| Some((pair.get(0)?.as_str()?.to_string(), pair.get(1)?.as_str()?.to_string())))
+                            .filter_map(|pair| {
+                                Some((
+                                    pair.get(0)?.as_str()?.to_string(),
+                                    pair.get(1)?.as_str()?.to_string(),
+                                ))
+                            })
                             .collect()
                     };
                     let params = crate::container::ExecParams {
-                        cmd: args["cmd"].as_array().into_iter().flatten().filter_map(|item| item.as_str().map(str::to_string)).collect(),
+                        cmd: args["cmd"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|item| item.as_str().map(str::to_string))
+                            .collect(),
                         env: strings(&args["env"]),
                         cwd: args["cwd"].as_str().map(str::to_string),
                         user: args["user"].as_str().map(str::to_string),
                         combined: args["stderr"].as_str() == Some("combined"),
-                        tty: args["pty"].as_object().map(|pty| (pty.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16, pty.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16)),
+                        tty: args["pty"].as_object().map(|pty| {
+                            (
+                                pty.get("cols").and_then(Value::as_u64).unwrap_or(80) as u16,
+                                pty.get("rows").and_then(Value::as_u64).unwrap_or(24) as u16,
+                            )
+                        }),
                         ignore_stdout: args["stdout"].as_str() == Some("ignore"),
                         ignore_stderr: args["stderr"].as_str() == Some("ignore"),
                         isolate_env: true,
@@ -4567,10 +5829,14 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                     }
                     Ok(json!({ "id": process.id, "pid": process.pid }))
                 }
-                "exec.read" | "exec.write" | "exec.close" | "exec.wait" | "exec.kill" | "exec.resize" | "exec.drop" => {
+                "exec.read" | "exec.write" | "exec.close" | "exec.wait" | "exec.kill"
+                | "exec.resize" | "exec.drop" => {
                     let id = args["id"].as_u64().unwrap_or(0);
                     if !cell.owns_process(id) {
-                        return Err(err(ErrorCode::Application, "no such process in this container"));
+                        return Err(err(
+                            ErrorCode::Application,
+                            "no such process in this container",
+                        ));
                     }
                     let Some(process) = crate::container::process(id) else {
                         return Err(err(ErrorCode::Application, "the process is gone"));
@@ -4578,26 +5844,52 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                     match op {
                         "exec.read" => {
                             use base64::Engine as _;
-                            let chunk = process.read(if args["stream"] == json!("stderr") { 2 } else { 1 }).await;
-                            Ok(if chunk.is_empty() { json!({ "data": null }) } else { json!({ "data": base64::engine::general_purpose::STANDARD.encode(&chunk) }) })
+                            let chunk = process
+                                .read(if args["stream"] == json!("stderr") {
+                                    2
+                                } else {
+                                    1
+                                })
+                                .await;
+                            Ok(if chunk.is_empty() {
+                                json!({ "data": null })
+                            } else {
+                                json!({ "data": base64::engine::general_purpose::STANDARD.encode(&chunk) })
+                            })
                         }
                         "exec.write" => {
                             use base64::Engine as _;
-                            let bytes = base64::engine::general_purpose::STANDARD.decode(args["data"].as_str().unwrap_or_default()).map_err(|error| err(ErrorCode::Application, error.to_string()))?;
-                            process.write(&bytes).await.map_err(|error| err(ErrorCode::Application, error))?;
+                            let bytes = base64::engine::general_purpose::STANDARD
+                                .decode(args["data"].as_str().unwrap_or_default())
+                                .map_err(|error| err(ErrorCode::Application, error.to_string()))?;
+                            process
+                                .write(&bytes)
+                                .await
+                                .map_err(|error| err(ErrorCode::Application, error))?;
                             Ok(json!({}))
                         }
                         "exec.close" => {
                             process.close_stdin().await;
                             Ok(json!({}))
                         }
-                        "exec.wait" => Ok(json!({ "exitCode": process.wait().await.map_err(failed)? })),
+                        "exec.wait" => {
+                            Ok(json!({ "exitCode": process.wait().await.map_err(failed)? }))
+                        }
                         "exec.kill" => {
-                            process.kill(args["signal"].as_u64().unwrap_or(15) as u32).await.map_err(failed)?;
+                            process
+                                .kill(args["signal"].as_u64().unwrap_or(15) as u32)
+                                .await
+                                .map_err(failed)?;
                             Ok(json!({}))
                         }
                         "exec.resize" => {
-                            process.resize(args["cols"].as_u64().unwrap_or(80) as u16, args["rows"].as_u64().unwrap_or(24) as u16).await.map_err(failed)?;
+                            process
+                                .resize(
+                                    args["cols"].as_u64().unwrap_or(80) as u16,
+                                    args["rows"].as_u64().unwrap_or(24) as u16,
+                                )
+                                .await
+                                .map_err(failed)?;
                             Ok(json!({}))
                         }
                         _ => {
@@ -4620,11 +5912,19 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                         })
                         .collect();
                     let store = args.get("store").filter(|store| store.is_object());
-                    let attached = engine.packs_attach(&cell, &files, store).await.map_err(failed)?;
+                    let attached = engine
+                        .packs_attach(&cell, &files, store)
+                        .await
+                        .map_err(failed)?;
                     Ok(json!(attached))
                 }
                 "packs.detach" => {
-                    let names: Vec<String> = args["names"].as_array().into_iter().flatten().filter_map(|name| name.as_str().map(str::to_string)).collect();
+                    let names: Vec<String> = args["names"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|name| name.as_str().map(str::to_string))
+                        .collect();
                     engine.packs_detach(&cell, &names).map_err(failed)?;
                     Ok(json!({}))
                 }
@@ -4645,47 +5945,94 @@ impl inkibra_cell_executor::host::Containers for EngineContainers {
                 }
                 "intercept.ws" => {
                     // A frame the cell sends the container on a bridged WebSocket.
-                    crate::container_egress::deliver(scope, args["token"].as_str().unwrap_or_default(), &args["frame"])
-                        .await
-                        .map_err(|error| err(ErrorCode::Application, error))?;
+                    crate::container_egress::deliver(
+                        scope,
+                        args["token"].as_str().unwrap_or_default(),
+                        &args["frame"],
+                    )
+                    .await
+                    .map_err(|error| err(ErrorCode::Application, error))?;
                     Ok(json!({}))
                 }
                 "intercept" => {
                     // `interceptOutboundHttp(s)` / `interceptAllOutboundHttp`: requests
                     // the container makes reach the cell's `__container_outbound`.
-                    crate::container_egress::set_outbound(Arc::new(|scope: String, target: Value, request: WireRequest, websocket: Option<String>| {
-                        Box::pin(async move {
-                            let cell = target_of(&scope).ok_or_else(|| "scope has no class".to_string())?;
-                            let chain = Chain { id: format!("{:016x}", rand::random::<u64>()), stack: Vec::new(), deadline: now_us() / 1000.0 + 120_000.0, caller: Some("runtime".into()) };
-                            let invoked = EngineRouter
-                                .call(cell, "__container_outbound".into(), json!([target, request, websocket]), Some(chain))
-                                .await
-                                .map_err(|error| error.message.clone())?;
-                            serde_json::from_value::<WireResponse>(invoked.value).map_err(|error| format!("the intercept's response: {error}"))
-                        }) as futures_util::future::BoxFuture<'static, Result<WireResponse, String>>
-                    }));
-                    crate::container_egress::set_outbound_frame(Arc::new(|scope: String, token: String, frame: Value| {
-                        Box::pin(async move {
-                            let cell = target_of(&scope).ok_or_else(|| "scope has no class".to_string())?;
-                            let chain = Chain { id: format!("{:016x}", rand::random::<u64>()), stack: Vec::new(), deadline: now_us() / 1000.0 + 60_000.0, caller: Some("runtime".into()) };
-                            EngineRouter
-                                .call(cell, "__container_outbound_ws".into(), json!([token, frame]), Some(chain))
-                                .await
-                                .map(|_| ())
-                                .map_err(|error| error.message.clone())
-                        }) as futures_util::future::BoxFuture<'static, Result<(), String>>
-                    }));
+                    crate::container_egress::set_outbound(Arc::new(
+                        |scope: String,
+                         target: Value,
+                         request: WireRequest,
+                         websocket: Option<String>| {
+                            Box::pin(async move {
+                                let cell = target_of(&scope)
+                                    .ok_or_else(|| "scope has no class".to_string())?;
+                                let chain = Chain {
+                                    id: format!("{:016x}", rand::random::<u64>()),
+                                    stack: Vec::new(),
+                                    deadline: now_us() / 1000.0 + 120_000.0,
+                                    caller: Some("runtime".into()),
+                                };
+                                let invoked = EngineRouter
+                                    .call(
+                                        cell,
+                                        "__container_outbound".into(),
+                                        json!([target, request, websocket]),
+                                        Some(chain),
+                                    )
+                                    .await
+                                    .map_err(|error| error.message.clone())?;
+                                serde_json::from_value::<WireResponse>(invoked.value)
+                                    .map_err(|error| format!("the intercept's response: {error}"))
+                            })
+                                as futures_util::future::BoxFuture<
+                                    'static,
+                                    Result<WireResponse, String>,
+                                >
+                        },
+                    ));
+                    crate::container_egress::set_outbound_frame(Arc::new(
+                        |scope: String, token: String, frame: Value| {
+                            Box::pin(async move {
+                                let cell = target_of(&scope)
+                                    .ok_or_else(|| "scope has no class".to_string())?;
+                                let chain = Chain {
+                                    id: format!("{:016x}", rand::random::<u64>()),
+                                    stack: Vec::new(),
+                                    deadline: now_us() / 1000.0 + 60_000.0,
+                                    caller: Some("runtime".into()),
+                                };
+                                EngineRouter
+                                    .call(
+                                        cell,
+                                        "__container_outbound_ws".into(),
+                                        json!([token, frame]),
+                                        Some(chain),
+                                    )
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(|error| error.message.clone())
+                            })
+                                as futures_util::future::BoxFuture<'static, Result<(), String>>
+                        },
+                    ));
                     let protocol = match args["protocol"].as_str() {
                         Some("https") => crate::container_egress::Protocol::Https,
                         _ => crate::container_egress::Protocol::Http,
                     };
                     engine
-                        .intercept(&cell, protocol, args["address"].as_str(), args["target"].clone())
+                        .intercept(
+                            &cell,
+                            protocol,
+                            args["address"].as_str(),
+                            args["target"].clone(),
+                        )
                         .await
                         .map_err(failed)?;
                     Ok(json!({}))
                 }
-                other => Err(err(ErrorCode::Application, format!("unknown container operation {other}"))),
+                other => Err(err(
+                    ErrorCode::Application,
+                    format!("unknown container operation {other}"),
+                )),
             }
         })
     }
@@ -4723,7 +6070,10 @@ fn day_and_hour(ms: u64) -> (String, String) {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    (format!("{year:04}-{month:02}-{day:02}"), format!("{:02}", (ms / 3_600_000) % 24))
+    (
+        format!("{year:04}-{month:02}-{day:02}"),
+        format!("{:02}", (ms / 3_600_000) % 24),
+    )
 }
 
 impl BunEngine {
@@ -4733,7 +6083,12 @@ impl BunEngine {
     /// store, so a node that is lost takes at most that much with it.
     fn collect_logs(self: &Arc<Self>) {
         let engine = self.clone();
-        let poll = Duration::from_millis(std::env::var("INKIBRA_CELL_LOG_POLL_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(500));
+        let poll = Duration::from_millis(
+            std::env::var("INKIBRA_CELL_LOG_POLL_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(500),
+        );
         crate::asyncrt::spawn(async move {
             loop {
                 crate::asyncrt::sleep(poll).await;
@@ -4752,12 +6107,26 @@ impl BunEngine {
     fn read_logs(&self, env: &Env) {
         use std::io::{Read, Seek};
         let mut found: Vec<(PathBuf, &'static str, String, u64)> = Vec::new();
-        for release in std::fs::read_dir(env.run.join("releases")).into_iter().flatten().flatten() {
+        for release in std::fs::read_dir(env.run.join("releases"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             let name = release.file_name().to_string_lossy().into_owned();
             let id = name.split('-').next().unwrap_or_default().to_string();
-            for (kind, source, file) in [("app", "app", "app.log"), ("exec", "cell", "executor.log")] {
-                for process in std::fs::read_dir(release.path().join("run").join(kind)).into_iter().flatten().flatten() {
-                    let number = process.file_name().to_string_lossy().parse::<u64>().unwrap_or(0);
+            for (kind, source, file) in
+                [("app", "app", "app.log"), ("exec", "cell", "executor.log")]
+            {
+                for process in std::fs::read_dir(release.path().join("run").join(kind))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
+                    let number = process
+                        .file_name()
+                        .to_string_lossy()
+                        .parse::<u64>()
+                        .unwrap_or(0);
                     found.push((process.path().join(file), source, id.clone(), number));
                 }
             }
@@ -4777,7 +6146,9 @@ impl BunEngine {
             }
             // At most a mebibyte a pass: a process that prints faster is read over several.
             let mut chunk = vec![0u8; ((length - offset) as usize).min(1 << 20)];
-            if file.seek(std::io::SeekFrom::Start(offset)).is_err() || file.read_exact(&mut chunk).is_err() {
+            if file.seek(std::io::SeekFrom::Start(offset)).is_err()
+                || file.read_exact(&mut chunk).is_err()
+            {
                 logs.files.insert(path, (offset, partial));
                 continue;
             }
@@ -4791,7 +6162,10 @@ impl BunEngine {
                     continue;
                 }
                 // A JSON log line says when it was written.
-                let at = serde_json::from_str::<Value>(&text).ok().and_then(|line| line["time"].as_u64()).unwrap_or(now);
+                let at = serde_json::from_str::<Value>(&text)
+                    .ok()
+                    .and_then(|line| line["time"].as_u64())
+                    .unwrap_or(now);
                 logs.seq += 1;
                 let line = json!({ "at": at, "node": self.session, "source": source, "process": process, "release": release, "line": text });
                 logs.unsent.extend_from_slice(line.to_string().as_bytes());
@@ -4802,7 +6176,11 @@ impl BunEngine {
                 }
             }
             // (A line with no end yet waits for it, unless it is already too long to be one.)
-            let unfinished = if rest.len() > LOG_LINE_BYTES { Vec::new() } else { rest.to_vec() };
+            let unfinished = if rest.len() > LOG_LINE_BYTES {
+                Vec::new()
+            } else {
+                rest.to_vec()
+            };
             logs.files.insert(path, (read, unfinished));
         }
         // Processes that are gone.
@@ -4811,7 +6189,12 @@ impl BunEngine {
 
     /// Writes the environment's unsent lines to its store, when it is time (or `now`).
     async fn ship_logs(&self, env: &Env, now: bool) {
-        let every = Duration::from_millis(std::env::var("INKIBRA_CELL_LOG_FLUSH_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(5000));
+        let every = Duration::from_millis(
+            std::env::var("INKIBRA_CELL_LOG_FLUSH_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(5000),
+        );
         let Some(source) = env.state_source.as_ref() else {
             return;
         };
@@ -4820,7 +6203,9 @@ impl BunEngine {
             let Some(logs) = all.get_mut(&env.prefix) else {
                 return;
             };
-            let due = now || logs.unsent.len() > (1 << 20) || logs.sent_at.is_none_or(|at| at.elapsed() >= every);
+            let due = now
+                || logs.unsent.len() > (1 << 20)
+                || logs.sent_at.is_none_or(|at| at.elapsed() >= every);
             if logs.unsent.is_empty() || !due {
                 return;
             }
@@ -4829,7 +6214,15 @@ impl BunEngine {
         };
         let written = (now_us() / 1000.0) as u64;
         let (day, hour) = day_and_hour(written);
-        source.put(&format!("envs/{}/logs/{day}/{hour}/{}-{written}.jsonl", source.environment, self.node), bytes).await;
+        source
+            .put(
+                &format!(
+                    "envs/{}/logs/{day}/{hour}/{}-{written}.jsonl",
+                    source.environment, self.node
+                ),
+                bytes,
+            )
+            .await;
     }
 
     /// `/cell-logs?environment=<prefix>&after=<n>`: the lines this node
@@ -4837,11 +6230,23 @@ impl BunEngine {
     pub fn logs(&self, prefix: &str, after: u64) -> Value {
         let all = self.logs.lock().unwrap();
         let (next, lines): (u64, Vec<Value>) = match all.get(prefix) {
-            Some(logs) => (logs.seq, logs.recent.iter().filter(|(seq, _)| *seq > after).take(2000).map(|(_, line)| line.clone()).collect()),
+            Some(logs) => (
+                logs.seq,
+                logs.recent
+                    .iter()
+                    .filter(|(seq, _)| *seq > after)
+                    .take(2000)
+                    .map(|(_, line)| line.clone())
+                    .collect(),
+            ),
             None => (0, Vec::new()),
         };
         // (More than one answer's worth: the next asks from where this one ended.)
-        let next = if lines.len() == 2000 { after + 2000 } else { next };
+        let next = if lines.len() == 2000 {
+            after + 2000
+        } else {
+            next
+        };
         json!({ "session": self.session, "next": next, "lines": lines })
     }
 }
@@ -4870,6 +6275,31 @@ impl inkibra_cell_executor::host::NodeServices for EngineNode {
         })
     }
 
+    /// A WebSocket run of the fleet's AI: a connection to the helper,
+    /// which holds the provider's socket and relays between them.
+    fn connect<'a>(
+        &'a self,
+        service: &'a str,
+    ) -> BoxFuture<'a, Result<inkibra_cell_executor::host::Carried, WireError>> {
+        Box::pin(async move {
+            if service != "ai" {
+                return Err(err(
+                    ErrorCode::Capability,
+                    format!("this node provides no connection to {service}"),
+                ));
+            }
+            let engine = engine().ok_or_else(|| err(ErrorCode::Unavailable, "no engine"))?;
+            let socket = engine
+                .capabilities_helper()
+                .await
+                .map_err(|error| capability_error(service, error))?;
+            let stream = tokio::net::UnixStream::connect(&socket)
+                .await
+                .map_err(|error| err(ErrorCode::Unavailable, format!("the node's ai: {error}")))?;
+            Ok(Box::new(stream) as inkibra_cell_executor::host::Carried)
+        })
+    }
+
     fn request_stream<'a>(
         &'a self,
         service: &'a str,
@@ -4877,14 +6307,54 @@ impl inkibra_cell_executor::host::NodeServices for EngineNode {
         path: &'a str,
         headers: Vec<(String, String)>,
         body: bytes::Bytes,
-    ) -> BoxFuture<'a, Result<(u16, Vec<(String, String)>, inkibra_cell_executor::host::BodyStream), WireError>> {
+    ) -> BoxFuture<
+        'a,
+        Result<
+            (
+                u16,
+                Vec<(String, String)>,
+                inkibra_cell_executor::host::BodyStream,
+            ),
+            WireError,
+        >,
+    > {
         Box::pin(async move {
             // A static asset is read as it is sent (files reach 25 MiB).
             if service == "assets" {
                 let engine = engine().ok_or_else(|| err(ErrorCode::Unavailable, "no engine"))?;
-                return engine.asset_binding_stream(&self.prefix, method, path, &headers).await.map_err(|error| err(ErrorCode::Unavailable, format!("static assets: {error:#}")));
+                return engine
+                    .asset_binding_stream(&self.prefix, method, path, &headers)
+                    .await
+                    .map_err(|error| {
+                        err(ErrorCode::Unavailable, format!("static assets: {error:#}"))
+                    });
             }
-            let (status, headers, body) = self.request(service, method, path, headers, body).await?;
+            // The fleet's AI answers as it goes (an event stream, audio).
+            if service == "ai" {
+                let engine = engine().ok_or_else(|| err(ErrorCode::Unavailable, "no engine"))?;
+                let socket = engine
+                    .capabilities_helper()
+                    .await
+                    .map_err(|error| capability_error(service, error))?;
+                let (status, headers, incoming) = app_request_streaming(
+                    &socket,
+                    method,
+                    path,
+                    &headers,
+                    inkibra_cell_executor::host::RequestBody::Whole(body),
+                )
+                .await
+                .map_err(|error| {
+                    err(ErrorCode::Unavailable, format!("the node's ai: {error:#}"))
+                })?;
+                return Ok((
+                    status,
+                    headers,
+                    inkibra_cell_executor::host::incoming_parts(incoming, "the node's ai".into()),
+                ));
+            }
+            let (status, headers, body) =
+                self.request(service, method, path, headers, body).await?;
             let (sender, whole) = tokio::sync::mpsc::channel(1);
             let _ = sender.try_send(Ok(body));
             Ok((status, headers, whole))
@@ -4904,35 +6374,119 @@ impl inkibra_cell_executor::host::NodeServices for EngineNode {
             if service == "loader" {
                 // One attempt: a helper that went away took its loads with
                 // it, and only the caller can say what to load again.
-                let socket = engine.loader_helper(&self.prefix).await.map_err(|error| err(ErrorCode::Unavailable, format!("the node's loader helper: {error:#}")))?;
-                return app_request(&socket, method, path, &headers, body).await.map_err(|error| err(ErrorCode::Unavailable, format!("the node's loader helper: {error:#}")));
+                let socket = engine.loader_helper(&self.prefix).await.map_err(|error| {
+                    err(
+                        ErrorCode::Unavailable,
+                        format!("the node's loader helper: {error:#}"),
+                    )
+                })?;
+                return app_request(&socket, method, path, &headers, body)
+                    .await
+                    .map_err(|error| {
+                        err(
+                            ErrorCode::Unavailable,
+                            format!("the node's loader helper: {error:#}"),
+                        )
+                    });
             }
             if service == "workerd" {
                 // The Worker Loader's workerd (loader/workerd): one attempt,
                 // as for the helper above.
-                let socket = engine.workerd_helper(&self.prefix).await.map_err(|error| err(ErrorCode::Unavailable, format!("the node's Worker Loader (workerd): {error:#}")))?;
-                return app_request(&socket, method, path, &headers, body).await.map_err(|error| err(ErrorCode::Unavailable, format!("the node's Worker Loader (workerd): {error:#}")));
+                let socket = engine.workerd_helper(&self.prefix).await.map_err(|error| {
+                    err(
+                        ErrorCode::Unavailable,
+                        format!("the node's Worker Loader (workerd): {error:#}"),
+                    )
+                })?;
+                return app_request(&socket, method, path, &headers, body)
+                    .await
+                    .map_err(|error| {
+                        err(
+                            ErrorCode::Unavailable,
+                            format!("the node's Worker Loader (workerd): {error:#}"),
+                        )
+                    });
             }
             if service == "assets" {
                 // The Worker's `ASSETS` binding: its release's static assets.
-                return engine.asset_binding(&self.prefix, method, path, &headers).await.map_err(|error| err(ErrorCode::Unavailable, format!("static assets: {error:#}")));
+                return engine
+                    .asset_binding(&self.prefix, method, path, &headers)
+                    .await
+                    .map_err(|error| {
+                        err(ErrorCode::Unavailable, format!("static assets: {error:#}"))
+                    });
+            }
+            if service == "ai" || service == "mail" {
+                // The fleet's capabilities: one attempt again if the helper had left.
+                let mut last = None;
+                for _ in 0..2 {
+                    let socket = engine
+                        .capabilities_helper()
+                        .await
+                        .map_err(|error| capability_error(service, error))?;
+                    match app_request(&socket, method, path, &headers, body.clone()).await {
+                        Ok(answer) => return Ok(answer),
+                        Err(error) => last = Some(error),
+                    }
+                }
+                return Err(err(
+                    ErrorCode::Unavailable,
+                    format!("the node's {service}: {:#}", last.expect("two attempts")),
+                ));
             }
             if service != "images" {
-                return Err(err(ErrorCode::Capability, format!("this node provides no {service}")));
+                return Err(err(
+                    ErrorCode::Capability,
+                    format!("this node provides no {service}"),
+                ));
             }
             // The helper leaves when idle: a request that finds it gone
             // starts it again, once.
             let mut last = None;
             for _ in 0..2 {
-                let socket = engine.images_helper().await.map_err(|error| err(ErrorCode::Unavailable, format!("the node's image helper: {error:#}")))?;
+                let socket = engine.images_helper().await.map_err(|error| {
+                    err(
+                        ErrorCode::Unavailable,
+                        format!("the node's image helper: {error:#}"),
+                    )
+                })?;
                 match app_request(&socket, method, path, &headers, body.clone()).await {
                     Ok(answer) => return Ok(answer),
                     Err(error) => last = Some(error),
                 }
             }
-            Err(err(ErrorCode::Unavailable, format!("the node's image helper: {:#}", last.expect("two attempts"))))
+            Err(err(
+                ErrorCode::Unavailable,
+                format!("the node's image helper: {:#}", last.expect("two attempts")),
+            ))
         })
     }
+}
+
+/// The fleet's capabilities as the node runs them: its helper, and the
+/// document it was given (`routing/<fleet>/capabilities.json`).
+#[derive(Default)]
+struct CapabilitiesHelper {
+    child: Option<std::process::Child>,
+    document: Option<Vec<u8>>,
+    read_at: Option<std::time::Instant>,
+}
+
+/// How often the node looks at the fleet's capabilities again.
+const CAPABILITIES_READ: Duration = Duration::from_secs(15);
+/// What a seal of a capability's credential is bound to (`cli/capabilities.ts`).
+const CAPABILITIES_DEPLOYMENT: &str = "$capabilities";
+
+/// A capability the node cannot provide: none declared is the fleet's
+/// choice (a capability error), anything else a failure.
+fn capability_error(service: &str, error: anyhow::Error) -> WireError {
+    let message = format!("{error:#}");
+    let code = if message.contains("declares no capabilities") {
+        ErrorCode::Capability
+    } else {
+        ErrorCode::Unavailable
+    };
+    err(code, format!("the node's {service}: {message}"))
 }
 
 /// The fewest milliseconds between two nudges an environment acts on.
@@ -4976,15 +6530,33 @@ impl BunEngine {
     ///
     /// Only while the environment has a debugging session, and only for the
     /// holder of its token (`Authorization: Bearer`); anything else is 401.
-    pub async fn debug_ingress(self: &Arc<Self>, method: &str, target: &str, headers: &[(String, String)]) -> inkibra_cell_executor::proxy::DebugRoute {
+    pub async fn debug_ingress(
+        self: &Arc<Self>,
+        method: &str,
+        target: &str,
+        headers: &[(String, String)],
+    ) -> inkibra_cell_executor::proxy::DebugRoute {
         use inkibra_cell_executor::proxy::{DebugRoute, DEBUG_PATH};
         let answer = |status: u16, body: String| {
             use http_body_util::BodyExt;
-            let body = http_body_util::Full::new(bytes::Bytes::from(body)).map_err(|never| match never {}).boxed_unsync();
-            DebugRoute::Answer(status, vec![("content-type".into(), "application/json".into()), ("cache-control".into(), "no-store".into())], body)
+            let body = http_body_util::Full::new(bytes::Bytes::from(body))
+                .map_err(|never| match never {})
+                .boxed_unsync();
+            DebugRoute::Answer(
+                status,
+                vec![
+                    ("content-type".into(), "application/json".into()),
+                    ("cache-control".into(), "no-store".into()),
+                ],
+                body,
+            )
         };
         let path = target.split('?').next().unwrap_or(target);
-        let parts: Vec<&str> = path.strip_prefix(DEBUG_PATH).unwrap_or_default().split('/').collect();
+        let parts: Vec<&str> = path
+            .strip_prefix(DEBUG_PATH)
+            .unwrap_or_default()
+            .split('/')
+            .collect();
         let (Some(deployment), Some(environment)) = (parts.first(), parts.get(1)) else {
             return answer(404, r#"{"error":"not a debugging path"}"#.into());
         };
@@ -4999,7 +6571,10 @@ impl BunEngine {
         let session = debug_session(&env.live.lock().unwrap().clone().unwrap_or(Value::Null));
         let presented: String = {
             use sha2::Digest;
-            sha2::Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+            sha2::Sha256::digest(token.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
         };
         if session.is_none_or(|session| token.is_empty() || session.token_sha256 != presented) {
             return answer(401, r#"{"error":"no debugging session"}"#.into());
@@ -5011,7 +6586,13 @@ impl BunEngine {
                     let path = format!("/peer/debug/{deployment}/{environment}/targets");
                     let Some(core) = self.core.get() else { break };
                     let asked = async {
-                        let request = core.peer_auth.sign(core.peer_http.get(format!("http://{addr}{path}")), "GET", &path, &[], &node)?;
+                        let request = core.peer_auth.sign(
+                            core.peer_http.get(format!("http://{addr}{path}")),
+                            "GET",
+                            &path,
+                            &[],
+                            &node,
+                        )?;
                         let response = request.timeout(Duration::from_secs(5)).send().await?;
                         anyhow::ensure!(response.status().is_success(), "{}", response.status());
                         Ok::<_, anyhow::Error>(response.json::<Vec<Value>>().await?)
@@ -5028,7 +6609,12 @@ impl BunEngine {
                 None => answer(404, r#"{"error":"no such process"}"#.into()),
             },
             [node, kind, n] => {
-                let Some((_, addr)) = self.fresh_peers().await.into_iter().find(|(peer, _)| peer == node) else {
+                let Some((_, addr)) = self
+                    .fresh_peers()
+                    .await
+                    .into_iter()
+                    .find(|(peer, _)| peer == node)
+                else {
                     return answer(404, r#"{"error":"no such node"}"#.into());
                 };
                 let Some(core) = self.core.get() else {
@@ -5039,7 +6625,12 @@ impl BunEngine {
                     Ok(signed) => DebugRoute::Peer {
                         addr: addr.clone(),
                         path,
-                        headers: signed.iter().filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))).collect(),
+                        headers: signed
+                            .iter()
+                            .filter_map(|(name, value)| {
+                                Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
+                            })
+                            .collect(),
                     },
                     Err(error) => answer(500, json!({ "error": format!("{error:#}") }).to_string()),
                 }
@@ -5051,7 +6642,13 @@ impl BunEngine {
     /// The environment `environment` of `deployment` on this node, while
     /// it has a debugging session.
     pub fn debug_env(&self, deployment: &str, environment: &str) -> Option<Arc<Env>> {
-        let env = self.envs.read().unwrap().values().find(|env| env.deployment == deployment && env.id == environment).cloned()?;
+        let env = self
+            .envs
+            .read()
+            .unwrap()
+            .values()
+            .find(|env| env.deployment == deployment && env.id == environment)
+            .cloned()?;
         debug_session(&env.live.lock().unwrap().clone().unwrap_or(Value::Null))?;
         Some(env)
     }
@@ -5059,12 +6656,17 @@ impl BunEngine {
     /// This node's processes of `env` with an inspector: its debugging
     /// host's app process and executors (`<node>/<app|exec>/<n>`).
     pub fn debug_targets_here(&self, env: &Env) -> Vec<Value> {
-        let Some((release, host)) = env.head().filter(|(release, _)| release.ends_with(DEBUG_HEAD)) else {
+        let Some((release, host)) = env
+            .head()
+            .filter(|(release, _)| release.ends_with(DEBUG_HEAD))
+        else {
             return Vec::new();
         };
         let mut targets = Vec::new();
         for kind in ["app", "exec"] {
-            let Ok(entries) = std::fs::read_dir(host.cfg.run.join(kind)) else { continue };
+            let Ok(entries) = std::fs::read_dir(host.cfg.run.join(kind)) else {
+                continue;
+            };
             for entry in entries.flatten() {
                 let n = entry.file_name().to_string_lossy().to_string();
                 if entry.path().join("sock/inspect.sock").exists() {
@@ -5080,11 +6682,15 @@ impl BunEngine {
 
     /// The inspector socket of one of this node's processes of `env`.
     pub fn debug_socket(&self, env: &Env, kind: &str, n: &str) -> Option<PathBuf> {
-        let (_, host) = env.head().filter(|(release, _)| release.ends_with(DEBUG_HEAD))?;
-        if !matches!(kind, "app" | "exec") || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+        let (_, host) = env
+            .head()
+            .filter(|(release, _)| release.ends_with(DEBUG_HEAD))?;
+        if !matches!(kind, "app" | "exec") || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit())
+        {
             return None;
         }
-        Some(host.cfg.run.join(kind).join(n).join("sock/inspect.sock")).filter(|socket| socket.exists())
+        Some(host.cfg.run.join(kind).join(n).join("sock/inspect.sock"))
+            .filter(|socket| socket.exists())
     }
 
     /// The fleet's other nodes that reported recently: `(node, internal address)`.
@@ -5103,14 +6709,28 @@ impl BunEngine {
         let fresh_ms = 3.0 * fleet.poll.as_millis() as f64;
         let mut peers = Vec::new();
         for object in objects {
-            let Some(file) = object.location.as_ref().rsplit('/').next().map(str::to_string) else {
+            let Some(file) = object
+                .location
+                .as_ref()
+                .rsplit('/')
+                .next()
+                .map(str::to_string)
+            else {
                 continue;
             };
-            let Some(report) = fleet.root.read(&format!("{prefix}{file}")).await.ok().flatten().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+            let Some(report) = fleet
+                .root
+                .read(&format!("{prefix}{file}"))
+                .await
+                .ok()
+                .flatten()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            else {
                 continue;
             };
             if let (Some(node), Some(addr)) = (report["node"].as_str(), report["addr"].as_str()) {
-                if node != self.node && now_ms - report["at_ms"].as_f64().unwrap_or(0.0) <= fresh_ms {
+                if node != self.node && now_ms - report["at_ms"].as_f64().unwrap_or(0.0) <= fresh_ms
+                {
                     peers.push((node.to_string(), addr.to_string()));
                 }
             }
@@ -5118,23 +6738,56 @@ impl BunEngine {
         peers
     }
 
-    fn release_nudge_ingress(self: &Arc<Self>, method: &str, target: &str) -> Option<(u16, Vec<(String, String)>, inkibra_cell_executor::proxy::Body)> {
+    fn release_nudge_ingress(
+        self: &Arc<Self>,
+        method: &str,
+        target: &str,
+    ) -> Option<(
+        u16,
+        Vec<(String, String)>,
+        inkibra_cell_executor::proxy::Body,
+    )> {
         use http_body_util::BodyExt;
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if path != "/_cell/release-nudge" {
             return None;
         }
         let answer = |status: u16, body: String| {
-            let body = http_body_util::Full::new(bytes::Bytes::from(body)).map_err(|never| match never {}).boxed_unsync();
-            Some((status, vec![("content-type".into(), "application/json".into()), ("cache-control".into(), "no-store".into())], body))
+            let body = http_body_util::Full::new(bytes::Bytes::from(body))
+                .map_err(|never| match never {})
+                .boxed_unsync();
+            Some((
+                status,
+                vec![
+                    ("content-type".into(), "application/json".into()),
+                    ("cache-control".into(), "no-store".into()),
+                ],
+                body,
+            ))
         };
         if method != "GET" {
             return answer(405, r#"{"error":"GET only"}"#.into());
         }
-        let param = |name: &str| query.split('&').find_map(|pair| pair.split_once('=').filter(|(key, _)| *key == name).map(|(_, value)| value.to_string()));
-        let valid = |value: &str| !value.is_empty() && value.len() <= 128 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        let (Some(deployment), Some(environment)) = (param("deployment"), param("environment")) else {
-            return answer(400, r#"{"error":"deployment and environment are required"}"#.into());
+        let param = |name: &str| {
+            query.split('&').find_map(|pair| {
+                pair.split_once('=')
+                    .filter(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            })
+        };
+        let valid = |value: &str| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        };
+        let (Some(deployment), Some(environment)) = (param("deployment"), param("environment"))
+        else {
+            return answer(
+                400,
+                r#"{"error":"deployment and environment are required"}"#.into(),
+            );
         };
         if !valid(&deployment) || !valid(&environment) {
             return answer(400, r#"{"error":"not a deployment or environment"}"#.into());
@@ -5142,9 +6795,15 @@ impl BunEngine {
         let nudged = self.nudge_environment(&deployment, &environment);
         if nudged {
             let engine = self.clone();
-            crate::asyncrt::spawn(async move { engine.nudge_peers(&deployment, &environment).await }).detach();
+            crate::asyncrt::spawn(
+                async move { engine.nudge_peers(&deployment, &environment).await },
+            )
+            .detach();
         }
-        answer(202, json!({ "nudged": nudged, "node": self.node }).to_string())
+        answer(
+            202,
+            json!({ "nudged": nudged, "node": self.node }).to_string(),
+        )
     }
 
     /// The release nudge, to every other node that reported in the last
@@ -5162,24 +6821,50 @@ impl BunEngine {
         };
         let now_ms = now_us() / 1000.0;
         let fresh_ms = 3.0 * fleet.poll.as_millis() as f64;
-        let body = json!({ "deployment": deployment, "environment": environment }).to_string().into_bytes();
+        let body = json!({ "deployment": deployment, "environment": environment })
+            .to_string()
+            .into_bytes();
         let path = "/peer/release-nudge";
         for object in objects {
-            let Some(file) = object.location.as_ref().rsplit('/').next().map(str::to_string) else {
+            let Some(file) = object
+                .location
+                .as_ref()
+                .rsplit('/')
+                .next()
+                .map(str::to_string)
+            else {
                 continue;
             };
-            let Some(report) = fleet.root.read(&format!("{prefix}{file}")).await.ok().flatten().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()) else {
+            let Some(report) = fleet
+                .root
+                .read(&format!("{prefix}{file}"))
+                .await
+                .ok()
+                .flatten()
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            else {
                 continue;
             };
-            let (Some(node), Some(addr)) = (report["node"].as_str(), report["addr"].as_str()) else {
+            let (Some(node), Some(addr)) = (report["node"].as_str(), report["addr"].as_str())
+            else {
                 continue;
             };
             if node == self.node || now_ms - report["at_ms"].as_f64().unwrap_or(0.0) > fresh_ms {
                 continue;
             }
             let sent = async {
-                let request = core.peer_auth.sign(core.peer_http.post(format!("http://{addr}{path}")), "POST", path, &body, node)?;
-                let response = request.body(body.clone()).timeout(Duration::from_secs(5)).send().await?;
+                let request = core.peer_auth.sign(
+                    core.peer_http.post(format!("http://{addr}{path}")),
+                    "POST",
+                    path,
+                    &body,
+                    node,
+                )?;
+                let response = request
+                    .body(body.clone())
+                    .timeout(Duration::from_secs(5))
+                    .send()
+                    .await?;
                 anyhow::ensure!(response.status().is_success(), "{}", response.status());
                 Ok::<_, anyhow::Error>(())
             };
@@ -5202,9 +6887,23 @@ impl BunEngine {
     /// `None` for one that goes on to the Worker, which is every request of
     /// an environment without assets, a path the release says the Worker
     /// takes first, and a path no asset or rule answers.
-    async fn asset_ingress(&self, hostname: &str, method: &str, target: &str, headers: &[(String, String)]) -> Option<(u16, Vec<(String, String)>, inkibra_cell_executor::proxy::Body)> {
+    async fn asset_ingress(
+        &self,
+        hostname: &str,
+        method: &str,
+        target: &str,
+        headers: &[(String, String)],
+    ) -> Option<(
+        u16,
+        Vec<(String, String)>,
+        inkibra_cell_executor::proxy::Body,
+    )> {
         use http_body_util::BodyExt;
-        let text = |message: &'static [u8]| http_body_util::Full::new(bytes::Bytes::from_static(message)).map_err(|never| match never {}).boxed_unsync();
+        let text = |message: &'static [u8]| {
+            http_body_util::Full::new(bytes::Bytes::from_static(message))
+                .map_err(|never| match never {})
+                .boxed_unsync()
+        };
         let prefix = self.environment_at(hostname)?;
         let env = self.envs.read().unwrap().get(&prefix).cloned()?;
         // An environment that sleeps has no head here until it wakes.
@@ -5212,40 +6911,88 @@ impl BunEngine {
             self.wake(&env).await.ok()?;
         }
         let assets = self.assets_of(&env)?;
-        let (path, query) = target.split_once('?').map_or((target, None), |(path, query)| (path, Some(query)));
+        let (path, query) = target
+            .split_once('?')
+            .map_or((target, None), |(path, query)| (path, Some(query)));
         if assets.should_run_worker_first(path) {
             return None;
         }
         let mut request = axum::http::HeaderMap::new();
         for (name, value) in headers {
-            if let (Ok(name), Ok(value)) = (name.parse::<axum::http::HeaderName>(), axum::http::HeaderValue::from_str(value)) {
+            if let (Ok(name), Ok(value)) = (
+                name.parse::<axum::http::HeaderName>(),
+                axum::http::HeaderValue::from_str(value),
+            ) {
                 request.append(name, value);
             }
         }
-        let response = match assets.ingress_response(path, query, method == "HEAD", &request).await {
+        let response = match assets
+            .ingress_response(path, query, method == "HEAD", &request)
+            .await
+        {
             Ok(response) => response?,
             Err(error) => {
                 self.event(json!({ "t": "asset-error", "environment": env.label, "path": path, "error": format!("{error:#}"), "session": self.session }));
-                return Some((502, vec![("content-type".into(), "text/plain; charset=utf-8".into())], text(b"the asset could not be read\n")));
+                return Some((
+                    502,
+                    vec![("content-type".into(), "text/plain; charset=utf-8".into())],
+                    text(b"the asset could not be read\n"),
+                ));
             }
         };
-        env.last_used.store(uptime_ms(), std::sync::atomic::Ordering::Relaxed);
+        env.last_used
+            .store(uptime_ms(), std::sync::atomic::Ordering::Relaxed);
         let (parts, body) = response.into_parts();
-        let headers = parts.headers.iter().filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))).collect();
+        let headers = parts
+            .headers
+            .iter()
+            .filter_map(|(name, value)| {
+                Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
+            })
+            .collect();
         // The file streams to the client as it is read.
-        Some((parts.status.as_u16(), headers, body.map_err(|error| -> inkibra_cell_executor::proxy::BoxError { error.into() }).boxed_unsync()))
+        Some((
+            parts.status.as_u16(),
+            headers,
+            body.map_err(|error| -> inkibra_cell_executor::proxy::BoxError { error.into() })
+                .boxed_unsync(),
+        ))
     }
 
     /// `asset_binding`, its body as it is read (to the process, part by part).
-    async fn asset_binding_stream(&self, prefix: &str, method: &str, path: &str, headers: &[(String, String)]) -> Result<(u16, Vec<(String, String)>, inkibra_cell_executor::host::BodyStream)> {
+    async fn asset_binding_stream(
+        &self,
+        prefix: &str,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<(
+        u16,
+        Vec<(String, String)>,
+        inkibra_cell_executor::host::BodyStream,
+    )> {
         use futures_util::StreamExt;
-        let env = self.envs.read().unwrap().get(prefix).cloned().context("no such environment")?;
+        let env = self
+            .envs
+            .read()
+            .unwrap()
+            .get(prefix)
+            .cloned()
+            .context("no such environment")?;
         let (sender, body) = tokio::sync::mpsc::channel(16);
         let Some(assets) = self.assets_of(&env) else {
-            let _ = sender.try_send(Ok(bytes::Bytes::from_static(b"this release has no static assets")));
-            return Ok((404, vec![("content-type".into(), "text/plain; charset=utf-8".into())], body));
+            let _ = sender.try_send(Ok(bytes::Bytes::from_static(
+                b"this release has no static assets",
+            )));
+            return Ok((
+                404,
+                vec![("content-type".into(), "text/plain; charset=utf-8".into())],
+                body,
+            ));
         };
-        let mut response = assets.binding_response(&format!("http://assets{path}"), method, headers).await?;
+        let mut response = assets
+            .binding_response(&format!("http://assets{path}"), method, headers)
+            .await?;
         let first = std::mem::take(&mut response.body);
         let stream = response.stream.take();
         crate::asyncrt::spawn(async move {
@@ -5254,7 +7001,9 @@ impl BunEngine {
             }
             if let Some(mut stream) = stream {
                 while let Some(chunk) = stream.next().await {
-                    let part = chunk.map(bytes::Bytes::from).map_err(|error| error.to_string());
+                    let part = chunk
+                        .map(bytes::Bytes::from)
+                        .map_err(|error| error.to_string());
                     let failed = part.is_err();
                     if sender.send(part).await.is_err() || failed {
                         break;
@@ -5267,13 +7016,31 @@ impl BunEngine {
     }
 
     /// `env.ASSETS.fetch(request)` from the environment's code.
-    async fn asset_binding(&self, prefix: &str, method: &str, path: &str, headers: &[(String, String)]) -> Result<(u16, Vec<(String, String)>, bytes::Bytes)> {
+    async fn asset_binding(
+        &self,
+        prefix: &str,
+        method: &str,
+        path: &str,
+        headers: &[(String, String)],
+    ) -> Result<(u16, Vec<(String, String)>, bytes::Bytes)> {
         use futures_util::StreamExt;
-        let env = self.envs.read().unwrap().get(prefix).cloned().context("no such environment")?;
+        let env = self
+            .envs
+            .read()
+            .unwrap()
+            .get(prefix)
+            .cloned()
+            .context("no such environment")?;
         let Some(assets) = self.assets_of(&env) else {
-            return Ok((404, vec![("content-type".into(), "text/plain; charset=utf-8".into())], bytes::Bytes::from_static(b"this release has no static assets")));
+            return Ok((
+                404,
+                vec![("content-type".into(), "text/plain; charset=utf-8".into())],
+                bytes::Bytes::from_static(b"this release has no static assets"),
+            ));
         };
-        let mut response = assets.binding_response(&format!("http://assets{path}"), method, headers).await?;
+        let mut response = assets
+            .binding_response(&format!("http://assets{path}"), method, headers)
+            .await?;
         let mut body = std::mem::take(&mut response.body);
         if let Some(mut stream) = response.stream.take() {
             while let Some(chunk) = stream.next().await {
@@ -5281,6 +7048,130 @@ impl BunEngine {
             }
         }
         Ok((response.status, response.headers, body.into()))
+    }
+
+    /// The fleet's capabilities document: the bucket's, beside the routing
+    /// table, or on a node without a fleet `INKIBRA_CELL_CAPABILITIES_FILE`.
+    async fn capabilities_document(&self) -> Result<Option<Vec<u8>>> {
+        if let Some(fleet) = self.fleet.as_ref() {
+            return fleet
+                .root
+                .read(&format!("routing/{}/capabilities.json", fleet.name))
+                .await;
+        }
+        match std::env::var_os("INKIBRA_CELL_CAPABILITIES_FILE") {
+            Some(path) => {
+                Ok(Some(std::fs::read(&path).with_context(|| {
+                    format!("reading {}", Path::new(&path).display())
+                })?))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// The document as the helper is given it: each sealed credential
+    /// opened with the fleet's key, as the fleet's (`values`). A node
+    /// without a fleet may be given its values plainly, in its own file.
+    fn open_capabilities(&self, document: &[u8]) -> Result<Vec<u8>> {
+        let mut doc: serde_json::Map<String, Value> = serde_json::from_slice(document)
+            .context("the capabilities document is not a JSON object")?;
+        let sealed = doc.remove("secrets").unwrap_or_else(|| json!({}));
+        let mut values = match doc.remove("values") {
+            Some(Value::Object(plain)) if self.fleet.is_none() => plain,
+            _ => serde_json::Map::new(),
+        };
+        let sealed = sealed.as_object().cloned().unwrap_or_default();
+        if !sealed.is_empty() {
+            let key = self.fleet_key.as_ref().context("the fleet's capabilities have credentials and this node has no fleet key (INKIBRA_CELL_FLEET_KEY_FILE)")?;
+            let fleet = self
+                .fleet
+                .as_ref()
+                .map_or("local", |fleet| fleet.name.as_str());
+            for (name, value) in sealed {
+                let opened = key
+                    .open(
+                        CAPABILITIES_DEPLOYMENT,
+                        fleet,
+                        &name,
+                        value.as_str().unwrap_or_default(),
+                    )
+                    .with_context(|| {
+                        format!(
+                            "opening the credential {name} (sealed for another fleet, or altered)"
+                        )
+                    })?;
+                values.insert(name, Value::String(opened));
+            }
+        }
+        doc.insert("values".into(), Value::Object(values));
+        Ok(serde_json::to_vec(&Value::Object(doc))?)
+    }
+
+    /// The socket of the node's capabilities helper, started if it is not
+    /// running, and again when the fleet's capabilities changed. The
+    /// credentials go to it on its stdin: they are in no file and in no
+    /// environment, and no app process ever has them.
+    async fn capabilities_helper(&self) -> Result<PathBuf> {
+        let mut helper = self.capabilities.lock().await;
+        let socket = self.base.run.join("capabilities.sock");
+        if helper
+            .read_at
+            .is_none_or(|at| at.elapsed() > CAPABILITIES_READ)
+        {
+            match self.capabilities_document().await {
+                Ok(document) => {
+                    helper.read_at = Some(std::time::Instant::now());
+                    if document != helper.document {
+                        if let Some(mut gone) = helper.child.take() {
+                            let _ = gone.kill();
+                            let _ = gone.wait();
+                        }
+                        helper.document = document;
+                    }
+                }
+                // (A read that fails keeps what the node has.)
+                Err(error) if helper.document.is_some() => {
+                    eprintln!("  capabilities: reading the fleet's: {error:#} (keeping what the node has)");
+                }
+                Err(error) => return Err(error.context("reading the fleet's capabilities")),
+            }
+        }
+        let Some(document) = helper.document.clone() else {
+            anyhow::bail!("this fleet declares no capabilities (cell capabilities set)");
+        };
+        if let Some(child) = helper.child.as_mut() {
+            if child.try_wait()?.is_none() && socket.exists() {
+                return Ok(socket);
+            }
+        }
+        let opened = self.open_capabilities(&document)?;
+        let _ = std::fs::remove_file(&socket);
+        std::fs::create_dir_all(&self.base.run)?;
+        let log = std::fs::File::create(self.base.run.join("capabilities.log"))?;
+        let mut child = std::process::Command::new(&self.base.bun)
+            .arg(self.base.app_dir.join("cloudflare/capabilities/helper.ts"))
+            .env("CELL_CAPABILITIES_SOCKET", &socket)
+            .stdin(std::process::Stdio::piped())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .into_workers()
+            .spawn()
+            .context("starting the capabilities helper")?;
+        let mut stdin = child.stdin.take().context("the helper's stdin")?;
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&opened);
+        });
+        helper.child = Some(child);
+        for _ in 0..200 {
+            if socket.exists() {
+                return Ok(socket);
+            }
+            crate::asyncrt::sleep(Duration::from_millis(25)).await;
+        }
+        anyhow::bail!(
+            "it did not start; see {}",
+            self.base.run.join("capabilities.log").display()
+        )
     }
 
     /// The socket of the node's image helper, started if it is not running.
@@ -5311,7 +7202,10 @@ impl BunEngine {
             }
             crate::asyncrt::sleep(Duration::from_millis(25)).await;
         }
-        anyhow::bail!("it did not start; see {}", self.base.run.join("images.log").display())
+        anyhow::bail!(
+            "it did not start; see {}",
+            self.base.run.join("images.log").display()
+        )
     }
 }
 
@@ -5331,13 +7225,23 @@ impl BunEngine {
             let _ = gone.kill();
             let _ = gone.wait();
         }
-        let binary = std::env::current_exe()?.parent().context("exe dir")?.join("cell-loaderd");
-        anyhow::ensure!(binary.exists(), "{} is missing (cargo build -p inkibra-cell-loader)", binary.display());
+        let binary = std::env::current_exe()?
+            .parent()
+            .context("exe dir")?
+            .join("cell-loaderd");
+        anyhow::ensure!(
+            binary.exists(),
+            "{} is missing (cargo build -p inkibra-cell-loader)",
+            binary.display()
+        );
         // A short name: a socket's path has 108 bytes.
         let name = {
             use sha2::Digest;
             let digest = sha2::Sha256::digest(prefix.as_bytes());
-            digest[..6].iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+            digest[..6]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
         };
         let dir = self.base.run.join("loaders").join(&name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -5345,9 +7249,36 @@ impl BunEngine {
         let log = std::fs::File::create(self.base.run.join("loaders").join(format!("{name}.log")))?;
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let child = std::process::Command::new("bwrap")
-            .args(["--unshare-all", "--die-with-parent", "--new-session", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
-            .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64"])
-            .args(["--ro-bind", &path(&binary), "/cell-loaderd", "--bind", &path(&dir), "/run/loader"])
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--uid",
+                "1000",
+                "--gid",
+                "1000",
+                "--cap-drop",
+                "ALL",
+            ])
+            .args([
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+            ])
+            .args([
+                "--ro-bind",
+                &path(&binary),
+                "/cell-loaderd",
+                "--bind",
+                &path(&dir),
+                "/run/loader",
+            ])
             .args(["--dev", "/dev", "--clearenv"])
             .args(["/cell-loaderd", "/run/loader/loader.sock"])
             .stdin(std::process::Stdio::null())
@@ -5364,7 +7295,14 @@ impl BunEngine {
             }
             crate::asyncrt::sleep(Duration::from_millis(25)).await;
         }
-        anyhow::bail!("it did not start; see {}", self.base.run.join("loaders").join(format!("{name}.log")).display())
+        anyhow::bail!(
+            "it did not start; see {}",
+            self.base
+                .run
+                .join("loaders")
+                .join(format!("{name}.log"))
+                .display()
+        )
     }
 
     /// The socket of an environment's workerd (the Worker Loader's engine,
@@ -5389,13 +7327,23 @@ impl BunEngine {
         // The pinned workerd the runtime ships beside celld, or the node's own.
         let binary = match std::env::var_os("CELLD_WORKERD") {
             Some(path) => PathBuf::from(path),
-            None => std::env::current_exe()?.parent().context("exe dir")?.join("workerd"),
+            None => std::env::current_exe()?
+                .parent()
+                .context("exe dir")?
+                .join("workerd"),
         };
-        anyhow::ensure!(binary.exists(), "{} is missing (the runtime ships workerd beside celld; CELLD_WORKERD names another)", binary.display());
+        anyhow::ensure!(
+            binary.exists(),
+            "{} is missing (the runtime ships workerd beside celld; CELLD_WORKERD names another)",
+            binary.display()
+        );
         let name = {
             use sha2::Digest;
             let digest = sha2::Sha256::digest(key.as_bytes());
-            digest[..6].iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+            digest[..6]
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
         };
         let dir = self.base.run.join("loaders").join(&name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -5405,12 +7353,59 @@ impl BunEngine {
         let log = std::fs::File::create(self.base.run.join("loaders").join(format!("{name}.log")))?;
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let child = std::process::Command::new("bwrap")
-            .args(["--unshare-all", "--die-with-parent", "--new-session", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
-            .args(["--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64"])
-            .args(["--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates"])
-            .args(["--ro-bind", &path(&binary), "/workerd", "--bind", &path(&dir), "/run/loader"])
-            .args(["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--clearenv"])
-            .args(["/workerd", "serve", "/run/loader/config.capnp", "--experimental"])
+            .args([
+                "--unshare-all",
+                "--die-with-parent",
+                "--new-session",
+                "--uid",
+                "1000",
+                "--gid",
+                "1000",
+                "--cap-drop",
+                "ALL",
+            ])
+            .args([
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib64",
+                "/lib64",
+            ])
+            .args([
+                "--ro-bind-try",
+                "/etc/ssl",
+                "/etc/ssl",
+                "--ro-bind-try",
+                "/etc/ca-certificates",
+                "/etc/ca-certificates",
+            ])
+            .args([
+                "--ro-bind",
+                &path(&binary),
+                "/workerd",
+                "--bind",
+                &path(&dir),
+                "/run/loader",
+            ])
+            .args([
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--tmpfs",
+                "/tmp",
+                "--clearenv",
+            ])
+            .args([
+                "/workerd",
+                "serve",
+                "/run/loader/config.capnp",
+                "--experimental",
+            ])
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -5425,7 +7420,14 @@ impl BunEngine {
             }
             crate::asyncrt::sleep(Duration::from_millis(25)).await;
         }
-        anyhow::bail!("it did not start; see {}", self.base.run.join("loaders").join(format!("{name}.log")).display())
+        anyhow::bail!(
+            "it did not start; see {}",
+            self.base
+                .run
+                .join("loaders")
+                .join(format!("{name}.log"))
+                .display()
+        )
     }
 
     /// Ends an environment's loader helpers (QuickJS and workerd), and with
@@ -5483,7 +7485,10 @@ impl Router for EngineRouter {
                 parent: None,
             });
             if !accepted {
-                return Err(err(ErrorCode::Unavailable, "celld's dispatcher is unavailable"));
+                return Err(err(
+                    ErrorCode::Unavailable,
+                    "celld's dispatcher is unavailable",
+                ));
             }
             let mut response = match receive.await {
                 Ok(Ok(response)) => response,
@@ -5496,13 +7501,14 @@ impl Router for EngineRouter {
             if let Some(mut stream) = response.stream.take() {
                 use futures_util::StreamExt;
                 while let Some(chunk) = stream.next().await {
-                    let chunk =
-                        chunk.map_err(|e| err(ErrorCode::UnknownOutcome, format!("{scope}: {e}")))?;
+                    let chunk = chunk
+                        .map_err(|e| err(ErrorCode::UnknownOutcome, format!("{scope}: {e}")))?;
                     response.body.extend(chunk);
                 }
             }
             let reply: Value = serde_json::from_slice(&response.body).map_err(|_| {
-                err(ErrorCode::Unavailable,
+                err(
+                    ErrorCode::Unavailable,
                     format!(
                         "{scope}: {} {}",
                         response.status,
@@ -5517,7 +7523,8 @@ impl Router for EngineRouter {
                 // epoch older than one this node has seen answer: refused.
                 if let Some(engine) = engine() {
                     if !engine.saw_answer(&scope, invoked.epoch) {
-                        return Err(err(ErrorCode::StaleEpoch,
+                        return Err(err(
+                            ErrorCode::StaleEpoch,
                             format!(
                                 "{scope}: an answer from epoch {} after a newer one",
                                 invoked.epoch
@@ -5560,12 +7567,19 @@ enum VirtualModule {
 
 /// The module a `CREATE VIRTUAL TABLE` statement names.
 fn virtual_module(sql: &str) -> Option<VirtualModule> {
-    let upper = sql.split_whitespace().collect::<Vec<_>>().join(" ").to_ascii_uppercase();
+    let upper = sql
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_uppercase();
     if !upper.starts_with("CREATE VIRTUAL TABLE") {
         return None;
     }
     let after = upper.split(" USING ").nth(1)?;
-    let module: String = after.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+    let module: String = after
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
     Some(match module.as_str() {
         "FTS5" => VirtualModule::Fts5,
         "VEC0" => VirtualModule::Vec0,
@@ -5578,10 +7592,16 @@ fn virtual_module(sql: &str) -> Option<VirtualModule> {
 /// `_auxiliary`, and two-digit `_vector_chunks`, `_metadatachunks` and
 /// `_metadatatext`).
 fn is_shadow_of(name: &str, table: &str, module: VirtualModule) -> bool {
-    let Some(rest) = name.strip_prefix(table).and_then(|rest| rest.strip_prefix('_')) else {
+    let Some(rest) = name
+        .strip_prefix(table)
+        .and_then(|rest| rest.strip_prefix('_'))
+    else {
         return false;
     };
-    let numbered = |prefix: &str| rest.strip_prefix(prefix).is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit()));
+    let numbered = |prefix: &str| {
+        rest.strip_prefix(prefix)
+            .is_some_and(|n| n.len() == 2 && n.bytes().all(|b| b.is_ascii_digit()))
+    };
     match module {
         VirtualModule::Fts5 => ["data", "idx", "content", "docsize", "config"].contains(&rest),
         VirtualModule::Vec0 => {
@@ -5602,14 +7622,17 @@ fn is_shadow_of(name: &str, table: &str, module: VirtualModule) -> bool {
 /// (`_litestream_*`): they describe the copy's replica, not the cell.
 fn seed_payload(path: &Path) -> Result<Value> {
     use base64::Engine;
-    let connection = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let connection =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // A Bun cell of a type with sqlite-vec has `vec0` tables, which only a
     // connection with the module can read.
     crate::storage::register_vec0_extension(&connection)?;
     let mut schema = connection.prepare(
         "SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_cf_ALARM', '_cf_WAKE') AND name NOT LIKE '\\_litestream\\_%' ESCAPE '\\' AND sql IS NOT NULL ORDER BY name",
     )?;
-    let tables: Vec<(String, String)> = schema.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?.collect::<Result<_, _>>()?;
+    let tables: Vec<(String, String)> = schema
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
     // A virtual table (FTS5, vec0) is copied through itself, which rebuilds
     // its index; its shadow tables are left out (SQLite refuses direct
     // writes to most of them in defensive mode, and vec0's vector chunks,
@@ -5618,7 +7641,11 @@ fn seed_payload(path: &Path) -> Result<Value> {
         .iter()
         .filter_map(|(name, sql)| virtual_module(sql).map(|module| (name.clone(), module)))
         .collect();
-    let shadow = |name: &str| virtual_tables.iter().any(|(table, module)| is_shadow_of(name, table, *module));
+    let shadow = |name: &str| {
+        virtual_tables
+            .iter()
+            .any(|(table, module)| is_shadow_of(name, table, *module))
+    };
     let mut out = Vec::new();
     for (name, sql) in tables {
         if shadow(&name) {
@@ -5629,7 +7656,13 @@ fn seed_payload(path: &Path) -> Result<Value> {
         // virtual table's hidden ones) are computed, and refuse an INSERT.
         let mut info = connection.prepare(&format!("PRAGMA table_xinfo(\"{quoted}\")"))?;
         let columns: Vec<(String, i64, i64)> = info
-            .query_map([], |row| Ok((row.get::<_, String>(1)?, row.get::<_, i64>(5)?, row.get::<_, i64>(6)?)))?
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, i64>(6)?,
+                ))
+            })?
             .filter_map(|column| column.ok())
             .collect();
         let ordinary: Vec<String> = columns
@@ -5642,10 +7675,19 @@ fn seed_payload(path: &Path) -> Result<Value> {
         // with a declared key (`id text primary key`) has no rowid; the key
         // is the row's identity.
         let is_virtual = virtual_tables.iter().any(|(table, _)| table == &name);
-        let keyed = columns.iter().any(|(column, pk, _)| *pk > 0 || column.eq_ignore_ascii_case("rowid"));
+        let keyed = columns
+            .iter()
+            .any(|(column, pk, _)| *pk > 0 || column.eq_ignore_ascii_case("rowid"));
         let rowid = if is_virtual && !keyed { "rowid, " } else { "" };
-        let mut select = connection.prepare(&format!("SELECT {rowid}{} FROM \"{quoted}\"", ordinary.join(", ")))?;
-        let columns: Vec<String> = select.column_names().iter().map(|c| c.to_string()).collect();
+        let mut select = connection.prepare(&format!(
+            "SELECT {rowid}{} FROM \"{quoted}\"",
+            ordinary.join(", ")
+        ))?;
+        let columns: Vec<String> = select
+            .column_names()
+            .iter()
+            .map(|c| c.to_string())
+            .collect();
         let width = columns.len();
         let rows: Vec<Value> = select
             .query_map([], |row| {
@@ -5656,7 +7698,9 @@ fn seed_payload(path: &Path) -> Result<Value> {
                         rusqlite::types::ValueRef::Integer(n) => json!(n),
                         rusqlite::types::ValueRef::Real(f) => json!(f),
                         rusqlite::types::ValueRef::Text(t) => json!(String::from_utf8_lossy(t)),
-                        rusqlite::types::ValueRef::Blob(b) => json!({ "$blob": base64::engine::general_purpose::STANDARD.encode(b) }),
+                        rusqlite::types::ValueRef::Blob(b) => {
+                            json!({ "$blob": base64::engine::general_purpose::STANDARD.encode(b) })
+                        }
                     });
                 }
                 Ok(Value::Array(values))
@@ -5665,7 +7709,10 @@ fn seed_payload(path: &Path) -> Result<Value> {
         out.push(json!({ "name": name, "sql": sql, "columns": columns, "rows": rows }));
     }
     for table in out.iter_mut() {
-        if table["name"].as_str().is_some_and(|name| virtual_tables.iter().any(|(v, _)| v == name)) {
+        if table["name"]
+            .as_str()
+            .is_some_and(|name| virtual_tables.iter().any(|(v, _)| v == name))
+        {
             table["virtual"] = json!(true);
         }
     }
@@ -5709,7 +7756,15 @@ fn migration_path(versions: &Value, from: &str, head: &str) -> Option<Vec<(Strin
     let mut came_from: HashMap<String, String> = HashMap::new();
     let mut queue = std::collections::VecDeque::from([from.to_string()]);
     while let Some(at) = queue.pop_front() {
-        let mut next: Vec<&String> = versions.iter().filter(|(_, entry)| entry["from"].as_array().is_some_and(|f| f.iter().any(|v| v == at.as_str()))).map(|(version, _)| version).collect();
+        let mut next: Vec<&String> = versions
+            .iter()
+            .filter(|(_, entry)| {
+                entry["from"]
+                    .as_array()
+                    .is_some_and(|f| f.iter().any(|v| v == at.as_str()))
+            })
+            .map(|(version, _)| version)
+            .collect();
         next.sort();
         for version in next {
             if version == from || came_from.contains_key(version) {
@@ -5739,16 +7794,29 @@ fn migration_path(versions: &Value, from: &str, head: &str) -> Option<Vec<(Strin
 fn wants_recovery_point(versions: &Value, from: &str, head: &str) -> bool {
     match migration_path(versions, from, head) {
         None => false,
-        Some(path) => path.iter().any(|(from, to)| !versions[to.as_str()]["noRecovery"].as_array().is_some_and(|skip| skip.iter().any(|v| v == from))),
+        Some(path) => path.iter().any(|(from, to)| {
+            !versions[to.as_str()]["noRecovery"]
+                .as_array()
+                .is_some_and(|skip| skip.iter().any(|v| v == from))
+        }),
     }
 }
 
 /// A secret set (`cli/secrets.ts`), checked against its address.
 async fn read_secret_set(root: &SourceRoot, set: &str) -> Result<Value> {
     use sha2::Digest;
-    let bytes = root.read(&format!("secrets/{set}.json")).await?.with_context(|| format!("secret set {set} is missing"))?;
-    let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-    anyhow::ensure!(digest == set, "secret set {set} does not match its address ({digest})");
+    let bytes = root
+        .read(&format!("secrets/{set}.json"))
+        .await?
+        .with_context(|| format!("secret set {set} is missing"))?;
+    let digest: String = sha2::Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    anyhow::ensure!(
+        digest == set,
+        "secret set {set} does not match its address ({digest})"
+    );
     serde_json::from_slice(&bytes).with_context(|| format!("secret set {set}"))
 }
 
@@ -5799,19 +7867,25 @@ enum StoragePosition {
 fn content_digest(path: &Path) -> Result<String> {
     use rusqlite::types::ValueRef;
     use sha2::Digest;
-    let connection = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let connection =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     // A `vec0` table is read through its module, as a cell reads it; with
     // no vec0 table in the cell the digest is what it was without it.
     crate::storage::register_vec0_extension(&connection)?;
     let mut hasher = sha2::Sha256::new();
     let mut tables = connection.prepare("SELECT name, coalesce(sql, '') FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '\\_litestream\\_%' ESCAPE '\\' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name")?;
-    let tables = tables.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?.collect::<std::result::Result<Vec<_>, _>>()?;
+    let tables = tables
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     for (name, sql) in tables {
         hasher.update(b"\x00table\x00");
         hasher.update(name.as_bytes());
         hasher.update(b"\x00");
         hasher.update(sql.as_bytes());
-        let mut rows = connection.prepare(&format!("SELECT * FROM \"{}\"", name.replace('"', "\"\"")))?;
+        let mut rows =
+            connection.prepare(&format!("SELECT * FROM \"{}\"", name.replace('"', "\"\"")))?;
         let columns = rows.column_count();
         let mut rows = rows.query([])?;
         while let Some(row) = rows.next()? {
@@ -5841,7 +7915,11 @@ fn content_digest(path: &Path) -> Result<String> {
             }
         }
     }
-    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect())
 }
 
 fn read_storage_position(path: &Path) -> Result<StoragePosition> {
@@ -5857,17 +7935,34 @@ fn read_storage_position_through(path: &Path, vfs: Option<&str>) -> Result<Stora
     }
     let connection = match vfs {
         // A fault writes the page into the file.
-        Some(vfs) => rusqlite::Connection::open_with_flags_and_vfs(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE, vfs)?,
-        None => rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+        Some(vfs) => rusqlite::Connection::open_with_flags_and_vfs(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+            vfs,
+        )?,
+        None => {
+            rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?
+        }
     };
-    let ledger: i64 = connection.query_row("SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = '_cf_cell_ledger'", [], |row| row.get(0))?;
+    let ledger: i64 = connection.query_row(
+        "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name = '_cf_cell_ledger'",
+        [],
+        |row| row.get(0),
+    )?;
     if ledger > 0 {
         use rusqlite::OptionalExtension;
         let row: Option<(Option<String>, Option<String>)> = connection
-            .query_row("SELECT version, migration_to FROM _cf_cell_ledger WHERE id = 1", [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row(
+                "SELECT version, migration_to FROM _cf_cell_ledger WHERE id = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
             .optional()?;
         if let Some((Some(version), migration)) = row {
-            return Ok(StoragePosition::At { version, moving: migration.is_some() });
+            return Ok(StoragePosition::At {
+                version,
+                moving: migration.is_some(),
+            });
         }
     }
     // No ledger row: a database with application tables is from before
@@ -5877,19 +7972,34 @@ fn read_storage_position_through(path: &Path, vfs: Option<&str>) -> Result<Stora
         [],
         |row| row.get(0),
     )?;
-    Ok(if tables > 0 { StoragePosition::At { version: "unversioned".into(), moving: false } } else { StoragePosition::Fresh })
+    Ok(if tables > 0 {
+        StoragePosition::At {
+            version: "unversioned".into(),
+            moving: false,
+        }
+    } else {
+        StoragePosition::Fresh
+    })
 }
 
 /// Writes every storage artifact the graph names under `<bundle_dir>/storage/`
 /// (the host's processes see it as `/bundle/storage/<sha256>.js`), each
 /// checked against its address.
-async fn ensure_artifacts(source: &ReleaseSource, bundle_dir: &Path, storage: &Value) -> Result<()> {
+async fn ensure_artifacts(
+    source: &ReleaseSource,
+    bundle_dir: &Path,
+    storage: &Value,
+) -> Result<()> {
     let Some(cells) = storage.as_object() else {
         return Ok(());
     };
     let dir = bundle_dir.join("storage");
     for cell in cells.values() {
-        for entry in cell["versions"].as_object().into_iter().flat_map(|versions| versions.values()) {
+        for entry in cell["versions"]
+            .as_object()
+            .into_iter()
+            .flat_map(|versions| versions.values())
+        {
             let Some(hash) = entry["artifact"].as_str().filter(|hash| !hash.is_empty()) else {
                 continue;
             };
@@ -5897,11 +8007,20 @@ async fn ensure_artifacts(source: &ReleaseSource, bundle_dir: &Path, storage: &V
             if file.exists() {
                 continue;
             }
-            let bytes = source.read(&format!("storage/{hash}.js")).await?.with_context(|| format!("storage artifact {hash} is missing"))?;
+            let bytes = source
+                .read(&format!("storage/{hash}.js"))
+                .await?
+                .with_context(|| format!("storage artifact {hash} is missing"))?;
             {
                 use sha2::Digest;
-                let digest: String = sha2::Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-                anyhow::ensure!(digest == hash, "storage artifact {hash} does not match its address ({digest})");
+                let digest: String = sha2::Sha256::digest(&bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                anyhow::ensure!(
+                    digest == hash,
+                    "storage artifact {hash} does not match its address ({digest})"
+                );
             }
             std::fs::create_dir_all(&dir)?;
             let partial = dir.join(format!("{hash}.partial"));
@@ -5919,7 +8038,10 @@ async fn ensure_artifacts(source: &ReleaseSource, bundle_dir: &Path, storage: &V
 fn real_bun(path: PathBuf) -> Result<PathBuf> {
     use std::io::Read;
     let mut magic = [0u8; 4];
-    let binary = std::fs::File::open(&path).and_then(|mut file| file.read_exact(&mut magic)).is_ok() && magic == *b"\x7fELF";
+    let binary = std::fs::File::open(&path)
+        .and_then(|mut file| file.read_exact(&mut magic))
+        .is_ok()
+        && magic == *b"\x7fELF";
     if binary {
         return Ok(path);
     }
@@ -5927,9 +8049,19 @@ fn real_bun(path: PathBuf) -> Result<PathBuf> {
         .args(["-e", "process.stdout.write(process.execPath)"])
         .output()
         .with_context(|| format!("asking {} where Bun is", path.display()))?;
-    anyhow::ensure!(asked.status.success(), "{} did not say where Bun is: {}", path.display(), String::from_utf8_lossy(&asked.stderr));
+    anyhow::ensure!(
+        asked.status.success(),
+        "{} did not say where Bun is: {}",
+        path.display(),
+        String::from_utf8_lossy(&asked.stderr)
+    );
     let real = PathBuf::from(String::from_utf8(asked.stdout)?.trim());
-    anyhow::ensure!(real.is_file(), "{} names {} as Bun, which is not a file", path.display(), real.display());
+    anyhow::ensure!(
+        real.is_file(),
+        "{} names {} as Bun, which is not a file",
+        path.display(),
+        real.display()
+    );
     Ok(real)
 }
 
@@ -5968,7 +8100,10 @@ fn debug_session(config: &Value) -> Option<DebugSession> {
     let until = chrono::DateTime::parse_from_rfc3339(session["until"].as_str()?).ok()?;
     let left_ms = until.timestamp_millis() - (now_us() / 1000.0) as i64;
     (left_ms > 0).then(|| DebugSession {
-        token_sha256: session["tokenSha256"].as_str().unwrap_or_default().to_string(),
+        token_sha256: session["tokenSha256"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
         left: Duration::from_millis(left_ms as u64),
     })
 }
@@ -5989,12 +8124,22 @@ async fn load_release(base: &HostBase, env: &Env, key: &str, config: &Value) -> 
     // A debugging session's head is the release under its own key
     // (`head_key`): a host of its own, which the cells move to and back from.
     let (id, debug) = match key.strip_suffix(DEBUG_HEAD) {
-        Some(id) => (id, Some(debug_session(config).map_or(Duration::from_secs(60), |session| session.left.max(Duration::from_secs(60))))),
+        Some(id) => (
+            id,
+            Some(
+                debug_session(config).map_or(Duration::from_secs(60), |session| {
+                    session.left.max(Duration::from_secs(60))
+                }),
+            ),
+        ),
         None => (key, None),
     };
     let source = env.source.as_ref().context("no release source")?;
     let record: ReleaseRecordWire = serde_json::from_slice(
-        &source.get(&format!("releases/{id}.json")).await.with_context(|| format!("release {id} has no record"))?,
+        &source
+            .get(&format!("releases/{id}.json"))
+            .await
+            .with_context(|| format!("release {id} has no record"))?,
     )
     .with_context(|| format!("release {id}'s record"))?;
     let bundle = read_bundle(source, "bundle", &record.bundle).await?;
@@ -6006,7 +8151,10 @@ async fn load_release(base: &HostBase, env: &Env, key: &str, config: &Value) -> 
     // retired host's sockets there and fail to bind them.
     static LOADS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let load = LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    let release_dir = env.run.join("releases").join(format!("{}-{load}", &id[..id.len().min(12)]));
+    let release_dir = env
+        .run
+        .join("releases")
+        .join(format!("{}-{load}", &id[..id.len().min(12)]));
     // The bundle and the run directory side by side, not one inside the
     // other: every sandbox binds the bundle as `/bundle`, and the run
     // directory holds the executors' views, which are mounts while they
@@ -6020,23 +8168,36 @@ async fn load_release(base: &HostBase, env: &Env, key: &str, config: &Value) -> 
     std::fs::write(dir.join("bundle.js"), &bundle)?;
     if let Some(app) = &record.app {
         // A Worker's app is its bundle: the same bytes, read once.
-        let bytes = if app.sha256 == record.bundle.sha256 { bundle.clone() } else { read_bundle(source, "app bundle", app).await? };
+        let bytes = if app.sha256 == record.bundle.sha256 {
+            bundle.clone()
+        } else {
+            read_bundle(source, "app bundle", app).await?
+        };
         std::fs::write(dir.join("app.js"), &bytes)?;
     }
     // Its static assets: celld's own resolver over the release source, where
     // the deploy put the index and the bodies. A release whose index does
     // not load does not become a host.
     if let Some(assets) = &record.assets {
-        let bucket = source.root.bucket().context("a release with static assets needs its releases in a bucket")?;
+        let bucket = source
+            .root
+            .bucket()
+            .context("a release with static assets needs its releases in a bucket")?;
         let reference = crate::protocol::AssetManifestRef {
             index: "assets.json".into(),
             sha256: assets.sha256.clone(),
             file_count: assets.file_count,
             total_bytes: assets.total_bytes,
         };
-        let resolver = crate::assets::AssetResolver::load(&bucket, &format!("assets/{}", assets.sha256), &reference, false, None)
-            .await
-            .with_context(|| format!("release {id}'s static assets"))?;
+        let resolver = crate::assets::AssetResolver::load(
+            &bucket,
+            &format!("assets/{}", assets.sha256),
+            &reference,
+            false,
+            None,
+        )
+        .await
+        .with_context(|| format!("release {id}'s static assets"))?;
         env.assets.lock().unwrap().insert(id.to_string(), resolver);
     }
     let host = base.host(&env.prefix, dir.clone(), release_dir.join("run"), debug);
@@ -6099,9 +8260,15 @@ mod release_tests {
         .collect();
         let at = |host: &str| environment_at(&hostnames, host);
         assert_eq!(at("work.example.dev").as_deref(), Some("gitspace$work$"));
-        assert_eq!(at("web--ws1--work-srv.example.dev").as_deref(), Some("gitspace$work$"));
+        assert_eq!(
+            at("web--ws1--work-srv.example.dev").as_deref(),
+            Some("gitspace$work$")
+        );
         // A name an environment holds exactly wins over a wildcard.
-        assert_eq!(at("api--work-srv.example.dev").as_deref(), Some("api$exact$"));
+        assert_eq!(
+            at("api--work-srv.example.dev").as_deref(),
+            Some("api$exact$")
+        );
         // The longest suffix wins; the suffix alone is not under it.
         assert_eq!(at("other.example.dev").as_deref(), Some("catchall$"));
         assert_eq!(at("--work-srv.example.dev").as_deref(), Some("catchall$"));
@@ -6116,10 +8283,22 @@ mod release_tests {
             "v3": { "from": ["v2"] },
             "v4": { "from": ["v3", "v1"], "noRecovery": ["v3"] },
         });
-        let pairs = |path: Option<Vec<(String, String)>>| path.map(|p| p.into_iter().map(|(a, b)| format!("{a}>{b}")).collect::<Vec<_>>());
+        let pairs = |path: Option<Vec<(String, String)>>| {
+            path.map(|p| {
+                p.into_iter()
+                    .map(|(a, b)| format!("{a}>{b}"))
+                    .collect::<Vec<_>>()
+            })
+        };
         assert_eq!(pairs(migration_path(&versions, "v4", "v4")), Some(vec![]));
-        assert_eq!(pairs(migration_path(&versions, "v1", "v4")), Some(vec!["v1>v4".to_string()]));
-        assert_eq!(pairs(migration_path(&versions, "v2", "v4")), Some(vec!["v2>v3".to_string(), "v3>v4".to_string()]));
+        assert_eq!(
+            pairs(migration_path(&versions, "v1", "v4")),
+            Some(vec!["v1>v4".to_string()])
+        );
+        assert_eq!(
+            pairs(migration_path(&versions, "v2", "v4")),
+            Some(vec!["v2>v3".to_string(), "v3>v4".to_string()])
+        );
         assert_eq!(pairs(migration_path(&versions, "v4", "v1")), None);
         assert_eq!(pairs(migration_path(&versions, "nowhere", "v4")), None);
         // A recovery point unless every migration on the way opted out.
@@ -6162,7 +8341,12 @@ mod release_tests {
             .map(|t| {
                 (
                     t["name"].as_str().unwrap(),
-                    t["columns"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect(),
+                    t["columns"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| c.as_str().unwrap())
+                        .collect(),
                     t["rows"].as_array().unwrap().len(),
                 )
             })
@@ -6181,36 +8365,109 @@ mod release_tests {
         let copy = dir.path().join("copy.sqlite");
         let db = rusqlite::Connection::open(&path).unwrap();
         crate::storage::register_vec0_extension(&db).unwrap();
-        db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()]).unwrap();
-        assert_eq!(content_digest(&path).unwrap(), content_digest(&copy).unwrap());
+        db.execute("VACUUM INTO ?1", [copy.to_str().unwrap()])
+            .unwrap();
+        assert_eq!(
+            content_digest(&path).unwrap(),
+            content_digest(&copy).unwrap()
+        );
         db.execute("INSERT INTO docs_vec (rowid, embedding, kind, title) VALUES (4, '[1, 1]', 'x', 'four')", []).unwrap();
-        assert_ne!(content_digest(&path).unwrap(), content_digest(&copy).unwrap());
+        assert_ne!(
+            content_digest(&path).unwrap(),
+            content_digest(&copy).unwrap()
+        );
         // Which tables are a vec0 table's own.
-        for name in ["docs_vec_info", "docs_vec_chunks", "docs_vec_rowids", "docs_vec_auxiliary", "docs_vec_vector_chunks00", "docs_vec_metadatachunks03", "docs_vec_metadatatext15"] {
-            assert!(is_shadow_of(name, "docs_vec", VirtualModule::Vec0), "{name}");
+        for name in [
+            "docs_vec_info",
+            "docs_vec_chunks",
+            "docs_vec_rowids",
+            "docs_vec_auxiliary",
+            "docs_vec_vector_chunks00",
+            "docs_vec_metadatachunks03",
+            "docs_vec_metadatatext15",
+        ] {
+            assert!(
+                is_shadow_of(name, "docs_vec", VirtualModule::Vec0),
+                "{name}"
+            );
         }
-        for name in ["docs_vec", "docs_vec_notes", "docs_vec_vector_chunks1", "docs_vecinfo"] {
-            assert!(!is_shadow_of(name, "docs_vec", VirtualModule::Vec0), "{name}");
+        for name in [
+            "docs_vec",
+            "docs_vec_notes",
+            "docs_vec_vector_chunks1",
+            "docs_vecinfo",
+        ] {
+            assert!(
+                !is_shadow_of(name, "docs_vec", VirtualModule::Vec0),
+                "{name}"
+            );
         }
-        assert_eq!(virtual_module("create  virtual table v using\n  vec0(e float[2])"), Some(VirtualModule::Vec0));
+        assert_eq!(
+            virtual_module("create  virtual table v using\n  vec0(e float[2])"),
+            Some(VirtualModule::Vec0)
+        );
         assert_eq!(virtual_module("CREATE TABLE v (x)"), None);
     }
 
     #[test]
     fn the_environment_state_rolls_forward_through_the_ledger() {
         use sha2::Digest;
-        let hex = |bytes: &[u8]| -> String { sha2::Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect() };
+        let hex = |bytes: &[u8]| -> String {
+            sha2::Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
         // What `cli/ledger.ts` writes: entries that name the hash of the one before.
         let one = br#"{"n":1,"prev":null,"op":"a","state":{"head":"r1","previous":null,"config":{"version":0,"flags":{}}}}"#;
-        let two = format!(r#"{{"n":2,"prev":"{}","op":"b","state":{{"head":"r2","previous":"r1","config":{{"version":1,"flags":{{"x":{{"rollout":5}}}}}}}}}}"#, hex(one));
-        let start = StateWire { seq: 0, hash: None, state: EnvStateWire { head: None, storage: Value::Null, secrets: Value::Null, services: Value::Null, config: Value::Null } };
+        let two = format!(
+            r#"{{"n":2,"prev":"{}","op":"b","state":{{"head":"r2","previous":"r1","config":{{"version":1,"flags":{{"x":{{"rollout":5}}}}}}}}}}"#,
+            hex(one)
+        );
+        let start = StateWire {
+            seq: 0,
+            hash: None,
+            state: EnvStateWire {
+                head: None,
+                storage: Value::Null,
+                secrets: Value::Null,
+                services: Value::Null,
+                config: Value::Null,
+            },
+        };
         let first = start.followed_by(one).unwrap();
-        assert_eq!((first.seq, first.state.head.as_deref(), first.config_version()), (1, Some("r1"), Some(0)));
+        assert_eq!(
+            (
+                first.seq,
+                first.state.head.as_deref(),
+                first.config_version()
+            ),
+            (1, Some("r1"), Some(0))
+        );
         let second = first.followed_by(two.as_bytes()).unwrap();
-        assert_eq!((second.seq, second.state.head.as_deref(), second.config_version()), (2, Some("r2"), Some(1)));
+        assert_eq!(
+            (
+                second.seq,
+                second.state.head.as_deref(),
+                second.config_version()
+            ),
+            (2, Some("r2"), Some(1))
+        );
         // The cached state file has the same shape.
         let cached: StateWire = serde_json::from_str(&format!(r#"{{"seq":2,"hash":"{}","state":{{"head":"r2","previous":"r1","config":{{"version":1}}}}}}"#, hex(two.as_bytes()))).unwrap();
-        assert_eq!(cached, StateWire { state: EnvStateWire { head: Some("r2".into()), storage: Value::Null, secrets: Value::Null, services: Value::Null, config: serde_json::json!({ "version": 1 }) }, ..second.clone() });
+        assert_eq!(
+            cached,
+            StateWire {
+                state: EnvStateWire {
+                    head: Some("r2".into()),
+                    storage: Value::Null,
+                    secrets: Value::Null,
+                    services: Value::Null,
+                    config: serde_json::json!({ "version": 1 })
+                },
+                ..second.clone()
+            }
+        );
         // An entry that is not the next one, or does not name the one before it, is refused.
         assert!(start.followed_by(two.as_bytes()).is_err());
         assert!(first.followed_by(one).is_err());

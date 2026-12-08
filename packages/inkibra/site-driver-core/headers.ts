@@ -57,10 +57,19 @@ function decodeJsonHeader<T>(value: string): T {
   return JSON.parse(json) as T;
 }
 
+/**
+ * The header carries the facts the edge acts on. The page's content for
+ * readers (its agent Markdown and JSON-LD) stays in the body it belongs to.
+ */
 export function serializePagePresentationHeader(
   value: PagePresentationData,
 ): string {
-  return encodeJsonHeader(value);
+  const {
+    markdown: _markdown,
+    structuredData: _structuredData,
+    ...edgeFacts
+  } = value;
+  return encodeJsonHeader(edgeFacts);
 }
 
 export function parsePagePresentationHeader(

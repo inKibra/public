@@ -110,7 +110,7 @@ export class SocketHub {
    */
   async place(
     target: string,
-    options?: { websocket?: boolean; container?: number },
+    options?: { websocket?: boolean; container?: number; node?: string },
   ): Promise<{ path: string }> {
     const beside = this.host.socketDir;
     if (beside === undefined)
@@ -123,6 +123,7 @@ export class SocketHub {
       ...(options?.container === undefined
         ? {}
         : { container: options.container }),
+      ...(options?.node === undefined ? {} : { node: options.node }),
     });
     if (!reply.ok || reply.sid === undefined)
       throw reply.error === undefined
@@ -189,6 +190,7 @@ export class SocketHub {
       allowHalfOpen?: boolean;
       websocket?: boolean;
       container?: number;
+      node?: string;
     },
   ) {
     const target =
@@ -217,6 +219,7 @@ export class SocketHub {
         ...(options?.container === undefined
           ? {}
           : { container: options.container }),
+        ...(options?.node === undefined ? {} : { node: options.node }),
       })
       .then((reply) => {
         if (!reply.ok || reply.sid === undefined) {
@@ -353,7 +356,7 @@ export function installSockets(hub: Connecting): void {
   // (cell/ws-carry.ts).
   const reach = async (
     target: string,
-    use?: { websocket?: boolean; container?: number },
+    use?: { websocket?: boolean; container?: number; node?: string },
   ): Promise<Duplex> => {
     if (direct && hub.place !== undefined)
       try {

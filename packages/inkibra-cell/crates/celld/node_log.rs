@@ -814,7 +814,13 @@ pub struct AppendReq {
 
 impl AppendReq {
     pub fn new(leader: String, epoch: u64, truncate_to: u64, entries: Vec<Entry>) -> Self {
-        Self { leader, epoch, truncate_to, entries, encoded: std::sync::OnceLock::new() }
+        Self {
+            leader,
+            epoch,
+            truncate_to,
+            entries,
+            encoded: std::sync::OnceLock::new(),
+        }
     }
 
     /// The wire body, encoded and hashed on first use. A round's request is
@@ -822,7 +828,8 @@ impl AppendReq {
     /// per hedge re-copied and re-hashed the same bytes several times, on the
     /// serving threads (#1488).
     pub fn prepared(&self) -> &PreparedBody {
-        self.encoded.get_or_init(|| PreparedBody::new(encode_append(self)))
+        self.encoded
+            .get_or_init(|| PreparedBody::new(encode_append(self)))
     }
 }
 
@@ -852,7 +859,10 @@ pub struct PreparedBody {
 impl PreparedBody {
     pub fn new(body: Vec<u8>) -> Self {
         let sha256_hex = crate::peer_auth::body_sha256_hex(&body).into();
-        Self { bytes: body.into(), sha256_hex }
+        Self {
+            bytes: body.into(),
+            sha256_hex,
+        }
     }
 }
 
@@ -2590,7 +2600,9 @@ impl LogTransport for SignedPeerTransport {
             if let Some(deadline) = deadline {
                 builder = builder.timeout(deadline);
             }
-            let request = self.auth.sign_prehashed(builder, "POST", path, &body.sha256_hex, node)?;
+            let request =
+                self.auth
+                    .sign_prehashed(builder, "POST", path, &body.sha256_hex, node)?;
             let response = request.body(body.bytes).send().await?;
             peer_answer(node, response).await
         })
@@ -3618,7 +3630,7 @@ async fn stream_lane(
             LaneEvent::Job(Some(job)) => {
                 let write = &mut conn.as_mut().expect("connected").write;
                 prepare_off_thread(&job.req).await;
-            let frame = job.req.prepared().bytes.to_vec();
+                let frame = job.req.prepared().bytes.to_vec();
                 let started = mono_ms();
                 let written = write_frame(write, &frame).await;
                 let write_ms = mono_ms().saturating_sub(started);
@@ -3929,7 +3941,12 @@ impl FleetShipper {
             })
             .collect();
         let last = first + entries.len() as u64 - 1;
-        let req = Arc::new(AppendReq::new(self.node.clone(), self.epoch, covered_seq, entries));
+        let req = Arc::new(AppendReq::new(
+            self.node.clone(),
+            self.epoch,
+            covered_seq,
+            entries,
+        ));
         let req_bytes = req
             .entries
             .iter()
@@ -7101,7 +7118,13 @@ mod prepared_body_tests {
     use super::*;
 
     fn entry(seq: u64, len: usize) -> Entry {
-        Entry { seq, cell: "counter:a".into(), cell_epoch: 3, txid: seq + 10, bytes: vec![seq as u8; len] }
+        Entry {
+            seq,
+            cell: "counter:a".into(),
+            cell_epoch: 3,
+            txid: seq + 10,
+            bytes: vec![seq as u8; len],
+        }
     }
 
     /// A round's request is encoded and hashed once and shared by every
@@ -7112,11 +7135,21 @@ mod prepared_body_tests {
         let req = AppendReq::new("node-a".into(), 5, 2, vec![entry(3, 100), entry(4, 70_000)]);
         let first = req.prepared();
         let again = req.prepared();
-        assert_eq!(first.bytes.as_ptr(), again.bytes.as_ptr(), "the second use reuses the bytes");
+        assert_eq!(
+            first.bytes.as_ptr(),
+            again.bytes.as_ptr(),
+            "the second use reuses the bytes"
+        );
         assert_eq!(first.bytes.as_ref(), encode_append(&req).as_slice());
-        assert_eq!(&*first.sha256_hex, crate::peer_auth::body_sha256_hex(&first.bytes));
+        assert_eq!(
+            &*first.sha256_hex,
+            crate::peer_auth::body_sha256_hex(&first.bytes)
+        );
         let decoded = decode_append(&first.bytes).unwrap();
-        assert_eq!((decoded.leader.as_str(), decoded.epoch, decoded.truncate_to), ("node-a", 5, 2));
+        assert_eq!(
+            (decoded.leader.as_str(), decoded.epoch, decoded.truncate_to),
+            ("node-a", 5, 2)
+        );
         assert_eq!(decoded.entries.len(), 2);
         assert_eq!(decoded.entries[1].bytes.len(), 70_000);
     }

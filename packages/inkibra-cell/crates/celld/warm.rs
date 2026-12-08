@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use crate::actor::rank_handoff_candidates;
-use crate::ownership_store::BucketOwnership;
 use crate::ltx_repl::LtxRepl;
+use crate::ownership_store::BucketOwnership;
 use crate::peer_auth::{self, PeerAuth};
 
 /// A closed cell as its last owner left it.
@@ -60,7 +60,10 @@ pub fn enabled() -> bool {
 /// shutdown time: the drain that follows is short for the cells that have
 /// a copy, and the rest need what is left.
 pub fn prewarm_budget(shutdown_total_ms: u64) -> Duration {
-    let asked = std::env::var("CELLD_PREWARM_MS").ok().and_then(|value| value.parse().ok()).unwrap_or(10_000u64);
+    let asked = std::env::var("CELLD_PREWARM_MS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(10_000u64);
     Duration::from_millis(asked.min(shutdown_total_ms / 2))
 }
 
@@ -76,7 +79,11 @@ pub fn prewarmed_by(cell: &str) -> Option<String> {
 
 /// Outgoing: the cell was closed at `state`.
 pub fn closed(cell: &str, state: FinalState) {
-    CLOSED.lock().unwrap().get_or_insert_with(HashMap::new).insert(cell.to_string(), state);
+    CLOSED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(cell.to_string(), state);
 }
 
 /// Outgoing: what the handoff of `cell`, released at `epoch`, carries.
@@ -88,7 +95,11 @@ pub fn take_closed(cell: &str, epoch: u64) -> Option<FinalState> {
 
 /// Destination: a handoff of `cell` said it was closed at `state`.
 pub fn expect(cell: &str, state: FinalState) {
-    EXPECTED.lock().unwrap().get_or_insert_with(HashMap::new).insert(cell.to_string(), state);
+    EXPECTED
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(cell.to_string(), state);
 }
 
 /// Destination: what the cell's copy must be to be served.
@@ -99,7 +110,8 @@ pub fn take_expected(cell: &str) -> Option<FinalState> {
 /// A closed database file's checksum: one pass, the XOR of its pages'
 /// CRC64s.
 pub fn database_checksum(path: &Path) -> anyhow::Result<u64> {
-    celld_ltx::replica::database_checksum(path).map_err(|error| anyhow::anyhow!("checksum {}: {error}", path.display()))
+    celld_ltx::replica::database_checksum(path)
+        .map_err(|error| anyhow::anyhow!("checksum {}: {error}", path.display()))
 }
 
 /// Destination: build a copy of `cell` from the bucket (`/peer/prewarm`).
@@ -116,7 +128,12 @@ pub async fn accept(request: &PrewarmRequest) -> anyhow::Result<serde_json::Valu
 /// Outgoing: ask, for every cell this node holds, the peer that would adopt
 /// it to build its copy; returns when all have answered or `budget` is
 /// over. `(asked, built)`.
-pub async fn prewarm_resident(ownership: &BucketOwnership, auth: &Arc<PeerAuth>, source: &str, budget: Duration) -> (usize, usize) {
+pub async fn prewarm_resident(
+    ownership: &BucketOwnership,
+    auth: &Arc<PeerAuth>,
+    source: &str,
+    budget: Duration,
+) -> (usize, usize) {
     let Some(ltx) = LTX.get().filter(|_| enabled() && !budget.is_zero()) else {
         return (0, 0);
     };
@@ -164,5 +181,13 @@ pub async fn prewarm_resident(ownership: &BucketOwnership, auth: &Arc<PeerAuth>,
         }
     };
     let _ = tokio::time::timeout(budget, all).await;
-    (asked, PREWARMED.lock().unwrap().as_ref().map_or(0, HashMap::len).max(built.load(std::sync::atomic::Ordering::Relaxed)))
+    (
+        asked,
+        PREWARMED
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, HashMap::len)
+            .max(built.load(std::sync::atomic::Ordering::Relaxed)),
+    )
 }

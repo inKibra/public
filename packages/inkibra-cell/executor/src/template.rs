@@ -103,25 +103,25 @@ impl Template {
                 let mut lines: Vec<String> = pending.split('\n').map(str::to_string).collect();
                 pending = lines.pop().unwrap_or_default();
                 for line in lines {
-                let Ok(message) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                match message["t"].as_str() {
-                    Some("template-ready") => {
-                        if let Some(tx) = ready_tx.take() {
-                            let _ = tx.send(message);
+                    let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    match message["t"].as_str() {
+                        Some("template-ready") => {
+                            if let Some(tx) = ready_tx.take() {
+                                let _ = tx.send(message);
+                            }
                         }
-                    }
-                    Some("forked") => {
-                        if let (Some(slot), Some(ms)) = (
-                            message["slot"].as_str().and_then(|s| s.parse::<u64>().ok()),
-                            message["ms"].as_f64(),
-                        ) {
-                            reports.lock().unwrap().insert(slot, ms);
+                        Some("forked") => {
+                            if let (Some(slot), Some(ms)) = (
+                                message["slot"].as_str().and_then(|s| s.parse::<u64>().ok()),
+                                message["ms"].as_f64(),
+                            ) {
+                                reports.lock().unwrap().insert(slot, ms);
+                            }
                         }
+                        _ => {}
                     }
-                    _ => {}
-                }
                 }
             }
         });
@@ -179,7 +179,10 @@ impl Template {
                 .and_then(|v| v.trim().parse().ok())
         };
         if parent(pid) != Some(self.zygote) {
-            bail!("peer {pid} is not a child of the template ({})", self.zygote);
+            bail!(
+                "peer {pid} is not a child of the template ({})",
+                self.zygote
+            );
         }
         // SAFETY: pidfd_open takes a pid and flags.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };

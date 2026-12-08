@@ -13,7 +13,9 @@ import { handlePdfRequest } from './handlers/pdf';
 import { handleRouterRequest } from './handlers/router';
 import { handleSiteAssetsRequest } from './handlers/site-assets';
 import { handleSitemapRequest } from './handlers/sitemap';
+import { fetchStaticSiteSitemap } from './handlers/static-site';
 import { handleStaticSiteRequest } from './handlers/static-site';
+import { redirectToCanonicalStaticHost } from './canonical-static-host';
 
 /**
  * Path-convention and route-table dispatch, shared by the deployed default
@@ -56,11 +58,21 @@ export async function handleSiteDriverRequest(
   if (isFeedPath(url.pathname)) {
     return handleFeedRequest(request, env, ctx, config);
   }
+  const route = findRouteForRequest(config, url);
+  if (route?.handler === 'staticSite') {
+    const moved = redirectToCanonicalStaticHost(request, url, config);
+    if (moved) return moved;
+  }
   if (url.pathname === SITEMAP_PATH) {
+    // A static site that publishes its own sitemap knows its pages; the
+    // discovery registry only knows the router's.
+    if (route?.handler === 'staticSite') {
+      const ownSitemap = await fetchStaticSiteSitemap(request, config);
+      if (ownSitemap) return ownSitemap;
+    }
     return handleSitemapRequest(request, env, ctx, config);
   }
 
-  const route = findRouteForRequest(config, url);
   switch (route?.handler) {
     case 'cdn':
       return handleCdnRequest(request, env, ctx, config);

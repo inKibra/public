@@ -15,6 +15,7 @@ import {
   getActiveOutletPaths,
   type MatchedBranch,
   matchAppRoute,
+  matchesWholePath,
 } from './route-matcher';
 import { strategy } from './strategy';
 
@@ -679,5 +680,44 @@ describe('matchAppRoute deferred metadata', () => {
       ['member.tab', '"activity"'],
       ['member.drawer.mode', '"wide"'],
     ]);
+  });
+});
+
+describe('matchesWholePath', () => {
+  const tree = createAppRouteTree({})
+    .page({ component: NoopRef })
+    .outlets((root) => ({
+      main: root.outlet('main').segments((segments) => ({
+        '': segments.leaf('').page({ component: NoopRef }),
+        pricing: segments.leaf('pricing').page({ component: NoopRef }),
+        guides: segments
+          .segment('guides')
+          .page({ component: NoopRef })
+          .outlets((outlets) => ({
+            main: outlets.outlet('main').segments((guides) => ({
+              '': guides.leaf('').page({ component: NoopRef }),
+              ':slug': guides
+                .leaf(':slug', { schema: stringPathSchema })
+                .page({ component: NoopRef }),
+            })),
+          })),
+      })),
+    }));
+  const whole = (path: string) => {
+    const url = new URL(path, 'https://site.example');
+    return matchesWholePath(matchAppRoute(tree, url), url);
+  };
+
+  test('a page that spends the whole path matches', () => {
+    expect(whole('/')).toBe(true);
+    expect(whole('/pricing')).toBe(true);
+    expect(whole('/guides')).toBe(true);
+    expect(whole('/guides/where-to-start')).toBe(true);
+  });
+
+  test('a leaf with path left over is not a page there', () => {
+    expect(whole('/pricing/x')).toBe(false);
+    expect(whole('/guides/where-to-start/x')).toBe(false);
+    expect(whole('/nope')).toBe(false);
   });
 });

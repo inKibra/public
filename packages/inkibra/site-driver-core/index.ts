@@ -1,3 +1,4 @@
+export * from './agent-markdown';
 export * from './artifacts';
 export * from './config';
 export * from './deploy-apply';

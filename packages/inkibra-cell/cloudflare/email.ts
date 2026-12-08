@@ -1,17 +1,25 @@
 // Cloudflare's `send_email` binding as an adapter over a mail provider
-// (spike 11). On Cell, sending mail is application code: a provider's API
-// called with `fetch`, so each send is an output the gate releases once the
-// writes before it are durable. The provider is pluggable (not decided
-// yet); `httpMailProvider` posts the message as JSON to an endpoint (the
-// spikes' recorded mail service). Inbound mail arrives through the
-// provider's webhook at the app process, not through this binding.
+// (spike 11). On Cell, as on Cloudflare, an app's binding holds no
+// credential: the fleet declares its mail providers (its capabilities'
+// `mail`: mail/providers.ts `MailProviderConfig`) and the node sends with
+// them (cloudflare/capabilities), with the credentials it holds. The
+// binding checks a message as Cloudflare does, with its restrictions, then
+// hands it to the node (`nodeMailProvider`). Each send is an output the
+// gate releases once the writes before it are durable. Inbound mail
+// arrives through the provider's webhook at the app process, not through
+// this binding.
 //
-// `bridgeMailProvider` is the provider a fleet has out of the box: the
+// `bridgeMailProvider` is a provider a fleet has out of the box: the
 // Cloudflare bridge (bridge/worker.ts), which sends with Cloudflare's own
 // `send_email` binding, so the sending domain stays where it is set up.
 
 import { SEND_PATH, SIGNATURE_HEADER, sign } from './bridge/signature';
-import { raw, type SendRestrictions, structured } from './mail/message';
+import {
+  EmailSendError,
+  raw,
+  type SendRestrictions,
+  structured,
+} from './mail/message';
 
 /** A message as Cloudflare's structured `send()` takes it (attachments base64 on the wire). */
 export type OutboundMail = Record<string, unknown>;
@@ -131,3 +139,44 @@ export function sendEmailBinding(
 /** Spike 8's name for the HTTP provider's binding. */
 export const sendEmail = (url: string) =>
   sendEmailBinding(httpMailProvider(url));
+
+/** The path the node's mail answers a send at (cloudflare/capabilities). */
+export const NODE_SEND_PATH = '/mail/send';
+
+/**
+ * The fleet's provider named `provider` (its default when absent), through
+ * the node: the message goes to the node, which sends it with the
+ * credentials it holds. A refusal is the provider's (`EmailSendError` with
+ * its `code`).
+ */
+export function nodeMailProvider(
+  fetch: (request: Request) => Promise<Response>,
+  provider?: string,
+): MailProvider {
+  return {
+    async send(message) {
+      const response = await fetch(
+        new Request(`http://mail.node${NODE_SEND_PATH}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...(provider === undefined ? {} : { provider }),
+            message,
+          }),
+        }),
+      );
+      const answer = (await response.json().catch(() => ({}))) as {
+        messageId?: string;
+        code?: string;
+        message?: string;
+      };
+      if (!response.ok || typeof answer.messageId !== 'string')
+        throw answer.code === undefined
+          ? new Error(
+              `send_email: ${answer.message ?? `the node answered ${response.status}`}`,
+            )
+          : EmailSendError(answer.code, answer.message ?? answer.code);
+      return { messageId: answer.messageId };
+    },
+  };
+}

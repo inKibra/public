@@ -28,6 +28,8 @@ export type Use = {
   websocket?: boolean;
   /** A port of the cell's own container (`getTcpPort(port).connect()`): the node dials it. */
   container?: number;
+  /** A service of the node's (`ai`): the node connects to it. */
+  node?: string;
 };
 /** The place for `target` (`host:port`), at once when it is known already. Rejects with why not. */
 export type Endpoint = (target: string, use?: Use) => Local | Promise<Local>;
@@ -35,6 +37,8 @@ export type Endpoint = (target: string, use?: Use) => Local | Promise<Local>;
 const WEBSOCKET = Symbol.for('inkibra-cell.socket.websocket');
 /** On a socket's options: the port of the cell's own container it goes to. */
 const CONTAINER = Symbol.for('inkibra-cell.socket.container');
+/** On a socket's options: the node's service it goes to. */
+const NODE = Symbol.for('inkibra-cell.socket.node');
 
 const direct: Resume = (callback) => callback;
 const ROUTED = Symbol.for('inkibra-cell.native-sockets');
@@ -178,12 +182,14 @@ export function routeSockets(
       const marked = options as {
         [WEBSOCKET]?: boolean;
         [CONTAINER]?: number;
+        [NODE]?: string;
       };
       const use: Use = {
         ...(marked[WEBSOCKET] === true ? { websocket: true } : {}),
         ...(marked[CONTAINER] === undefined
           ? {}
           : { container: marked[CONTAINER] }),
+        ...(marked[NODE] === undefined ? {} : { node: marked[NODE] }),
       };
       place = endpoint(
         net.isIPv6(host) ? `[${host}]:${port}` : `${host}:${port}`,
@@ -269,6 +275,7 @@ export function connectOverSockets() {
       ...(options?.container === undefined
         ? {}
         : { [CONTAINER]: options.container }),
+      ...(options?.node === undefined ? {} : { [NODE]: options.node }),
     };
     if (secure === 'on')
       return socketOver(target, true, ready(tlsConnect(to), 'secureConnect'));

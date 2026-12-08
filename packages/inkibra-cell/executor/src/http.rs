@@ -44,10 +44,15 @@ pub fn restore_declared_length(headers: &mut Vec<(String, String)>) {
         .position(|(name, _)| name.eq_ignore_ascii_case(DECLARED_LENGTH_HEADER))
         .map(|at| headers.remove(at).1);
     headers.retain(|(name, _)| !name.eq_ignore_ascii_case(DECLARED_LENGTH_HEADER));
-    let Some(declared) = declared.filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())) else {
+    let Some(declared) =
+        declared.filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+    else {
         return;
     };
-    if headers.iter().any(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
+    if headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+    {
         return;
     }
     headers.retain(|(name, _)| !name.eq_ignore_ascii_case("transfer-encoding"));
@@ -79,7 +84,8 @@ pub fn rewrite_target(address: &str) -> bool {
         let rest = to.split("://").nth(1).unwrap_or("");
         let authority = rest.split(['/', '?']).next().unwrap_or("");
         let port = if to.starts_with("https://") { 443 } else { 80 };
-        authority == address || (!authority.contains(':') && format!("{authority}:{port}") == address)
+        authority == address
+            || (!authority.contains(':') && format!("{authority}:{port}") == address)
     })
 }
 
@@ -112,7 +118,11 @@ pub async fn send(request: &WireRequest, extra: &[(&str, String)]) -> Result<Wir
 
 /// `send`, to an address already resolved and checked for the request's
 /// host (egress.rs): the connection goes there, whatever the name answers now.
-pub async fn send_to(request: &WireRequest, extra: &[(&str, String)], resolved: Option<std::net::SocketAddr>) -> Result<WireResponse> {
+pub async fn send_to(
+    request: &WireRequest,
+    extra: &[(&str, String)],
+    resolved: Option<std::net::SocketAddr>,
+) -> Result<WireResponse> {
     let (status, headers, body) = open_to(request, extra, resolved).await?;
     let body = body.collect().await?.to_bytes();
     Ok(WireResponse {
@@ -123,7 +133,10 @@ pub async fn send_to(request: &WireRequest, extra: &[(&str, String)], resolved: 
 }
 
 /// `send`, its response's body left to read as it arrives.
-pub async fn open(request: &WireRequest, extra: &[(&str, String)]) -> Result<(u16, Vec<(String, String)>, hyper::body::Incoming)> {
+pub async fn open(
+    request: &WireRequest,
+    extra: &[(&str, String)],
+) -> Result<(u16, Vec<(String, String)>, hyper::body::Incoming)> {
     open_to(request, extra, None).await
 }
 
@@ -165,7 +178,9 @@ async fn open_to(
         // as their own processes do for the TLS they make themselves.
         if let Ok(file) = std::env::var("INKIBRA_CELL_CA_FILE") {
             use rustls::pki_types::pem::PemObject;
-            for certificate in rustls::pki_types::CertificateDer::pem_file_iter(&file).with_context(|| format!("INKIBRA_CELL_CA_FILE {file}"))? {
+            for certificate in rustls::pki_types::CertificateDer::pem_file_iter(&file)
+                .with_context(|| format!("INKIBRA_CELL_CA_FILE {file}"))?
+            {
                 roots.add(certificate.with_context(|| format!("INKIBRA_CELL_CA_FILE {file}"))?)?;
             }
         }
@@ -194,7 +209,13 @@ async fn open_to(
         .uri(path)
         // (A `host` among `extra` is the one sent: a request to an address
         // on behalf of another name, as to a container's port.)
-        .header("host", extra.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map_or(authority, |(_, value)| value.as_str()));
+        .header(
+            "host",
+            extra
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("host"))
+                .map_or(authority, |(_, value)| value.as_str()),
+        );
     for (name, value) in &request.headers {
         let lower = name.to_ascii_lowercase();
         if matches!(
@@ -227,21 +248,33 @@ mod declared_length_tests {
     use super::*;
 
     fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+        list.iter()
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .collect()
     }
 
     #[test]
     fn a_streamed_response_answers_with_its_declared_length() {
         // Bun sent it chunked: the declared length frames it instead.
-        let mut headers = pairs(&[("etag", "\"x\""), ("x-cell-declared-length", "4096"), ("transfer-encoding", "chunked")]);
+        let mut headers = pairs(&[
+            ("etag", "\"x\""),
+            ("x-cell-declared-length", "4096"),
+            ("transfer-encoding", "chunked"),
+        ]);
         restore_declared_length(&mut headers);
-        assert_eq!(headers, pairs(&[("etag", "\"x\""), ("content-length", "4096")]));
+        assert_eq!(
+            headers,
+            pairs(&[("etag", "\"x\""), ("content-length", "4096")])
+        );
         // A body Bun measured keeps Bun's length.
         let mut measured = pairs(&[("Content-Length", "11"), ("X-Cell-Declared-Length", "12")]);
         restore_declared_length(&mut measured);
         assert_eq!(measured, pairs(&[("Content-Length", "11")]));
         // A declared length that is no length is dropped.
-        let mut bad = pairs(&[("x-cell-declared-length", "NaN"), ("transfer-encoding", "chunked")]);
+        let mut bad = pairs(&[
+            ("x-cell-declared-length", "NaN"),
+            ("transfer-encoding", "chunked"),
+        ]);
         restore_declared_length(&mut bad);
         assert_eq!(bad, pairs(&[("transfer-encoding", "chunked")]));
     }

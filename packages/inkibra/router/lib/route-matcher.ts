@@ -276,6 +276,35 @@ export function matchAppRoute<TTree extends MatchableAppRouteNode>(
   } as MatchResult<TTree>;
 }
 
+/**
+ * Whether a match reaches a page that spends the whole path. A leaf matches
+ * its segment and ignores the rest, so parallel outlets can match a prefix
+ * (`/boards` beside `/boards/abc`); a server deciding whether a URL names a
+ * page asks this instead: `/pricing/x` matches `/pricing`, but no page spends
+ * `x`, so it is not found.
+ */
+export function matchesWholePath(
+  result: Pick<MatchResult, 'outlets'>,
+  url: URL,
+  basePath?: string,
+): boolean {
+  const depth = splitPath(stripBase(url.pathname, basePath)).length;
+  // A branch's pattern is relative to its outlet: count as it nests.
+  const reaches = (branch: MatchedBranch, spent: number): boolean => {
+    if (branch.kind === 'deferred') {
+      return branch.childMatch !== null && reaches(branch.childMatch, spent);
+    }
+    const reached = spent + splitPath(branch.pattern).length;
+    if (branch.kind === 'segment') {
+      return outletBranches(branch.outlets).some((child) =>
+        reaches(child, reached),
+      );
+    }
+    return reached === depth;
+  };
+  return outletBranches(result.outlets).some((branch) => reaches(branch, 0));
+}
+
 function stripBase(pathname: string, basePath?: string): string {
   if (!basePath) return pathname;
   if (!pathname.startsWith(basePath)) return pathname;

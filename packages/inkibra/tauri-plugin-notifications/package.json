@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/tauri-plugin-notifications",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "author": "You",
   "description": "Push notifications and their permissions for Tauri iOS apps",
   "license": "MIT",

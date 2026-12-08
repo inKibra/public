@@ -68,6 +68,7 @@ pub mod env_vars;
 pub mod fault {
     include!(env!("CELLD_INTERNAL_SQLITE_FAULT"));
 }
+pub mod cron_policy_run;
 pub(crate) mod facet_streams;
 pub mod fleet;
 pub mod generation;
@@ -84,20 +85,19 @@ pub mod ltx_replication;
 pub mod machine;
 pub mod memory;
 pub mod memory_split;
-pub mod object_ops;
 pub mod node_log;
+pub mod object_ops;
 pub(crate) mod operator_cell;
 #[doc(hidden)]
 pub mod otlp;
-pub mod page_service;
 pub mod ownership_store;
+pub mod page_service;
 pub mod peer_auth;
 pub mod peer_probe;
 pub mod pool;
 pub mod protocol;
 pub(crate) mod queue_batching;
 pub mod queue_cli;
-pub mod cron_policy_run;
 pub mod queue_policy;
 pub mod r2_cli;
 pub(crate) mod r2_store;
@@ -107,9 +107,9 @@ pub mod startup;
 pub mod storage;
 pub mod telemetry;
 pub mod wake;
-pub mod warm;
 pub mod wake_entry;
 pub mod wake_format;
+pub mod warm;
 pub mod ws_client;
 pub mod ws_registry;
 

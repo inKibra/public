@@ -108,12 +108,14 @@ impl Policy {
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
             .map(|bytes| bytes / 1_048_576);
-        let machine = std::fs::read_to_string("/proc/meminfo").ok().and_then(|text| {
-            text.lines()
-                .find_map(|line| line.strip_prefix("MemTotal:"))
-                .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
-                .map(|kib| kib / 1024)
-        });
+        let machine = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find_map(|line| line.strip_prefix("MemTotal:"))
+                    .and_then(|v| v.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+                    .map(|kib| kib / 1024)
+            });
         match (cgroup, machine) {
             (Some(c), Some(m)) => Some(c.min(m)),
             (c, m) => c.or(m),
@@ -171,7 +173,12 @@ pub enum MemoryStep {
     /// A collection was asked for to see whether the heap is really past the soft size.
     Checking { probed: Vec<String> },
     /// `cell` was dropped while the heap stood at `before_mib`; a collection was asked for.
-    Probing { cell: String, before_mib: f64, probed: Vec<String>, since: Instant },
+    Probing {
+        cell: String,
+        before_mib: f64,
+        probed: Vec<String>,
+        since: Instant,
+    },
 }
 
 /// What the host knows of one process.
@@ -219,7 +226,10 @@ impl ProcMeter {
                 cell["cpuMs"].as_f64().unwrap_or(0.0),
                 cell["allocated"].as_u64().unwrap_or(0),
             ));
-            while rows.front().is_some_and(|(at, _, _)| now.duration_since(*at) > KEEP) {
+            while rows
+                .front()
+                .is_some_and(|(at, _, _)| now.duration_since(*at) > KEEP)
+            {
                 rows.pop_front();
             }
         }
@@ -242,8 +252,14 @@ impl ProcMeter {
                 .rsplit_once(')')
                 .map(|(_, rest)| rest.split_whitespace().collect())
                 .unwrap_or_default();
-            let ticks = fields.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0)
-                + fields.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let ticks = fields
+                .get(11)
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0)
+                + fields
+                    .get(12)
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .unwrap_or(0);
             let now = Instant::now();
             if let Some((before, at)) = self.last_ticks {
                 let secs = now.duration_since(at).as_secs_f64();
@@ -303,7 +319,13 @@ impl ProcMeter {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|c| Some((c["slot"].as_u64()?, c["objects"].as_u64()?, c["bytes"].as_u64().unwrap_or(0))))
+                .filter_map(|c| {
+                    Some((
+                        c["slot"].as_u64()?,
+                        c["objects"].as_u64()?,
+                        c["bytes"].as_u64().unwrap_or(0),
+                    ))
+                })
                 .collect(),
         );
     }
@@ -321,7 +343,11 @@ mod node_memory_tests {
     #[test]
     fn memory_sizes_fit_a_small_node_and_keep_the_defaults_on_a_large_one() {
         let small = Policy::for_node_memory(3_930);
-        assert!(small.proc_rss_hard_mib < 3_930 / 2 + 1, "hard {}", small.proc_rss_hard_mib);
+        assert!(
+            small.proc_rss_hard_mib < 3_930 / 2 + 1,
+            "hard {}",
+            small.proc_rss_hard_mib
+        );
         assert_eq!(small.proc_heap_soft_mib, 982);
         assert_eq!(small.proc_max_rss_mib, 1_473);
         assert!(small.proc_heap_soft_mib < small.proc_rss_hard_mib);

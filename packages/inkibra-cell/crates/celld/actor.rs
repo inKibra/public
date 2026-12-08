@@ -1808,7 +1808,11 @@ impl AppHandle {
     pub async fn evict(&self, cell: CellId) -> Result<EvictSuccess, EvictError> {
         let (reply, receive) = oneshot::channel();
         self.tx
-            .send(Message::Evict { cell, reply, forced: false })
+            .send(Message::Evict {
+                cell,
+                reply,
+                forced: false,
+            })
             .map_err(|_| EvictError::Failed(EvictFailure::ActorUnavailable))?;
         receive
             .await
@@ -1821,7 +1825,11 @@ impl AppHandle {
     pub async fn stop_cell(&self, cell: CellId) -> Result<EvictSuccess, EvictError> {
         let (reply, receive) = oneshot::channel();
         self.tx
-            .send(Message::Evict { cell, reply, forced: true })
+            .send(Message::Evict {
+                cell,
+                reply,
+                forced: true,
+            })
             .map_err(|_| EvictError::Failed(EvictFailure::ActorUnavailable))?;
         receive
             .await
@@ -2849,7 +2857,9 @@ impl Actor {
                 // fail, ten times a second. The due scans' hints fire it
                 // once the cell may run again.
                 if let Timer::CellAlarm { cell, .. } = &timer {
-                    if crate::bun_engine::engine().is_some_and(|engine| engine.refusal(cell).is_err()) {
+                    if crate::bun_engine::engine()
+                        .is_some_and(|engine| engine.refusal(cell).is_err())
+                    {
                         return;
                     }
                 }
@@ -3161,7 +3171,9 @@ impl Actor {
             // environment is not run here, or its storage is behind) stays
             // where it is. The scans keep finding it, so it fires once the
             // cell may run again.
-            Message::WakeHint { cell, .. } if crate::bun_engine::engine().is_some_and(|engine| engine.refusal(&cell).is_err()) => {}
+            Message::WakeHint { cell, .. }
+                if crate::bun_engine::engine()
+                    .is_some_and(|engine| engine.refusal(&cell).is_err()) => {}
             Message::WakeHint {
                 cell,
                 entry_ms,
@@ -3180,7 +3192,11 @@ impl Actor {
             Message::Evict { reply, .. } if self.preserving => {
                 let _ = reply.send(Err(EvictError::Refused(EvictRefusal::NodeUnavailable)));
             }
-            Message::Evict { cell, reply, forced } => {
+            Message::Evict {
+                cell,
+                reply,
+                forced,
+            } => {
                 let request = crate::asyncrt::next_core_request();
                 self.pending_evictions.insert(request, reply);
                 self.drive(
@@ -4103,7 +4119,11 @@ impl Actor {
                 output,
                 result,
             } => {
-                let held = HeldOutputKey { request, channel, output };
+                let held = HeldOutputKey {
+                    request,
+                    channel,
+                    output,
+                };
                 match channel {
                     Channel::WsHibernatable if self.ws_gated.contains_key(&held) => {
                         self.ws_release(held, result.is_ok())

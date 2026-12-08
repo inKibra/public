@@ -34,15 +34,28 @@ pub type Lease = Box<dyn std::any::Any + Send + Sync>;
 /// the request holds, or the status and message to answer (an unknown,
 /// stopped or deleted environment).
 pub type Resolve = Arc<
-    dyn Fn(String) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(PathBuf, Lease), (u16, String)>> + Send>> + Send + Sync,
+    dyn Fn(
+            String,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<(PathBuf, Lease), (u16, String)>> + Send>,
+        > + Send
+        + Sync,
 >;
 
 /// What the node answers itself, before the app: `(host, method, path and
 /// query, headers)` gives a whole response (a static asset), or `None` for
 /// a request that goes on to the app.
 pub type Intercept = Arc<
-    dyn Fn(String, String, String, Vec<(String, String)>) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<(u16, Vec<(String, String)>, Body)>> + Send>>
-        + Send
+    dyn Fn(
+            String,
+            String,
+            String,
+            Vec<(String, String)>,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Option<(u16, Vec<(String, String)>, Body)>> + Send,
+            >,
+        > + Send
         + Sync,
 >;
 
@@ -53,18 +66,57 @@ pub type Intercept = Arc<
 pub enum DebugRoute {
     Answer(u16, Vec<(String, String)>, Body),
     Socket(PathBuf),
-    Peer { addr: String, path: String, headers: Vec<(String, String)> },
+    Peer {
+        addr: String,
+        path: String,
+        headers: Vec<(String, String)>,
+    },
 }
 
 /// A debugger's requests: `(method, path and query, headers)`.
 pub type Debugger = Arc<
-    dyn Fn(String, String, Vec<(String, String)>) -> std::pin::Pin<Box<dyn std::future::Future<Output = DebugRoute> + Send>>
+    dyn Fn(
+            String,
+            String,
+            Vec<(String, String)>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = DebugRoute> + Send>>
         + Send
         + Sync,
 >;
 
 /// The paths a debugger's requests take, on any hostname the node serves.
 pub const DEBUG_PATH: &str = "/_cell/debug/";
+
+/// What the proxy tells the app process of a request the internet made over
+/// TLS: `https`. The app process's server sees the node's plain HTTP, so its
+/// request names `http:`; a Worker on Workers sees the URL its visitor asked
+/// for, and checks an origin against it (a tenant's own, an OAuth issuer).
+pub const SCHEME_HEADER: &str = "x-cell-scheme";
+
+/// Where the proxy learns the scheme a request was made with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Scheme {
+    /// The proxy's own: plain HTTP. `X-Forwarded-Proto` is the client's to
+    /// write when nothing in front replaces it, so it is not read.
+    #[default]
+    Http,
+    /// The proxy in front of the node (a Cloudflare Tunnel) sets
+    /// `X-Forwarded-Proto` on every request, replacing a client's own.
+    ForwardedProto,
+}
+
+/// Whether the proxy in front says the request came over TLS: the last value
+/// of the last `X-Forwarded-Proto` line (a proxy that appends, appends after a
+/// client's value), when it is `https`. Anything else is the node's own HTTP.
+fn forwarded_https(headers: &hyper::HeaderMap) -> bool {
+    headers
+        .get_all("x-forwarded-proto")
+        .into_iter()
+        .next_back()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next_back())
+        .is_some_and(|value| value.trim().eq_ignore_ascii_case("https"))
+}
 
 #[derive(Clone)]
 enum Upstream {
@@ -83,27 +135,38 @@ pub struct Proxy {
 
 impl Proxy {
     pub async fn start(app_socket: &Path) -> Result<Self> {
-        Self::start_on("127.0.0.1:0", app_socket).await
+        Self::start_on("127.0.0.1:0", app_socket, Scheme::Http).await
     }
 
     /// The proxy on a given address (spike 8: the node's public app port).
-    pub async fn start_on(address: &str, app_socket: &Path) -> Result<Self> {
-        Self::serve(address, Upstream::Socket(app_socket.to_path_buf())).await
+    pub async fn start_on(address: &str, app_socket: &Path, scheme: Scheme) -> Result<Self> {
+        Self::serve(address, Upstream::Socket(app_socket.to_path_buf()), scheme).await
     }
 
     /// The proxy for a node that hosts several environments: each request
     /// goes to the app process `resolve` gives for its `Host`.
     pub async fn start_routed(address: &str, resolve: Resolve) -> Result<Self> {
-        Self::serve(address, Upstream::Routed(resolve, None, None)).await
+        Self::serve(address, Upstream::Routed(resolve, None, None), Scheme::Http).await
     }
 
-    /// `start_routed`, with what the node answers before the app, and
-    /// where a debugger's requests go.
-    pub async fn start_routed_with(address: &str, resolve: Resolve, intercept: Intercept, debugger: Option<Debugger>) -> Result<Self> {
-        Self::serve(address, Upstream::Routed(resolve, Some(intercept), debugger)).await
+    /// `start_routed`, with what the node answers before the app, where a
+    /// debugger's requests go, and where a request's scheme comes from.
+    pub async fn start_routed_with(
+        address: &str,
+        resolve: Resolve,
+        intercept: Intercept,
+        debugger: Option<Debugger>,
+        scheme: Scheme,
+    ) -> Result<Self> {
+        Self::serve(
+            address,
+            Upstream::Routed(resolve, Some(intercept), debugger),
+            scheme,
+        )
+        .await
     }
 
-    async fn serve(address: &str, app: Upstream) -> Result<Self> {
+    async fn serve(address: &str, app: Upstream, scheme: Scheme) -> Result<Self> {
         let listener = TcpListener::bind(address).await?;
         let url = format!("http://{}", listener.local_addr()?);
         let (stop, mut stopped) = watch::channel(false);
@@ -122,7 +185,7 @@ impl Proxy {
                         let mut stopped = stopped.clone();
                         counter.fetch_add(1, Ordering::SeqCst);
                         tokio::spawn(async move {
-                            let service = service_fn(move |req| route(req, app.clone(), upgrades.clone()));
+                            let service = service_fn(move |req| route(req, app.clone(), upgrades.clone(), scheme));
                             let conn = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(TokioIo::new(stream), service)
                                 .with_upgrades();
@@ -182,27 +245,59 @@ fn text(status: StatusCode, message: String) -> Response<Body> {
     response
 }
 
-async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>) -> Result<Response<Body>, hyper::Error> {
+async fn route(
+    req: Request<Incoming>,
+    app: Upstream,
+    upgrades: Arc<AtomicUsize>,
+    scheme: Scheme,
+) -> Result<Response<Body>, hyper::Error> {
     match app {
-        Upstream::Socket(socket) => forward(req, socket, upgrades, Box::new(())).await,
+        Upstream::Socket(socket) => forward(req, socket, upgrades, Box::new(()), scheme).await,
         Upstream::Routed(resolve, intercept, debugger) => {
             if let Some(debugger) = debugger.filter(|_| req.uri().path().starts_with(DEBUG_PATH)) {
-                let target = req.uri().path_and_query().map_or_else(|| req.uri().path().to_string(), |target| target.as_str().to_string());
-                let headers = req.headers().iter().filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))).collect();
+                let target = req.uri().path_and_query().map_or_else(
+                    || req.uri().path().to_string(),
+                    |target| target.as_str().to_string(),
+                );
+                let headers = req
+                    .headers()
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
+                    })
+                    .collect();
                 return match debugger(req.method().as_str().to_string(), target, headers).await {
                     DebugRoute::Answer(status, headers, body) => {
                         let mut response = Response::new(body);
-                        *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
+                        *response.status_mut() =
+                            StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
                         for (name, value) in headers {
-                            if let (Ok(name), Ok(value)) = (hyper::header::HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value)) {
+                            if let (Ok(name), Ok(value)) = (
+                                hyper::header::HeaderName::from_bytes(name.as_bytes()),
+                                HeaderValue::from_str(&value),
+                            ) {
                                 response.headers_mut().append(name, value);
                             }
                         }
                         Ok(response)
                     }
                     DebugRoute::Socket(socket) => forward_inspector(req, socket).await,
-                    DebugRoute::Peer { addr, path, headers } => match tokio::net::TcpStream::connect(&addr).await {
-                        Ok(stream) => forward_on(req, stream, upgrades, Box::new(()), Some(Rewrite { path, headers })).await,
+                    DebugRoute::Peer {
+                        addr,
+                        path,
+                        headers,
+                    } => match tokio::net::TcpStream::connect(&addr).await {
+                        Ok(stream) => {
+                            forward_on(
+                                req,
+                                stream,
+                                upgrades,
+                                Box::new(()),
+                                Some(Rewrite { path, headers }),
+                                false,
+                            )
+                            .await
+                        }
                         Err(error) => Ok(text(StatusCode::BAD_GATEWAY, format!("{addr}: {error}"))),
                     },
                 };
@@ -212,17 +307,50 @@ async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>
                 .headers()
                 .get(hyper::header::HOST)
                 .and_then(|value| value.to_str().ok())
-                .map(|value| value.rsplit_once(':').map_or(value, |(name, port)| if port.bytes().all(|b| b.is_ascii_digit()) { name } else { value }).to_ascii_lowercase())
+                .map(|value| {
+                    value
+                        .rsplit_once(':')
+                        .map_or(value, |(name, port)| {
+                            if port.bytes().all(|b| b.is_ascii_digit()) {
+                                name
+                            } else {
+                                value
+                            }
+                        })
+                        .to_ascii_lowercase()
+                })
                 .unwrap_or_default();
             // A read the node answers itself (a static asset); an upgrade is the app's.
-            if let Some(intercept) = intercept.filter(|_| matches!(*req.method(), hyper::Method::GET | hyper::Method::HEAD) && !req.headers().contains_key(UPGRADE)) {
-                let target = req.uri().path_and_query().map_or_else(|| req.uri().path().to_string(), |target| target.as_str().to_string());
-                let headers = req.headers().iter().filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))).collect();
-                if let Some((status, headers, body)) = intercept(host.clone(), req.method().as_str().to_string(), target, headers).await {
+            if let Some(intercept) = intercept.filter(|_| {
+                matches!(*req.method(), hyper::Method::GET | hyper::Method::HEAD)
+                    && !req.headers().contains_key(UPGRADE)
+            }) {
+                let target = req.uri().path_and_query().map_or_else(
+                    || req.uri().path().to_string(),
+                    |target| target.as_str().to_string(),
+                );
+                let headers = req
+                    .headers()
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
+                    })
+                    .collect();
+                if let Some((status, headers, body)) = intercept(
+                    host.clone(),
+                    req.method().as_str().to_string(),
+                    target,
+                    headers,
+                )
+                .await
+                {
                     let mut response = Response::new(body);
                     *response.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::OK);
                     for (name, value) in headers {
-                        if let (Ok(name), Ok(value)) = (hyper::header::HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value)) {
+                        if let (Ok(name), Ok(value)) = (
+                            hyper::header::HeaderName::from_bytes(name.as_bytes()),
+                            HeaderValue::from_str(&value),
+                        ) {
                             response.headers_mut().append(name, value);
                         }
                     }
@@ -230,13 +358,15 @@ async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>
                 }
             }
             match resolve(host).await {
-                Ok((socket, lease)) => forward(req, socket, upgrades, lease).await,
+                Ok((socket, lease)) => forward(req, socket, upgrades, lease, scheme).await,
                 Err((status, message)) => {
                     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
                     let mut response = text(status, message);
                     if status == StatusCode::NOT_FOUND {
                         // A new environment reaches every node within one poll.
-                        response.headers_mut().insert(hyper::header::RETRY_AFTER, HeaderValue::from_static("30"));
+                        response
+                            .headers_mut()
+                            .insert(hyper::header::RETRY_AFTER, HeaderValue::from_static("30"));
                     }
                     Ok(response)
                 }
@@ -246,12 +376,21 @@ async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>
 }
 
 /// What only the node may tell an app process: who is calling (a
-/// deployment of the fleet, verified by its signature). A client's own copy
-/// of these is dropped, so a public request cannot name itself a caller.
-const PLATFORM_HEADERS: &[&str] = &[crate::service::CALLER_HEADER, crate::service::FROM_HEADER, crate::service::SIGNATURE_HEADER, crate::service::URL_HEADER];
+/// deployment of the fleet, verified by its signature), and the scheme the
+/// request was made with. A client's own copy of these is dropped, so a
+/// public request cannot name itself a caller, or its scheme.
+const PLATFORM_HEADERS: &[&str] = &[
+    crate::service::CALLER_HEADER,
+    crate::service::FROM_HEADER,
+    crate::service::SIGNATURE_HEADER,
+    crate::service::URL_HEADER,
+    SCHEME_HEADER,
+];
 
 fn is_platform_header(name: &str) -> bool {
-    PLATFORM_HEADERS.iter().any(|header| name.eq_ignore_ascii_case(header))
+    PLATFORM_HEADERS
+        .iter()
+        .any(|header| name.eq_ignore_ascii_case(header))
 }
 
 async fn forward(
@@ -259,6 +398,7 @@ async fn forward(
     app: PathBuf,
     upgrades: Arc<AtomicUsize>,
     lease: Lease,
+    scheme: Scheme,
 ) -> Result<Response<Body>, hyper::Error> {
     let stream = match UnixStream::connect(&app).await {
         Ok(stream) => stream,
@@ -269,7 +409,8 @@ async fn forward(
             ))
         }
     };
-    forward_on(req, stream, upgrades, lease, None).await
+    let https = scheme == Scheme::ForwardedProto && forwarded_https(req.headers());
+    forward_on(req, stream, upgrades, lease, None, https).await
 }
 
 /// A request forwarded somewhere other than as it came: another path, and
@@ -282,10 +423,29 @@ struct Rewrite {
 
 /// A debugger's WebSocket to a process's inspector (`ws+unix://`, which
 /// answers at `/`), without the credentials it came with.
-pub async fn forward_inspector(req: Request<Incoming>, socket: PathBuf) -> Result<Response<Body>, hyper::Error> {
+pub async fn forward_inspector(
+    req: Request<Incoming>,
+    socket: PathBuf,
+) -> Result<Response<Body>, hyper::Error> {
     match UnixStream::connect(&socket).await {
-        Ok(stream) => forward_on(req, stream, Arc::new(AtomicUsize::new(0)), Box::new(()), Some(Rewrite { path: "/".into(), headers: Vec::new() })).await,
-        Err(error) => Ok(text(StatusCode::BAD_GATEWAY, format!("the inspector is not listening: {error}"))),
+        Ok(stream) => {
+            forward_on(
+                req,
+                stream,
+                Arc::new(AtomicUsize::new(0)),
+                Box::new(()),
+                Some(Rewrite {
+                    path: "/".into(),
+                    headers: Vec::new(),
+                }),
+                false,
+            )
+            .await
+        }
+        Err(error) => Ok(text(
+            StatusCode::BAD_GATEWAY,
+            format!("the inspector is not listening: {error}"),
+        )),
     }
 }
 
@@ -295,6 +455,8 @@ async fn forward_on<S>(
     upgrades: Arc<AtomicUsize>,
     lease: Lease,
     rewrite: Option<Rewrite>,
+    // The request came to the node's proxy over TLS (`SCHEME_HEADER`).
+    https: bool,
 ) -> Result<Response<Body>, hyper::Error>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -320,12 +482,17 @@ where
             None => upstream.uri(req.uri().clone()),
         };
         for (name, value) in req.headers() {
-            if !is_platform_header(name.as_str()) && !(rewrite.is_some() && name == hyper::header::AUTHORIZATION) {
+            if !is_platform_header(name.as_str())
+                && !(rewrite.is_some() && name == hyper::header::AUTHORIZATION)
+            {
                 upstream = upstream.header(name, value);
             }
         }
         for (name, value) in rewrite.iter().flat_map(|rewrite| rewrite.headers.iter()) {
             upstream = upstream.header(name.as_str(), value.as_str());
+        }
+        if https {
+            upstream = upstream.header(SCHEME_HEADER, "https");
         }
         let upstream = upstream.body(empty()).expect("valid request");
         let mut response = sender.send_request(upstream).await?;
@@ -353,21 +520,41 @@ where
         "x-forwarded-by",
         HeaderValue::from_static("inkibra-cell-host"),
     );
-    let upstream = Request::from_parts(parts, body.map_err(|error| -> BoxError { error.into() }).boxed_unsync());
+    if https {
+        parts
+            .headers
+            .insert(SCHEME_HEADER, HeaderValue::from_static("https"));
+    }
+    let upstream = Request::from_parts(
+        parts,
+        body.map_err(|error| -> BoxError { error.into() })
+            .boxed_unsync(),
+    );
     let mut response = sender.send_request(upstream).await?;
     // The length a Worker's streamed response declared (Bun sent it chunked).
     let mut listed: Vec<(String, String)> = response
         .headers()
         .iter()
-        .filter_map(|(name, value)| Some((name.as_str().to_string(), value.to_str().ok()?.to_string())))
+        .filter_map(|(name, value)| {
+            Some((name.as_str().to_string(), value.to_str().ok()?.to_string()))
+        })
         .collect();
-    if listed.iter().any(|(name, _)| name.eq_ignore_ascii_case(crate::http::DECLARED_LENGTH_HEADER)) {
+    if listed
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(crate::http::DECLARED_LENGTH_HEADER))
+    {
         crate::http::restore_declared_length(&mut listed);
         let headers = response.headers_mut();
         headers.remove(crate::http::DECLARED_LENGTH_HEADER);
         headers.remove(hyper::header::TRANSFER_ENCODING);
-        for (name, value) in listed.into_iter().filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
-            if let (Ok(name), Ok(value)) = (hyper::header::HeaderName::from_bytes(name.as_bytes()), HeaderValue::from_str(&value)) {
+        for (name, value) in listed
+            .into_iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+        {
+            if let (Ok(name), Ok(value)) = (
+                hyper::header::HeaderName::from_bytes(name.as_bytes()),
+                HeaderValue::from_str(&value),
+            ) {
                 headers.insert(name, value);
             }
         }
@@ -383,4 +570,47 @@ where
         .map_err(|error| -> BoxError { error.into() })
         .boxed_unsync()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(lines: &[&str]) -> hyper::HeaderMap {
+        let mut map = hyper::HeaderMap::new();
+        for line in lines {
+            map.append("x-forwarded-proto", HeaderValue::from_str(line).unwrap());
+        }
+        map
+    }
+
+    #[test]
+    fn the_proxy_in_front_names_https() {
+        assert!(forwarded_https(&headers(&["https"])));
+        assert!(forwarded_https(&headers(&["HTTPS"])));
+        assert!(forwarded_https(&headers(&[" https "])));
+    }
+
+    #[test]
+    fn anything_else_is_the_nodes_own_http() {
+        assert!(!forwarded_https(&headers(&[])));
+        assert!(!forwarded_https(&headers(&["http"])));
+        assert!(!forwarded_https(&headers(&[""])));
+        assert!(!forwarded_https(&headers(&["javascript"])));
+        assert!(!forwarded_https(&headers(&["https://evil.example"])));
+    }
+
+    #[test]
+    fn the_last_value_is_the_proxys() {
+        // A proxy that appends, appends after what the client sent.
+        assert!(forwarded_https(&headers(&["http, https"])));
+        assert!(!forwarded_https(&headers(&["https, http"])));
+        assert!(forwarded_https(&headers(&["http", "https"])));
+        assert!(!forwarded_https(&headers(&["https", "http"])));
+    }
+
+    #[test]
+    fn a_client_cannot_name_its_scheme() {
+        assert!(is_platform_header("X-Cell-Scheme"));
+    }
 }

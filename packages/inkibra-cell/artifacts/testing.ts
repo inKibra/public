@@ -376,6 +376,8 @@ export function localArtifacts(
     port: 0,
     hostname: '127.0.0.1',
     idleTimeout: 0,
+    // As a Worker's server on a node (cloudflare/worker.ts): Workers' largest request.
+    maxRequestBodySize: 500 * 1000 * 1000,
     async fetch(request) {
       const url = new URL(request.url);
       const route = gitRoute(url, namespaces);

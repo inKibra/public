@@ -35,6 +35,7 @@ import {
 } from '../cli/environments';
 import { deploy, waitForNodes } from '../cli/release';
 import { initBridge } from '../cli/bridge';
+import { setCapabilities } from '../cli/capabilities';
 import { generateFleetKey, putFleetKey } from '../cli/secrets';
 import {
   EMAIL_PATH,
@@ -96,8 +97,6 @@ build([
   'bun',
   '--outfile',
   mailBundle,
-  '--define',
-  `__BRIDGE_URL__=${JSON.stringify(bridgeUrl)}`,
 ]);
 const made = await createEnvironment(bucket.store, FLEET, 'mail', 'main', {
   switches: { effects: 'on' },
@@ -157,6 +156,19 @@ if (prepared.secret.seq !== null)
     timeoutMs: 60_000,
   });
 const SECRET = readFileSync(prepared.secret.file, 'utf8');
+// Mail out is the fleet's: the node sends to the bridge with the secret it holds.
+await setCapabilities(
+  bucket.store,
+  FLEET,
+  {
+    mail: {
+      providers: {
+        bridge: { kind: 'bridge', url: bridgeUrl, secret: 'BRIDGE_SECRET' },
+      },
+    },
+  },
+  { BRIDGE_SECRET: SECRET },
+);
 const wrangler: {
   vars: { FLEET_URL: string };
   queues: { consumers: { queue: string }[] };

@@ -58,5 +58,5 @@ else
     fi
   fi
   echo "$KEY"
-  echo "roll the fleet: set cellFleet.artifact to $KEY in envs/01-inkibra-cell-aws/<stack>.yaml, run scripts/deploy-inkibra-cell-aws.sh <stack>, then ops/roll-aws.sh" >&2
+  echo "roll the fleet: point its launch template at $KEY (packages/inkibra-cell/aws: settings.artifact), deploy it, then ops/roll-aws.sh" >&2
 fi

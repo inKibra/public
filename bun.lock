@@ -142,7 +142,7 @@
     },
     "packages/inkibra/api-base": {
       "name": "@inkibra/api-base",
-      "version": "6.2.1",
+      "version": "7.0.0",
       "dependencies": {
         "@inkibra/error-base": "workspace:*",
         "@inkibra/logger": "workspace:*",
@@ -163,7 +163,7 @@
     },
     "packages/inkibra/build-pack": {
       "name": "@inkibra/build-pack",
-      "version": "1.6.1",
+      "version": "1.7.0",
       "dependencies": {
         "@inkibra/schema-runtime": "workspace:*",
         "@types/bun": "catalog:",
@@ -184,7 +184,7 @@
     },
     "packages/inkibra/cell": {
       "name": "@inkibra/cell",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "dependencies": {
         "@inkibra/dal-connection": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -201,7 +201,7 @@
     },
     "packages/inkibra/cell-runtime": {
       "name": "@inkibra/cell-runtime",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/api-base": "workspace:*",
@@ -221,7 +221,7 @@
     },
     "packages/inkibra/crypto-jwt-claim": {
       "name": "@inkibra/crypto-jwt-claim",
-      "version": "4.0.29",
+      "version": "4.0.30",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -238,7 +238,7 @@
     },
     "packages/inkibra/dal-connection": {
       "name": "@inkibra/dal-connection",
-      "version": "6.10.1",
+      "version": "6.10.2",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/error-base": "workspace:*",
@@ -263,7 +263,7 @@
     },
     "packages/inkibra/denzel-bun": {
       "name": "@inkibra/denzel-bun",
-      "version": "1.0.11",
+      "version": "1.0.13",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/build-pack": "workspace:*",
@@ -290,7 +290,7 @@
     },
     "packages/inkibra/denzel-cli": {
       "name": "@inkibra/denzel-cli",
-      "version": "0.4.19",
+      "version": "0.4.20",
       "bin": {
         "inkibra-denzel": "cli.ts",
       },
@@ -305,7 +305,7 @@
     },
     "packages/inkibra/denzel-cloudflare": {
       "name": "@inkibra/denzel-cloudflare",
-      "version": "1.1.9",
+      "version": "1.1.11",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/crypto-jwt-claim": "workspace:*",
@@ -332,7 +332,7 @@
     },
     "packages/inkibra/denzel-workers": {
       "name": "@inkibra/denzel-workers",
-      "version": "0.5.8",
+      "version": "0.5.9",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/api-base": "workspace:*",
@@ -343,18 +343,18 @@
     },
     "packages/inkibra/environment": {
       "name": "@inkibra/environment",
-      "version": "1.1.2",
+      "version": "1.1.3",
     },
     "packages/inkibra/error-base": {
       "name": "@inkibra/error-base",
-      "version": "4.2.1",
+      "version": "4.2.2",
       "dependencies": {
         "internal-storage": "catalog:",
       },
     },
     "packages/inkibra/example-web-app": {
       "name": "@inkibra/example-web-app",
-      "version": "0.1.28",
+      "version": "0.1.30",
       "dependencies": {
         "@inkibra/build-pack": "workspace:*",
         "@inkibra/denzel-bun": "workspace:*",
@@ -374,11 +374,11 @@
     },
     "packages/inkibra/filters": {
       "name": "@inkibra/filters",
-      "version": "0.3.0",
+      "version": "0.3.1",
     },
     "packages/inkibra/instruction-state-model": {
       "name": "@inkibra/instruction-state-model",
-      "version": "2.0.1",
+      "version": "2.0.2",
       "peerDependencies": {
         "@inkibra/error-base": "workspace:*",
         "neverthrow": "catalog:",
@@ -386,7 +386,7 @@
     },
     "packages/inkibra/logger": {
       "name": "@inkibra/logger",
-      "version": "4.1.1",
+      "version": "4.1.2",
       "dependencies": {
         "@inkibra/environment": "workspace:*",
         "pino": "^9.5.0",
@@ -397,7 +397,7 @@
     },
     "packages/inkibra/observable-cache": {
       "name": "@inkibra/observable-cache",
-      "version": "5.4.2",
+      "version": "5.4.3",
       "dependencies": {
         "@inkibra/error-base": "workspace:*",
         "@inkibra/filters": "workspace:*",
@@ -420,7 +420,7 @@
     },
     "packages/inkibra/og": {
       "name": "@inkibra/og",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "devDependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/test-support": "workspace:*",
@@ -428,7 +428,7 @@
     },
     "packages/inkibra/query-cache": {
       "name": "@inkibra/query-cache",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "dependencies": {
         "@inkibra/filters": "workspace:*",
       },
@@ -438,7 +438,7 @@
     },
     "packages/inkibra/router": {
       "name": "@inkibra/router",
-      "version": "1.5.1",
+      "version": "2.0.0",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -468,7 +468,7 @@
     },
     "packages/inkibra/router-runtime": {
       "name": "@inkibra/router-runtime",
-      "version": "0.7.1",
+      "version": "0.7.2",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/crypto-jwt-claim": "workspace:*",
@@ -490,7 +490,7 @@
     },
     "packages/inkibra/schema-runtime": {
       "name": "@inkibra/schema-runtime",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "@earendil-works/pi-schema": "1.5.0",
         "typia": "catalog:",
@@ -505,7 +505,7 @@
     },
     "packages/inkibra/site-driver-cli": {
       "name": "@inkibra/site-driver-cli",
-      "version": "0.3.10",
+      "version": "0.3.11",
       "bin": {
         "site-driver": "./cli.ts",
       },
@@ -519,7 +519,7 @@
     },
     "packages/inkibra/site-driver-core": {
       "name": "@inkibra/site-driver-core",
-      "version": "0.3.19",
+      "version": "0.4.0",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/build-pack": "workspace:*",
@@ -529,7 +529,7 @@
     },
     "packages/inkibra/site-driver-react": {
       "name": "@inkibra/site-driver-react",
-      "version": "0.2.19",
+      "version": "0.2.20",
       "dependencies": {
         "@inkibra/site-driver-core": "workspace:*",
       },
@@ -548,7 +548,7 @@
     },
     "packages/inkibra/site-driver-workers": {
       "name": "@inkibra/site-driver-workers",
-      "version": "0.3.20",
+      "version": "0.3.21",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/api-base": "workspace:*",
@@ -562,7 +562,7 @@
     },
     "packages/inkibra/storage-proxy": {
       "name": "@inkibra/storage-proxy",
-      "version": "4.0.16",
+      "version": "4.0.17",
       "dependencies": {
         "@inkibra/error-base": "workspace:*",
         "@inkibra/logger": "workspace:*",
@@ -570,7 +570,7 @@
     },
     "packages/inkibra/storybook": {
       "name": "@inkibra/storybook",
-      "version": "0.3.10",
+      "version": "0.3.11",
       "dependencies": {
         "@inkibra/build-pack": "workspace:*",
         "@types/bun": "catalog:",
@@ -591,7 +591,7 @@
     },
     "packages/inkibra/streams-api": {
       "name": "@inkibra/streams-api",
-      "version": "3.2.1",
+      "version": "3.2.2",
       "dependencies": {
         "@inkibra/cell": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -607,7 +607,7 @@
     },
     "packages/inkibra/streams-runtime": {
       "name": "@inkibra/streams-runtime",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "dependencies": {
         "@inkibra/dal-connection": "workspace:*",
         "@inkibra/logger": "workspace:*",
@@ -629,7 +629,7 @@
     },
     "packages/inkibra/tauri-plugin-alarm-kit": {
       "name": "@inkibra/tauri-plugin-alarm-kit",
-      "version": "0.2.3",
+      "version": "0.3.0",
       "dependencies": {
         "@inkibra/error-base": "workspace:*",
         "@tauri-apps/api": "catalog:",
@@ -644,14 +644,14 @@
     },
     "packages/inkibra/tauri-plugin-auth": {
       "name": "@inkibra/tauri-plugin-auth",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-camera": {
       "name": "@inkibra/tauri-plugin-camera",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
@@ -661,25 +661,25 @@
     },
     "packages/inkibra/tauri-plugin-context-menu": {
       "name": "@inkibra/tauri-plugin-context-menu",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-example-app": {
       "name": "@inkibra/tauri-plugin-example-app",
-      "version": "0.0.25",
+      "version": "0.0.26",
       "dependencies": {
         "@inkibra/tauri-plugin-auth": "workspace:*",
         "@inkibra/tauri-plugin-camera": "workspace:*",
-        "@inkibra/tauri-plugin-context-menu": "^0.1.6",
-        "@inkibra/tauri-plugin-geolocation": "^0.3.0",
-        "@inkibra/tauri-plugin-haptic-feedback": "^0.4.0",
-        "@inkibra/tauri-plugin-iap": "^0.4.0",
-        "@inkibra/tauri-plugin-map-display": "^0.4.0",
-        "@inkibra/tauri-plugin-notifications": "^0.5.0",
+        "@inkibra/tauri-plugin-context-menu": "^0.1.7",
+        "@inkibra/tauri-plugin-geolocation": "^0.3.1",
+        "@inkibra/tauri-plugin-haptic-feedback": "^0.4.1",
+        "@inkibra/tauri-plugin-iap": "^0.4.1",
+        "@inkibra/tauri-plugin-map-display": "^0.4.1",
+        "@inkibra/tauri-plugin-notifications": "^0.5.1",
         "@inkibra/tauri-plugin-ota": "workspace:*",
-        "@inkibra/tauri-plugin-sharing": "^0.4.0",
+        "@inkibra/tauri-plugin-sharing": "^0.4.1",
         "@tauri-apps/api": "catalog:",
         "@tauri-apps/plugin-log": "catalog:",
         "react": "catalog:",
@@ -693,49 +693,49 @@
     },
     "packages/inkibra/tauri-plugin-geolocation": {
       "name": "@inkibra/tauri-plugin-geolocation",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-haptic-feedback": {
       "name": "@inkibra/tauri-plugin-haptic-feedback",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-iap": {
       "name": "@inkibra/tauri-plugin-iap",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-map-display": {
       "name": "@inkibra/tauri-plugin-map-display",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-notifications": {
       "name": "@inkibra/tauri-plugin-notifications",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-ota": {
       "name": "@inkibra/tauri-plugin-ota",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
     },
     "packages/inkibra/tauri-plugin-sharing": {
       "name": "@inkibra/tauri-plugin-sharing",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
@@ -745,7 +745,7 @@
     },
     "packages/inkibra/tauri-plugin-vision": {
       "name": "@inkibra/tauri-plugin-vision",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
       },
@@ -755,7 +755,7 @@
     },
     "packages/inkibra/tauri-plugin-voltra": {
       "name": "@inkibra/tauri-plugin-voltra",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "dependencies": {
         "@tauri-apps/api": "catalog:",
         "yaml": "catalog:",
@@ -774,7 +774,7 @@
     },
     "packages/inkibra/workflow-api": {
       "name": "@inkibra/workflow-api",
-      "version": "6.2.1",
+      "version": "6.2.2",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/cell": "workspace:*",
@@ -792,7 +792,7 @@
     },
     "packages/inkibra/workflow-runtime": {
       "name": "@inkibra/workflow-runtime",
-      "version": "2.6.5",
+      "version": "2.6.6",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/cell": "workspace:*",

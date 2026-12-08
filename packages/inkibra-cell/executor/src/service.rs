@@ -47,11 +47,15 @@ pub const SELF_CALLER: &str = "self";
 /// What is signed: the calling deployment, the target (a cell scope, or the
 /// app request's method and path), and the chain's id and deadline.
 pub fn signing_input(deployment: &str, target: &str, chain: &Chain) -> String {
-    format!("{deployment}\n{target}\n{}\n{}", chain.id, chain.deadline as u64)
+    format!(
+        "{deployment}\n{target}\n{}\n{}",
+        chain.id, chain.deadline as u64
+    )
 }
 
 pub fn sign(key: &str, input: &str) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
     mac.update(input.as_bytes());
     hex::encode(mac.finalize().into_bytes())
 }
@@ -60,7 +64,8 @@ pub fn verify(key: &str, input: &str, signature: &str) -> bool {
     let Ok(expected) = hex::decode(signature) else {
         return false;
     };
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
     mac.update(input.as_bytes());
     mac.verify_slice(&expected).is_ok()
 }
@@ -82,10 +87,19 @@ pub async fn post(
     body: Vec<u8>,
     timeout: Duration,
 ) -> Result<(u16, Vec<(String, String)>, Bytes), PostError> {
-    let stream = match tokio::time::timeout(Duration::from_millis(500).min(timeout), TcpStream::connect(address)).await {
+    let stream = match tokio::time::timeout(
+        Duration::from_millis(500).min(timeout),
+        TcpStream::connect(address),
+    )
+    .await
+    {
         Ok(Ok(stream)) => stream,
         Ok(Err(e)) => return Err(PostError::NeverConnected(format!("{address}: {e}"))),
-        Err(_) => return Err(PostError::NeverConnected(format!("{address}: connect timed out"))),
+        Err(_) => {
+            return Err(PostError::NeverConnected(format!(
+                "{address}: connect timed out"
+            )))
+        }
     };
     let _ = stream.set_nodelay(true);
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
@@ -93,10 +107,16 @@ pub async fn post(
         .map_err(|e| PostError::NeverConnected(format!("{address}: handshake {e}")))?;
     tokio::spawn(connection);
     let exchange = async {
-        let mut builder = Request::builder().method(method).uri(path).header("host", address);
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", address);
         for (name, value) in headers {
             let lower = name.to_ascii_lowercase();
-            if matches!(lower.as_str(), "host" | "connection" | "transfer-encoding" | "content-length") {
+            if matches!(
+                lower.as_str(),
+                "host" | "connection" | "transfer-encoding" | "content-length"
+            ) {
                 continue;
             }
             builder = builder.header(name.as_str(), value.as_str());
@@ -124,7 +144,9 @@ pub async fn post(
     };
     match tokio::time::timeout(timeout, exchange).await {
         Ok(result) => result,
-        Err(_) => Err(PostError::Ambiguous(format!("{address}: no answer within {timeout:?}"))),
+        Err(_) => Err(PostError::Ambiguous(format!(
+            "{address}: no answer within {timeout:?}"
+        ))),
     }
 }
 
@@ -134,11 +156,20 @@ mod tests {
 
     #[test]
     fn signatures() {
-        let chain = Chain { id: "c1".into(), stack: vec![], deadline: 1000.0, caller: None };
+        let chain = Chain {
+            id: "c1".into(),
+            stack: vec![],
+            deadline: 1000.0,
+            caller: None,
+        };
         let input = signing_input("web", "ledger:1", &chain);
         let signature = sign("k", &input);
         assert!(verify("k", &input, &signature));
         assert!(!verify("other", &input, &signature));
-        assert!(!verify("k", &signing_input("evil", "ledger:1", &chain), &signature));
+        assert!(!verify(
+            "k",
+            &signing_input("evil", "ledger:1", &chain),
+            &signature
+        ));
     }
 }

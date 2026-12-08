@@ -3,6 +3,17 @@ export type PagePresentationOgData = {
   imageUrl?: string;
   imageAlt?: string;
   hasTemplate?: boolean;
+  /** Open Graph article facts, for `og:type` article pages. */
+  article?: {
+    publishedTime?: string;
+    tags?: string[];
+  };
+};
+
+/** Search-engine directives; absent means index and follow. */
+export type PagePresentationRobotsData = {
+  index: boolean;
+  follow: boolean;
 };
 
 export type PagePresentationPdfData = {
@@ -29,6 +40,18 @@ export type PagePresentationFeedMembership = {
   summary?: string;
 };
 
+/** A JSON value, as JSON-LD carries it. */
+export type PagePresentationJson =
+  | string
+  | number
+  | boolean
+  | null
+  | PagePresentationJson[]
+  | { [key: string]: PagePresentationJson };
+/** A schema.org JSON-LD document describing the page. */
+export type PagePresentationStructuredData = {
+  [key: string]: PagePresentationJson;
+};
 export type PagePresentationData = {
   title?: string;
   description?: string;
@@ -37,101 +60,26 @@ export type PagePresentationData = {
   pdf?: PagePresentationPdfData;
   sitemap?: PagePresentationSitemapData;
   feeds?: PagePresentationFeedMembership[];
+  robots?: PagePresentationRobotsData;
+  /**
+   * The page has nothing at this address (an unknown slug, a removed item).
+   * The router answers its HTML with 404 and never as agent Markdown.
+   */
+  notFound?: true;
+  /** Other formats of the page or its section, as `<link rel="alternate">`. */
+  alternates?: { type: string; href: string }[];
+  /** The page's JSON-LD, rendered in its head. */
+  structuredData?: PagePresentationStructuredData;
+  /**
+   * The page's version for AI agents, as Markdown. A request that prefers
+   * `text/markdown`, or the page's `.md` address, receives it instead of the
+   * HTML (see `agent-markdown.ts`).
+   */
+  markdown?: string;
 };
 
-const SITEMAP_CHANGE_FREQUENCIES = new Set([
-  'always',
-  'hourly',
-  'daily',
-  'weekly',
-  'monthly',
-  'yearly',
-  'never',
-]);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-function isOptionalString(value: unknown): boolean {
-  return value === undefined || typeof value === 'string';
-}
-
-function isPagePresentationFeedMembership(
-  value: unknown,
-): value is PagePresentationFeedMembership {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.key === 'string' &&
-    value.key.length > 0 &&
-    typeof value.entryId === 'string' &&
-    value.entryId.length > 0 &&
-    typeof value.publishedTime === 'string' &&
-    value.publishedTime.length > 0 &&
-    isOptionalString(value.modifiedTime) &&
-    (value.visibility === undefined ||
-      value.visibility === 'public' ||
-      value.visibility === 'private') &&
-    isOptionalString(value.title) &&
-    isOptionalString(value.summary)
-  );
-}
-
-export function isPagePresentationData(
-  value: unknown,
-): value is PagePresentationData {
-  if (!isRecord(value)) return false;
-  if (
-    !isOptionalString(value.title) ||
-    !isOptionalString(value.description) ||
-    !isOptionalString(value.canonicalUrl)
-  ) {
-    return false;
-  }
-  if (value.og !== undefined) {
-    if (!isRecord(value.og)) return false;
-    if (
-      !isOptionalString(value.og.type) ||
-      !isOptionalString(value.og.imageUrl) ||
-      !isOptionalString(value.og.imageAlt) ||
-      (value.og.hasTemplate !== undefined &&
-        typeof value.og.hasTemplate !== 'boolean')
-    ) {
-      return false;
-    }
-  }
-  if (value.pdf !== undefined) {
-    if (!isRecord(value.pdf)) return false;
-    if (
-      value.pdf.hasTemplate !== undefined &&
-      typeof value.pdf.hasTemplate !== 'boolean'
-    ) {
-      return false;
-    }
-  }
-  if (value.sitemap !== undefined) {
-    if (!isRecord(value.sitemap)) return false;
-    if (
-      (value.sitemap.include !== undefined &&
-        typeof value.sitemap.include !== 'boolean') ||
-      !isOptionalString(value.sitemap.lastModified) ||
-      (value.sitemap.changeFrequency !== undefined &&
-        !SITEMAP_CHANGE_FREQUENCIES.has(
-          value.sitemap.changeFrequency as string,
-        )) ||
-      (value.sitemap.priority !== undefined &&
-        (typeof value.sitemap.priority !== 'number' ||
-          !Number.isFinite(value.sitemap.priority)))
-    ) {
-      return false;
-    }
-  }
-  return (
-    value.feeds === undefined ||
-    (Array.isArray(value.feeds) &&
-      value.feeds.every(isPagePresentationFeedMembership))
-  );
-}
+/** Whether a decoded value is page-presentation data (typia, page-presentation.schemas.ts). */
+export { isPagePresentationData } from './page-presentation.schemas';
 
 export type PagePresentationSnapshot = {
   data: PagePresentationData;

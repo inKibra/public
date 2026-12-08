@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/site-driver-workers",
-  "version": "0.3.20",
+  "version": "0.3.21",
   "license": "MIT",
   "description": "Site Driver worker runtime",
   "type": "module",

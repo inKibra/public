@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/denzel-workers",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "license": "MIT",
   "description": "Cloudflare CDN worker package for denzel deployment system",
   "type": "module",

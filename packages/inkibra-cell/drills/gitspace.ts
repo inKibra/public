@@ -35,6 +35,8 @@ import { decodeRpc, encodeRpc, type RpcCarrier } from '../cloudflare/rpc';
 import { objectKey } from '../cloudflare/workers';
 import { cellTypeOf } from '../cloudflare/wrangler';
 import { generateFleetKey, putFleetKey } from '../cli/secrets';
+import { setCapabilities } from '../cli/capabilities';
+import type { NodeCapabilities } from '../cloudflare/capabilities/spec';
 import type { UploadMetadata, UploadProfile } from '../cloudflare/upload';
 import { OrgService } from '../platform/service';
 import { Fleet, log, ROOT } from './fleet';
@@ -423,6 +425,28 @@ const profile: UploadProfile = {
     image: join(ROOT, 'artifacts/agent/Dockerfile'),
   },
   browser: { image: join(ROOT, 'browser/Dockerfile') },
+  containers: {
+    GitSpaceSandbox: { image: sandboxDockerfile, instanceType: 'standard-1' },
+  },
+  // Any public host, as Workers reach, and the AI stand-in by name (a private address).
+  outbound: {
+    hosts: [
+      '*',
+      `127.0.0.1:${workersAi.server.port}`,
+      // The drill's MinIO, R2's stand-in (the tenant's BLOBS and DATA: generate_image saves there).
+      new URL(bucket.endpoint).host,
+      `127.0.0.1:${BASE + 63}`,
+      `127.0.0.1:${BASE + 65}`,
+      `127.0.0.1:${BASE + 66}`,
+    ],
+  },
+  // The watchdog's send_email binding: the fleet's mail provider for it (the mail server's stand-in, over SMTP).
+  sendEmail: { WATCHDOG_EMAIL: 'watchdog' },
+};
+// What the fleet's nodes provide, with credentials only they hold: the AI
+// catalog (Workers AI's stand-in; AWS's models listed, not run: the drill
+// has no AWS credentials) and the watchdog's mail server.
+const capabilities: NodeCapabilities = {
   ai: {
     providers: {
       cloudflare: {
@@ -458,43 +482,26 @@ const profile: UploadProfile = {
     // Workers AI's own conversion (the stand-in's recorded answers); 'aws' (Textract) needs AWS credentials the drill has not.
     toMarkdown: 'cloudflare',
   },
-  containers: {
-    GitSpaceSandbox: { image: sandboxDockerfile, instanceType: 'standard-1' },
-  },
-  // Any public host, as Workers reach, and the AI stand-in by name (a private address).
-  outbound: {
-    hosts: [
-      '*',
-      `127.0.0.1:${workersAi.server.port}`,
-      // The drill's MinIO, R2's stand-in (the tenant's BLOBS and DATA: generate_image saves there).
-      new URL(bucket.endpoint).host,
-      `127.0.0.1:${BASE + 63}`,
-      `127.0.0.1:${BASE + 65}`,
-      `127.0.0.1:${BASE + 66}`,
-    ],
-  },
-  // The watchdog's send_email binding: the mail server's stand-in, over SMTP with the environment's secrets.
-  sendEmail: {
-    WATCHDOG_EMAIL: {
-      $binding: 'send-email',
-      provider: 'smtp',
-      host: '127.0.0.1',
-      port: BASE + 65,
-      security: 'none',
-      username: 'SMTP_USER',
-      password: 'SMTP_PASSWORD',
+  mail: {
+    providers: {
+      watchdog: {
+        kind: 'smtp',
+        host: '127.0.0.1',
+        port: BASE + 65,
+        security: 'none',
+        username: 'SMTP_USER',
+        password: 'SMTP_PASSWORD',
+      },
     },
   },
-  secrets: [
-    'R2_KEY',
-    'R2_SECRET',
-    'PACKS_KEY',
-    'PACKS_SECRET',
-    'CF_AI_TOKEN',
-    'SMTP_USER',
-    'SMTP_PASSWORD',
-  ],
 };
+await setCapabilities(bucket.store, FLEET, capabilities, {
+  CF_AI_TOKEN: 'cf-ai-token',
+  AWS_AI_KEY: 'drill-unused',
+  AWS_AI_SECRET: 'drill-unused',
+  SMTP_USER: 'mailer',
+  SMTP_PASSWORD: 'smtp-password',
+});
 const org = new OrgService({
   store: bucket.store,
   fleet: FLEET,
@@ -505,9 +512,6 @@ const org = new OrgService({
     R2_SECRET: bucket.secret,
     PACKS_KEY: verified.result.id,
     PACKS_SECRET: new Bun.CryptoHasher('sha256').update(cfToken).digest('hex'),
-    CF_AI_TOKEN: 'cf-ai-token',
-    SMTP_USER: 'mailer',
-    SMTP_PASSWORD: 'smtp-password',
   },
   hostname: (_namespace, script) =>
     script === SCRIPT
@@ -1759,7 +1763,7 @@ try {
   check(
     '5 env.AI.models() lists the fleet’s catalog, in Workers AI’s task names',
     Array.isArray(models) &&
-      Object.keys(profile.ai?.models ?? {}).every((name) =>
+      Object.keys(capabilities.ai?.models ?? {}).every((name) =>
         models.some((model) => model.name === name),
       ) &&
       models.every((model) =>

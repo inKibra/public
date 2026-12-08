@@ -1,8 +1,9 @@
 // `send_email` on Cell against Cloudflare's binding
 // (drills/fixtures/mail/cloudflare.json, recorded by drills/mail-record.ts):
 // the same messages refused the same way, and the same messages sent
-// through each provider: Amazon SES, an SMTP server and Resend (stand-ins
-// for their APIs: SES and Resend are not reached from tests).
+// through each provider, by the node with the credentials it holds: Amazon
+// SES, an SMTP server and Resend (stand-ins for their APIs: SES and Resend
+// are not reached from tests).
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
@@ -10,14 +11,15 @@ import { join } from 'node:path';
 import type { Socket } from 'bun';
 import { netConnect } from '../outbound-websocket';
 import { EmailMessage } from '../modules/email';
-import { type MailProvider, sendEmailBinding } from '../email';
+import {
+  type MailProvider,
+  nodeMailProvider,
+  sendEmailBinding,
+} from '../email';
+import { capabilitiesServer } from '../capabilities/handler';
 import { type Env, mailCases } from '../../drills/fixtures/mail/cases';
 import { fromMime } from '../mail/message';
-import {
-  resendMailProvider,
-  sesMailProvider,
-  smtpMailProvider,
-} from '../mail/providers';
+import type { MailProviderConfig } from '../mail/providers';
 
 const recorded = JSON.parse(
   readFileSync(
@@ -365,27 +367,60 @@ const smtp = Bun.listen<Session>({
 });
 servers.push(smtp);
 
+/**
+ * A provider as an app reaches it: the binding hands the message to the
+ * node (served here as the node serves its capabilities), which sends with
+ * the fleet's provider and the values only it holds.
+ */
+const onNode = (
+  config: MailProviderConfig,
+  values: Record<string, string>,
+): MailProvider => {
+  const served = capabilitiesServer(
+    { mail: { providers: { fleet: config } }, values },
+    { send: fetch, connect: netConnect },
+  );
+  const node = Bun.serve({
+    port: 0,
+    fetch: served.fetch,
+    websocket: served.websocket,
+  });
+  servers.push(node as never);
+  return nodeMailProvider((request) => {
+    const url = new URL(request.url);
+    return fetch(new Request(new URL(url.pathname, node.url), request));
+  }, 'fleet');
+};
+
 const providers = {
   ses: () =>
-    sesMailProvider(() => ({
-      region: 'us-east-1',
-      accessKeyId: 'AKID',
-      secretAccessKey: 'secret',
-      endpoint: ses.url.href,
-    })),
+    onNode(
+      {
+        kind: 'ses',
+        region: 'us-east-1',
+        accessKeyId: 'SES_KEY',
+        secretAccessKey: 'SES_SECRET',
+        endpoint: ses.url.href,
+      },
+      { SES_KEY: 'AKID', SES_SECRET: 'secret' },
+    ),
   smtp: (password = 'hunter2') =>
-    smtpMailProvider(
-      () => ({
+    onNode(
+      {
+        kind: 'smtp',
         host: '127.0.0.1',
         port: smtp.port,
         security: 'none',
-        username: 'mailer',
-        password,
-      }),
-      netConnect,
+        username: 'SMTP_USER',
+        password: 'SMTP_PASSWORD',
+      },
+      { SMTP_USER: 'mailer', SMTP_PASSWORD: password },
     ),
   resend: (key = 're_key') =>
-    resendMailProvider(() => ({ key, baseUrl: resend.url.href })),
+    onNode(
+      { kind: 'resend', key: 'RESEND_KEY', baseUrl: resend.url.href },
+      { RESEND_KEY: key },
+    ),
 };
 
 describe('each provider sends the same messages', () => {

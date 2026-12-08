@@ -188,7 +188,9 @@ mod tests {
     use std::time::Duration;
 
     async fn granted(future: impl std::future::Future<Output = MovePermit>) -> Option<MovePermit> {
-        tokio::time::timeout(Duration::from_millis(50), future).await.ok()
+        tokio::time::timeout(Duration::from_millis(50), future)
+            .await
+            .ok()
     }
 
     #[tokio::test]
@@ -200,7 +202,10 @@ mod tests {
         let budget_ = budget.clone();
         let c = tokio::spawn(async move { budget_.acquire(50, MovePriority::Restore).await });
         tokio::time::sleep(Duration::from_millis(20)).await;
-        assert!(!c.is_finished(), "a third move waits while the budget is full");
+        assert!(
+            !c.is_finished(),
+            "a third move waits while the budget is full"
+        );
         drop(a);
         let _c = c.await.unwrap();
         assert_eq!(budget.in_flight(), 90);
@@ -211,9 +216,16 @@ mod tests {
         let budget = MoveBudget::new(100);
         let whale = granted(budget.acquire(500, MovePriority::Handoff)).await;
         assert!(whale.is_some(), "an empty budget admits an oversized move");
-        assert!(granted(budget.acquire(1, MovePriority::Restore)).await.is_none(), "nothing joins it");
+        assert!(
+            granted(budget.acquire(1, MovePriority::Restore))
+                .await
+                .is_none(),
+            "nothing joins it"
+        );
         drop(whale);
-        assert!(granted(budget.acquire(1, MovePriority::Restore)).await.is_some());
+        assert!(granted(budget.acquire(1, MovePriority::Restore))
+            .await
+            .is_some());
     }
 
     #[tokio::test]
@@ -228,7 +240,10 @@ mod tests {
         drop(full);
         let restore = restore.await.unwrap();
         tokio::time::sleep(Duration::from_millis(10)).await;
-        assert!(!handoff.is_finished(), "the handoff waits behind the restore");
+        assert!(
+            !handoff.is_finished(),
+            "the handoff waits behind the restore"
+        );
         drop(restore);
         let _handoff = handoff.await.unwrap();
     }
@@ -241,7 +256,9 @@ mod tests {
         let large = tokio::spawn(async move { b1.acquire(80, MovePriority::Restore).await });
         tokio::time::sleep(Duration::from_millis(10)).await;
         assert!(
-            granted(budget.acquire(10, MovePriority::Restore)).await.is_none(),
+            granted(budget.acquire(10, MovePriority::Restore))
+                .await
+                .is_none(),
             "a small move queues behind the large one instead of starving it"
         );
         drop(held);
@@ -252,18 +269,30 @@ mod tests {
     async fn an_abandoned_wait_returns_nothing_it_did_not_take() {
         let budget = MoveBudget::new(100);
         let held = budget.acquire(100, MovePriority::Restore).await;
-        assert!(granted(budget.acquire(30, MovePriority::Restore)).await.is_none());
+        assert!(granted(budget.acquire(30, MovePriority::Restore))
+            .await
+            .is_none());
         assert_eq!(budget.waiting(), 0, "the abandoned waiter left the queue");
         drop(held);
         assert_eq!(budget.in_flight(), 0);
-        assert!(granted(budget.acquire(100, MovePriority::Restore)).await.is_some());
+        assert!(granted(budget.acquire(100, MovePriority::Restore))
+            .await
+            .is_some());
     }
 
     #[test]
     fn the_default_budget_is_a_sixteenth_of_memory() {
         assert_eq!(budget_bytes(None, Some(4 << 30)), 256 << 20);
-        assert_eq!(budget_bytes(None, Some(512 << 20)), 64 << 20, "at least 64 MiB");
+        assert_eq!(
+            budget_bytes(None, Some(512 << 20)),
+            64 << 20,
+            "at least 64 MiB"
+        );
         assert_eq!(budget_bytes(None, Some(64 << 30)), 1 << 30, "at most 1 GiB");
-        assert_eq!(budget_bytes(Some(10 << 20), Some(4 << 30)), 10 << 20, "the setting wins");
+        assert_eq!(
+            budget_bytes(Some(10 << 20), Some(4 << 30)),
+            10 << 20,
+            "the setting wins"
+        );
     }
 }

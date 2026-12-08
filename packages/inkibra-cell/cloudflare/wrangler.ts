@@ -43,13 +43,14 @@ export type WranglerConfig = {
   readonly kv_namespaces?: readonly { readonly binding: string }[];
   readonly d1_databases?: readonly { readonly binding: string }[];
   readonly hyperdrive?: readonly { readonly binding: string }[];
+  /** Mail: the fleet's (its default provider, or the one the deployment's own binding names), with the file's restrictions. */
   readonly send_email?: readonly {
     readonly name: string;
     readonly destination_address?: string;
     readonly allowed_destination_addresses?: readonly string[];
     readonly allowed_sender_addresses?: readonly string[];
   }[];
-  /** Workers AI: the fleet's catalog (`{ $binding: 'ai', ... }`), given by the deployment. */
+  /** Workers AI: the fleet's (the node runs it, with the credentials it holds). */
   readonly ai?: { readonly binding: string };
   readonly [setting: string]: unknown;
 };
@@ -105,14 +106,14 @@ const READ = new Set([
   'images',
   'browser',
   'worker_loaders',
+  'send_email',
+  'ai',
 ]);
 const NAMED = new Set([
   'r2_buckets',
   'kv_namespaces',
   'd1_databases',
   'hyperdrive',
-  'send_email',
-  'ai',
 ]);
 
 /** The cell type of a Durable Object class: its name in kebab case, without a trailing `Cell` (`LiveVoiceSession` is `live-voice-session`). */
@@ -159,8 +160,6 @@ export function fromWrangler(
     ...(config.kv_namespaces ?? []).map((entry) => entry.binding),
     ...(config.d1_databases ?? []).map((entry) => entry.binding),
     ...(config.hyperdrive ?? []).map((entry) => entry.binding),
-    ...(config.send_email ?? []).map((entry) => entry.name),
-    ...(config.ai === undefined ? [] : [config.ai.binding]),
   ]) {
     if (name in own) continue;
     if (!unbound.has(name))
@@ -224,6 +223,11 @@ export function fromWrangler(
   }
   if (config.images !== undefined)
     bind(config.images.binding, { $binding: 'images' });
+  // AI and mail: the fleet's capabilities, which the node provides with
+  // credentials of its own, as Cloudflare does.
+  if (config.ai !== undefined) bind(config.ai.binding, { $binding: 'ai' });
+  for (const { name, ...restrictions } of config.send_email ?? [])
+    bind(name, { $binding: 'send-email', ...restrictions });
   // Browser Run: the deployment's own (its image is `WorkerOptions.browser`).
   if (config.browser !== undefined)
     bind(config.browser.binding, { $binding: 'browser' });

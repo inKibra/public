@@ -102,25 +102,36 @@ export async function installEgress(socket: string): Promise<void> {
   // socket in its sandbox that leads there and nowhere else; `node:net`,
   // `node:tls` (and the `node:http` clients over them), `Bun.connect` and
   // `connect()` are Bun's own, connected to that (cell/native-sockets.ts).
+  // A connection to a service of the node's (`connect()` with `node`: a
+  // WebSocket run of the fleet's AI) is a socket of the same kind, that
+  // leads to the service.
   const places = new Map<string, Local | Promise<Local>>();
-  const endpoint = (target: string): Local | Promise<Local> => {
-    const known = places.get(target);
+  const endpoint = (
+    target: string,
+    use?: { node?: string },
+  ): Local | Promise<Local> => {
+    const key = use?.node === undefined ? target : `node:${use.node}`;
+    const known = places.get(key);
     if (known !== undefined) return known;
-    const asking = plain(`${ASK}?open=${encodeURIComponent(target)}`, {
+    const query =
+      use?.node === undefined
+        ? `open=${encodeURIComponent(target)}`
+        : `node=${encodeURIComponent(use.node)}`;
+    const asking = plain(`${ASK}?${query}`, {
       proxy,
     } as Init).then(async (answer): Promise<Local> => {
       const said = await answer.text();
       if (answer.status !== 200) {
-        places.delete(target);
+        places.delete(key);
         throw new CapabilityError(
           `outbound: ${answer.headers.get(REFUSED_HEADER) ?? said}`,
         );
       }
       const place = { path: join(dirname(socket), basename(said)) };
-      places.set(target, place);
+      places.set(key, place);
       return place;
     });
-    places.set(target, asking);
+    places.set(key, asking);
     asking.catch(() => {});
     return asking;
   };

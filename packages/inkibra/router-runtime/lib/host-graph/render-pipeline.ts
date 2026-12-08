@@ -19,6 +19,8 @@ import type {
   ContextCodecMapDataTypes,
 } from '@inkibra/router';
 import {
+  agentMarkdownHeaders,
+  agentMarkdownRequest,
   applyRoutePolicyResponseHeaders,
   PAGE_PRESENTATION_CONTEXT_CHANGE_KEY,
   type PagePresentationSnapshot,
@@ -223,17 +225,16 @@ export function composeAppRender<TCodecs extends ContextCodecMap>(input: {
     'warn',
   );
 
-  return async (request, ctx) => {
-    // 1. Decode contexts from the request, grouped by scope.
-    const decoded = await decodeCodecContext(request, contextCodecs, jwtConfig);
-
-    // 2. Author render — full TCodecs precision, no erasure.
-    let result: Response | RenderResult<TCodecs>;
+  const renderOnce = async (
+    request: Request,
+    codecContext: ContextByScope<TCodecs>,
+    ctx: { readonly hostname: string; readonly mountPath: string },
+  ): Promise<Response | RenderResult<TCodecs>> => {
     try {
-      result = await render(request, {
+      return await render(request, {
         hostname: ctx.hostname,
         mountPath: ctx.mountPath,
-        codecContext: decoded.codecContext,
+        codecContext,
       });
     } catch (err) {
       logger.error('Render error', {
@@ -244,11 +245,44 @@ export function composeAppRender<TCodecs extends ContextCodecMap>(input: {
       });
       throw err;
     }
+  };
 
-    // 3. A Response is final (redirect / non-HTML branch): the author took
+  return async (request, ctx) => {
+    // 1. Decode contexts from the request, grouped by scope.
+    const decoded = await decodeCodecContext(request, contextCodecs, jwtConfig);
+
+    // 2. A page's agent version. Its `.md` address renders the page path it
+    //    names; `Accept: text/markdown` renders the page itself. The rendered
+    //    route's presentation decides whether there is Markdown. A `.md`
+    //    address whose page has none renders as the address it is.
+    const agent = agentMarkdownRequest(request);
+    if (agent.kind === 'address') {
+      const page = await renderOnce(
+        withPathname(request, agent.pagePath),
+        decoded.codecContext,
+        ctx,
+      );
+      const markdown =
+        page instanceof Response
+          ? undefined
+          : agentMarkdownResponse(notFoundStatus(page), agent.kind);
+      if (markdown) return markdown;
+    }
+
+    // 3. Author render — full TCodecs precision, no erasure. A page that
+    //    rendered its not-found state answers 404.
+    const rendered = await renderOnce(request, decoded.codecContext, ctx);
+    const result =
+      rendered instanceof Response ? rendered : notFoundStatus(rendered);
+
+    // 4. A Response is final (redirect / non-HTML branch): the author took
     //    responsibility for the whole exchange; nothing to finalize.
     if (result instanceof Response) {
       return result;
+    }
+    if (agent.kind === 'accept') {
+      const markdown = agentMarkdownResponse(result, agent.kind);
+      if (markdown) return markdown;
     }
     return finalizeRenderResult({
       request,
@@ -261,6 +295,43 @@ export function composeAppRender<TCodecs extends ContextCodecMap>(input: {
       logger,
     });
   };
+}
+
+function withPathname(request: Request, pathname: string): Request {
+  const url = new URL(request.url);
+  url.pathname = pathname;
+  return new Request(url, request);
+}
+
+/** A page whose presentation says `notFound` answers 404, unless it chose a status. */
+function notFoundStatus<TCodecs extends ContextCodecMap>(
+  result: RenderResult<TCodecs>,
+): RenderResult<TCodecs> {
+  if (result.status !== undefined) return result;
+  const presentation =
+    result.finalCodecContext.response?.[PAGE_PRESENTATION_CONTEXT_CHANGE_KEY]
+      ?.data;
+  return presentation?.notFound
+    ? { ...result, status: 404, statusText: 'Not Found' }
+    : result;
+}
+
+/** A rendered page's agent Markdown, when the page has one and rendered fine. */
+function agentMarkdownResponse<TCodecs extends ContextCodecMap>(
+  result: RenderResult<TCodecs>,
+  via: 'address' | 'accept',
+): Response | undefined {
+  const presentation =
+    result.finalCodecContext.response?.[PAGE_PRESENTATION_CONTEXT_CHANGE_KEY]
+      ?.data;
+  const ok =
+    result.status === undefined ||
+    (result.status >= 200 && result.status < 300);
+  if (!ok || presentation?.markdown === undefined) return undefined;
+  return new Response(presentation.markdown, {
+    status: 200,
+    headers: agentMarkdownHeaders(presentation.canonicalUrl, via),
+  });
 }
 
 type DecodedCodecContext<TCodecs extends ContextCodecMap> = {
@@ -354,6 +425,10 @@ async function finalizeRenderResult<TCodecs extends ContextCodecMap>(input: {
   presentationHeaders.forEach((value, key) => {
     responseContext.setHeader(key, value);
   });
+  // The same URL answers Markdown to agents that ask for it.
+  if (pagePresentation?.data.markdown !== undefined) {
+    responseContext.setHeader('Vary', 'Accept');
+  }
 
   const writesDenzelManagedContext =
     routePolicy.routeClass !== 'public-ssr' &&

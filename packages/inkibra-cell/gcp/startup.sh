@@ -10,6 +10,14 @@
 # node also runs a connector of the fleet's Cloudflare Tunnel, which hands it
 # the internet's requests for the fleet's hostnames (the app listener, 7002,
 # routes them by Host).
+#
+# The app listener is never the internet's first hop: the firewall admits
+# only the fleet's own network, so a request from outside came through the
+# fleet's ingress (the tunnel; an operator's load balancer), which ends TLS
+# and says so in X-Forwarded-Proto, replacing a client's own (Cloudflare's
+# edge does). The listener takes a request's scheme from it
+# (INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO): a Worker's request.url names
+# https, as on Workers.
 set -euo pipefail
 exec > >(tee -a /var/log/cell-boot.log /dev/ttyS0) 2>&1
 echo "cell boot: $(date -Is)"
@@ -75,6 +83,7 @@ INKIBRA_CELL_FLEET=gs://$BUCKET
 INKIBRA_CELL_FLEET_NAME=$FLEET
 INKIBRA_CELL_FLEET_KEY_FILE=/etc/cell/fleet.key
 INKIBRA_CELL_APP_LISTEN=0.0.0.0:7002
+INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO=1
 INKIBRA_CELL_IDLE_MS=$(md instance/attributes/cell-idle-ms || echo 300000)
 INKIBRA_CELL_WARM_EXECUTORS=$(md instance/attributes/cell-warm-executors || echo 2)
 CELLD_LOG_FOLLOWERS=$(md instance/attributes/cell-log-followers || echo 2)

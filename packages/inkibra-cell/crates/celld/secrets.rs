@@ -19,24 +19,41 @@ pub struct FleetKey(x25519_dalek::StaticSecret);
 
 impl FleetKey {
     pub fn from_base64(text: &str) -> Result<Self> {
-        let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).context("the fleet key is not base64")?;
-        let bytes: [u8; 32] = bytes.try_into().map_err(|_| anyhow::anyhow!("the fleet key is not 32 bytes"))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(text.trim())
+            .context("the fleet key is not base64")?;
+        let bytes: [u8; 32] = bytes
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("the fleet key is not 32 bytes"))?;
         Ok(Self(x25519_dalek::StaticSecret::from(bytes)))
     }
 
     pub fn from_file(path: &std::path::Path) -> Result<Self> {
-        Self::from_base64(&std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?)
+        Self::from_base64(
+            &std::fs::read_to_string(path)
+                .with_context(|| format!("reading {}", path.display()))?,
+        )
     }
 
     /// Opens `sealed` as `deployment`'s, `environment`'s value named `name`.
     /// An error when it was sealed for anything else, or for another fleet,
     /// or was altered.
-    pub fn open(&self, deployment: &str, environment: &str, name: &str, sealed: &str) -> Result<String> {
-        let bytes = base64::engine::general_purpose::STANDARD.decode(sealed).context("the sealed value is not base64")?;
+    pub fn open(
+        &self,
+        deployment: &str,
+        environment: &str,
+        name: &str,
+        sealed: &str,
+    ) -> Result<String> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(sealed)
+            .context("the sealed value is not base64")?;
         anyhow::ensure!(bytes.len() >= 32 + 16, "the sealed value is too short");
         let ephemeral: [u8; 32] = bytes[..32].try_into().expect("32 bytes");
         let binding = format!("inkibra-cell secret v1\0{deployment}\0{environment}\0{name}");
-        let shared = self.0.diffie_hellman(&x25519_dalek::PublicKey::from(ephemeral));
+        let shared = self
+            .0
+            .diffie_hellman(&x25519_dalek::PublicKey::from(ephemeral));
         let mut salt = Vec::with_capacity(64);
         salt.extend_from_slice(&ephemeral);
         salt.extend_from_slice(x25519_dalek::PublicKey::from(&self.0).as_bytes());
@@ -44,7 +61,8 @@ impl FleetKey {
         hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), shared.as_bytes())
             .expand(binding.as_bytes(), &mut key)
             .map_err(|_| anyhow::anyhow!("key derivation"))?;
-        let cipher = aes_gcm::Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow::anyhow!("cipher key"))?;
+        let cipher =
+            aes_gcm::Aes256Gcm::new_from_slice(&key).map_err(|_| anyhow::anyhow!("cipher key"))?;
         let opened = cipher
             .decrypt(aes_gcm::Nonce::from_slice(&[0u8; 12]), Payload { msg: &bytes[32..], aad: binding.as_bytes() })
             .map_err(|_| anyhow::anyhow!("it does not open as {deployment}/{environment}'s {name}: sealed for another environment, name or fleet, or altered"))?;
@@ -67,20 +85,46 @@ mod tests {
 
     #[test]
     fn opens_what_the_cli_sealed_for_this_environment_and_name() {
-        assert_eq!(fleet().open("web", "main-20261111-zvt5", "FILES_SECRET", SEALED).unwrap(), "correct horse battery staple");
+        assert_eq!(
+            fleet()
+                .open("web", "main-20261111-zvt5", "FILES_SECRET", SEALED)
+                .unwrap(),
+            "correct horse battery staple"
+        );
     }
 
     #[test]
     fn a_value_does_not_open_as_another_environments_or_under_another_name() {
         let fleet = fleet();
-        assert!(fleet.open("web", "pr-1-20261111-abcd", "FILES_SECRET", SEALED).is_err());
-        assert!(fleet.open("web", "main-20261111-zvt5", "FILES_KEY", SEALED).is_err());
-        assert!(fleet.open("billing", "main-20261111-zvt5", "FILES_SECRET", SEALED).is_err());
-        let other = FleetKey::from_base64(&base64::engine::general_purpose::STANDARD.encode([7u8; 32])).unwrap();
-        assert!(other.open("web", "main-20261111-zvt5", "FILES_SECRET", SEALED).is_err());
-        let mut altered = base64::engine::general_purpose::STANDARD.decode(SEALED).unwrap();
+        assert!(fleet
+            .open("web", "pr-1-20261111-abcd", "FILES_SECRET", SEALED)
+            .is_err());
+        assert!(fleet
+            .open("web", "main-20261111-zvt5", "FILES_KEY", SEALED)
+            .is_err());
+        assert!(fleet
+            .open("billing", "main-20261111-zvt5", "FILES_SECRET", SEALED)
+            .is_err());
+        let other =
+            FleetKey::from_base64(&base64::engine::general_purpose::STANDARD.encode([7u8; 32]))
+                .unwrap();
+        assert!(other
+            .open("web", "main-20261111-zvt5", "FILES_SECRET", SEALED)
+            .is_err());
+        let mut altered = base64::engine::general_purpose::STANDARD
+            .decode(SEALED)
+            .unwrap();
         altered[40] ^= 1;
-        assert!(fleet.open("web", "main-20261111-zvt5", "FILES_SECRET", &base64::engine::general_purpose::STANDARD.encode(altered)).is_err());
-        assert!(fleet.open("web", "main-20261111-zvt5", "FILES_SECRET", "AAAA").is_err());
+        assert!(fleet
+            .open(
+                "web",
+                "main-20261111-zvt5",
+                "FILES_SECRET",
+                &base64::engine::general_purpose::STANDARD.encode(altered)
+            )
+            .is_err());
+        assert!(fleet
+            .open("web", "main-20261111-zvt5", "FILES_SECRET", "AAAA")
+            .is_err());
     }
 }

@@ -437,14 +437,26 @@ mod prehashed_tests {
             .signed_headers_with_hash("POST", "/peer/log/append", hash, "node-b")
             .unwrap();
         follower
-            .verify(&axum::http::Method::POST, "/peer/log/append", &headers, &body, "node-b")
+            .verify(
+                &axum::http::Method::POST,
+                "/peer/log/append",
+                &headers,
+                &body,
+                "node-b",
+            )
             .expect("a prehashed signature verifies");
         // And the hash still binds the body: another body is refused.
         let headers = leader
             .signed_headers_with_hash("POST", "/peer/log/append", body_sha256_hex(&body), "node-b")
             .unwrap();
         assert!(follower
-            .verify(&axum::http::Method::POST, "/peer/log/append", &headers, b"another body", "node-b")
+            .verify(
+                &axum::http::Method::POST,
+                "/peer/log/append",
+                &headers,
+                b"another body",
+                "node-b"
+            )
             .is_err());
     }
 }

@@ -1008,6 +1008,7 @@ pub fn node_main(args: NodeArgs, exe: PathBuf, app_dir: &Path) -> Result<()> {
             release_log: Some(args.run.join("releases.jsonl")),
             create_cells_on_demand: false,
             external_storage: false,
+            inspect: false,
             interleave: true,
             template: false,
             // Spike 9: cells per executor process, from the environment.

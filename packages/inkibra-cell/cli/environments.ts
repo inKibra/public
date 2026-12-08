@@ -46,6 +46,14 @@ export type EnvironmentRoute = {
   purgedAt?: string;
   /** Where its cells are seeded from when first used (docs/environments.md, "Lazy fork"). */
   fork?: { environment: string; checkpoint: string };
+  /**
+   * `false`: the fleet gives it no name of its own
+   * (`<name>--<deployment>.<routing domain>`), so it answers only at its
+   * domains, or, with none, to nothing outside the fleet: other
+   * deployments still reach it by service binding (Wrangler's
+   * `workers_dev: false`). Set with `ownName` at creation, or `setOwnName`.
+   */
+  ownName?: false;
 };
 
 export type Routes = {
@@ -293,6 +301,8 @@ export type CreateOptions = {
   protected?: boolean;
   /** Outbound effects are off for a new environment unless this says otherwise. */
   switches?: EnvironmentSwitches;
+  /** `false`: no name of its own on the fleet (`EnvironmentRoute.ownName`). */
+  ownName?: boolean;
   now?: Date;
 };
 
@@ -420,9 +430,13 @@ export async function createEnvironment(
     deployment,
     name,
     id,
-    hostnames: [`${name}--${deployment}.${before.routes.routingDomain}`],
+    hostnames:
+      options.ownName === false
+        ? []
+        : [`${name}--${deployment}.${before.routes.routingDomain}`],
     state: 'active',
     ...(options.protected === true ? { protected: true } : {}),
+    ...(options.ownName === false ? { ownName: false as const } : {}),
     createdAt: at,
     ...(options.fork === undefined ? {} : { fork: options.fork }),
   };
@@ -646,6 +660,34 @@ export async function addDomain(
       return owner === undefined
         ? { ...route, hostnames: [...route.hostnames, host] }
         : route;
+    },
+  );
+}
+
+/**
+ * Gives an environment its own name on the fleet back (`on`), or takes it
+ * away: it then answers only at its domains (`EnvironmentRoute.ownName`).
+ */
+export async function setOwnName(
+  store: Store,
+  fleet: string,
+  deployment: string,
+  name: string,
+  on: boolean,
+) {
+  return changeRoute(
+    store,
+    fleet,
+    live(deployment, name),
+    `fleet ${fleet} has no environment ${deployment}/${name}`,
+    (route, routes) => {
+      const own = `${route.name}--${route.deployment}.${routes.routingDomain}`;
+      const others = route.hostnames.filter((h) => h !== own);
+      if (on) {
+        const { ownName: _, ...rest } = route;
+        return { ...rest, hostnames: [own, ...others] };
+      }
+      return { ...route, hostnames: others, ownName: false };
     },
   );
 }

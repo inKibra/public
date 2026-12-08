@@ -17,21 +17,13 @@ type Namespace = {
   get(id: unknown): { fetch(request: Request): Promise<Response> };
 };
 /** Bun's S3 client, as much of it as is used here. */
-type S3 = {
-  write(key: string, body: string | Uint8Array): Promise<number>;
-  file(key: string): {
-    text(): Promise<string>;
-    exists(): Promise<boolean>;
-    delete(): Promise<void>;
-    size: number;
-    stat(): Promise<{ size: number }>;
-  };
-};
 type R2 = {
   get(key: string): Promise<{ text(): Promise<string> } | null>;
-  put(key: string, body: string): Promise<unknown>;
+  put(key: string, body: string | Uint8Array): Promise<{ size: number } | null>;
+  head(key: string): Promise<{ size: number } | null>;
+  delete(key: string): Promise<void>;
 };
-type Env = { DIALER: Namespace; FILES: S3; FILES_R2: R2 };
+type Env = { DIALER: Namespace; FILES_R2: R2 };
 type Storage = { put(key: string, value: unknown): Promise<void> };
 type Peers = {
   plain?: string;
@@ -205,28 +197,33 @@ const WAYS: Record<
         ),
       storage,
     ),
-  // A bucket by Bun's own S3 client: a small object, and one of several parts.
+  // A bucket by R2's interface (the node's store): a small object, and a large one.
   s3: async (_peers, env) => {
-    await env.FILES.write('drill-s3/hello.txt', 'hello from s3');
+    await env.FILES_R2.put('drill-s3/hello.txt', 'hello from s3');
     const big = new Uint8Array(12 * 1024 * 1024).fill(7);
-    const wrote = await env.FILES.write('drill-s3/big.bin', big);
-    const stat = await env.FILES.file('drill-s3/big.bin').stat();
-    await env.FILES.file('drill-s3/big.bin').delete();
+    const wrote = (await env.FILES_R2.put('drill-s3/big.bin', big))?.size;
+    const stat = await env.FILES_R2.head('drill-s3/big.bin');
+    await env.FILES_R2.delete('drill-s3/big.bin');
     return {
-      text: await env.FILES.file('drill-s3/hello.txt').text(),
+      text:
+        (await (await env.FILES_R2.get('drill-s3/hello.txt'))?.text()) ?? null,
       wrote,
-      size: stat.size,
-      gone: !(await env.FILES.file('drill-s3/big.bin').exists()),
+      size: stat?.size,
+      gone: (await env.FILES_R2.head('drill-s3/big.bin')) === null,
+      keys: Object.keys(process.env).filter((name) =>
+        name.startsWith('FILES_'),
+      ),
     };
   },
-  // The same bucket by R2's interface: what the S3 client wrote, and a write of its own.
+  // The same bucket from the other process: what the first wrote, and a write of its own.
   r2: async (_peers, env) => {
     await env.FILES_R2.put('drill-s3/from-r2.txt', 'hello from r2');
     return (
       (await (await env.FILES_R2.get('drill-s3/hello.txt'))?.text()) ?? null
     );
   },
-  's3-reads-r2': (_peers, env) => env.FILES.file('drill-s3/from-r2.txt').text(),
+  's3-reads-r2': async (_peers, env) =>
+    (await (await env.FILES_R2.get('drill-s3/from-r2.txt'))?.text()) ?? null,
   // `node:https`, as an SDK's own HTTP client uses it.
   https: (peers) =>
     new Promise((resolve, reject) => {

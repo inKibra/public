@@ -12,7 +12,9 @@
 //   - a service account for the nodes with access to that bucket only, and
 //     an HMAC key for its S3-compatible API;
 //   - a regional managed instance group of spot VMs (`startup.sh` boots each
-//     one), autohealed on celld's node-local `/healthz`;
+//     one), autohealed on celld's node-local `/healthz`; and optionally
+//     (`standardSize`) a second group of standard VMs beside it, a floor of
+//     nodes preemption cannot take;
 //   - optionally (`costGuard`), a budget topic and a kill switch that resizes
 //     the group to 0 past a cost.
 //
@@ -42,7 +44,14 @@ export type GcpFleetSettings = {
   readonly bucket: string;
   /** The nodes' machine type first; any others, the group's fallback when it is stocked out. */
   readonly machineTypes: readonly [string, ...string[]];
+  /** The main group's nodes: spot unless `spot` is false. */
   readonly targetSize: number;
+  /**
+   * Standard (not spot) nodes beside a spot group, in a group of their own
+   * (`<prefix>-standard`): the fleet keeps serving when its spot nodes are
+   * preempted or stocked out, and their cells drain to these. Absent: none.
+   */
+  readonly standardSize?: number;
   /** The node artifact's object name in the bucket (`artifacts/cell-<sha>.tar.gz`). */
   readonly artifact: string;
   readonly runtime: {
@@ -82,6 +91,8 @@ export type GcpFleetSettings = {
 export type GcpFleet = {
   readonly bucket: gcp.storage.Bucket;
   readonly group: gcp.compute.RegionInstanceGroupManager;
+  /** The standard nodes beside a spot group (`standardSize`). */
+  readonly standardGroup: gcp.compute.RegionInstanceGroupManager | undefined;
   readonly nodeAccount: gcp.serviceaccount.Account;
   readonly hmac: gcp.storage.HmacKey;
   /** The topic the budget notifies (with `costGuard`). */
@@ -113,6 +124,14 @@ export function gcpFleet(settings: GcpFleetSettings): GcpFleet {
     region,
     natIpAllocateOption: 'AUTO_ONLY',
     sourceSubnetworkIpRangesToNat: 'ALL_SUBNETWORKS_ALL_IP_RANGES',
+    // Every Postgres branch of a provider can sit behind one address (all
+    // of PlanetScale's behind one PgBouncer), and NAT's default of 64 ports
+    // per node for one address and port capped a node at 64 connections to
+    // all of them: past that, connections were dropped. Ports grow with use.
+    enableEndpointIndependentMapping: false,
+    enableDynamicPortAllocation: true,
+    minPortsPerVm: 64,
+    maxPortsPerVm: 8192,
     logConfig: { enable: true, filter: 'ERRORS_ONLY' },
   });
   // Node to node: celld's public and internal listeners, the app process.
@@ -171,59 +190,64 @@ export function gcpFleet(settings: GcpFleetSettings): GcpFleet {
 
   // --- the nodes --------------------------------------------------------------
   const [machineType, ...fallbacks] = settings.machineTypes;
-  const template = new gcp.compute.RegionInstanceTemplate(prefix, {
-    region,
-    namePrefix: `${prefix}-`,
-    machineType,
-    tags: ['cell-node'],
-    labels,
-    disks: [
-      {
-        boot: true,
-        autoDelete: true,
-        sourceImage: 'ubuntu-os-cloud/ubuntu-2404-lts-amd64',
-        diskSizeGb: 20,
-        diskType: 'pd-balanced',
+  const standardScheduling = {
+    provisioningModel: 'STANDARD',
+    preemptible: false,
+    automaticRestart: true,
+    onHostMaintenance: 'MIGRATE',
+  };
+  const spotScheduling = {
+    provisioningModel: 'SPOT',
+    preemptible: true,
+    automaticRestart: false,
+    onHostMaintenance: 'TERMINATE',
+    // A managed group takes only STOP for spot VMs; it restarts a preempted one.
+    instanceTerminationAction: 'STOP',
+  };
+  const nodeTemplate = (
+    name: string,
+    scheduling: typeof standardScheduling | typeof spotScheduling,
+  ) =>
+    new gcp.compute.RegionInstanceTemplate(name, {
+      region,
+      namePrefix: `${name}-`,
+      machineType,
+      tags: ['cell-node'],
+      labels,
+      disks: [
+        {
+          boot: true,
+          autoDelete: true,
+          sourceImage: 'ubuntu-os-cloud/ubuntu-2404-lts-amd64',
+          diskSizeGb: 20,
+          diskType: 'pd-balanced',
+        },
+      ],
+      networkInterfaces: [{ subnetwork: subnet.id }],
+      scheduling,
+      serviceAccount: {
+        email: nodeAccount.email,
+        scopes: ['https://www.googleapis.com/auth/devstorage.read_write'],
       },
-    ],
-    networkInterfaces: [{ subnetwork: subnet.id }],
-    scheduling:
-      settings.spot === false
-        ? {
-            provisioningModel: 'STANDARD',
-            preemptible: false,
-            automaticRestart: true,
-            onHostMaintenance: 'MIGRATE',
-          }
-        : {
-            provisioningModel: 'SPOT',
-            preemptible: true,
-            automaticRestart: false,
-            onHostMaintenance: 'TERMINATE',
-            // A managed group takes only STOP for spot VMs; it restarts a preempted one.
-            instanceTerminationAction: 'STOP',
-          },
-    serviceAccount: {
-      email: nodeAccount.email,
-      scopes: ['https://www.googleapis.com/auth/devstorage.read_write'],
-    },
-    metadata: {
-      'startup-script': readFileSync(here('./startup.sh'), 'utf8'),
-      'cell-bucket': bucket.name,
-      'cell-fleet': settings.fleet,
-      'cell-artifact': settings.artifact,
-      'cell-idle-ms': String(settings.runtime.idleMs),
-      'cell-warm-executors': String(settings.runtime.warmExecutors),
-      'cell-log-followers': String(settings.runtime.logFollowers),
-      ...(settings.runtime.alarmDeadlineMs === undefined
-        ? {}
-        : {
-            'cell-alarm-deadline-ms': String(settings.runtime.alarmDeadlineMs),
-          }),
-      'cell-tunnel': settings.tunnel ? 'on' : 'off',
-      'enable-oslogin': 'TRUE',
-    },
-  });
+      metadata: {
+        'startup-script': readFileSync(here('./startup.sh'), 'utf8'),
+        'cell-bucket': bucket.name,
+        'cell-fleet': settings.fleet,
+        'cell-artifact': settings.artifact,
+        'cell-idle-ms': String(settings.runtime.idleMs),
+        'cell-warm-executors': String(settings.runtime.warmExecutors),
+        'cell-log-followers': String(settings.runtime.logFollowers),
+        ...(settings.runtime.alarmDeadlineMs === undefined
+          ? {}
+          : {
+              'cell-alarm-deadline-ms': String(
+                settings.runtime.alarmDeadlineMs,
+              ),
+            }),
+        'cell-tunnel': settings.tunnel ? 'on' : 'off',
+        'enable-oslogin': 'TRUE',
+      },
+    });
   const health = new gcp.compute.RegionHealthCheck(prefix, {
     region,
     checkIntervalSec: 10,
@@ -232,50 +256,72 @@ export function gcpFleet(settings: GcpFleetSettings): GcpFleet {
     unhealthyThreshold: 6,
     httpHealthCheck: { port: 7000, requestPath: '/healthz' },
   });
-  const group = new gcp.compute.RegionInstanceGroupManager(
+  const nodeGroup = (
+    name: string,
+    template: gcp.compute.RegionInstanceTemplate,
+    targetSize: number,
+  ) =>
+    new gcp.compute.RegionInstanceGroupManager(
+      name,
+      {
+        name,
+        region,
+        baseInstanceName: name,
+        targetSize,
+        distributionPolicyZones: [...settings.zones],
+        // BALANCED: spread across zones, but a stocked-out zone may be skipped (instance
+        // flexibility allows only ANY, ANY_SINGLE_ZONE and BALANCED).
+        distributionPolicyTargetShape: 'BALANCED',
+        versions: [{ instanceTemplate: template.selfLink, name: 'primary' }],
+        instanceFlexibilityPolicy: {
+          instanceSelections: [
+            { name: 'first', rank: 1, machineTypes: [machineType] },
+            ...(fallbacks.length > 0
+              ? [{ name: 'second', rank: 2, machineTypes: fallbacks }]
+              : []),
+          ],
+        },
+        autoHealingPolicies: { healthCheck: health.id, initialDelaySec: 600 },
+        // inKibra/core#1480: the fleet's runtime is the `artifact` (celld, the
+        // executor host, the shim, the pinned Bun); a node fetches it at boot.
+        // Updates are opportunistic: a new runtime reaches a node only when the
+        // group recreates it (autohealing, a scale-up, a replacement), so a less
+        // urgent runtime spreads by itself. `ops/roll.sh` pushes it now, one
+        // node at a time: a new node first, then an old one drains to warm peers.
+        // (A proactive update was tried and set aside: a regional group's fixed
+        // surge is 0 or at least its zone count, so a small fleet is replaced all
+        // at once, every cell moving to cold nodes: runtime-roll drill 1.)
+        updatePolicy: {
+          type: 'OPPORTUNISTIC',
+          minimalAction: 'REPLACE',
+          instanceRedistributionType: 'NONE',
+          maxSurgeFixed: 0,
+          maxUnavailableFixed: settings.zones.length,
+        },
+      },
+      { dependsOn: secrets },
+    );
+  const group = nodeGroup(
     prefix,
-    {
-      name: prefix,
-      region,
-      baseInstanceName: prefix,
-      targetSize: settings.targetSize,
-      distributionPolicyZones: [...settings.zones],
-      // BALANCED: spread across zones, but a stocked-out zone may be skipped (instance
-      // flexibility allows only ANY, ANY_SINGLE_ZONE and BALANCED).
-      distributionPolicyTargetShape: 'BALANCED',
-      versions: [{ instanceTemplate: template.selfLink, name: 'primary' }],
-      instanceFlexibilityPolicy: {
-        instanceSelections: [
-          { name: 'first', rank: 1, machineTypes: [machineType] },
-          ...(fallbacks.length > 0
-            ? [{ name: 'second', rank: 2, machineTypes: fallbacks }]
-            : []),
-        ],
-      },
-      autoHealingPolicies: { healthCheck: health.id, initialDelaySec: 600 },
-      // inKibra/core#1480: the fleet's runtime is the `artifact` (celld, the
-      // executor host, the shim, the pinned Bun); a node fetches it at boot.
-      // Updates are opportunistic: a new runtime reaches a node only when the
-      // group recreates it (autohealing, a scale-up, a replacement), so a less
-      // urgent runtime spreads by itself. `ops/roll.sh` pushes it now, one
-      // node at a time: a new node first, then an old one drains to warm peers.
-      // (A proactive update was tried and set aside: a regional group's fixed
-      // surge is 0 or at least its zone count, so a small fleet is replaced all
-      // at once, every cell moving to cold nodes: runtime-roll drill 1.)
-      updatePolicy: {
-        type: 'OPPORTUNISTIC',
-        minimalAction: 'REPLACE',
-        instanceRedistributionType: 'NONE',
-        maxSurgeFixed: 0,
-        maxUnavailableFixed: settings.zones.length,
-      },
-    },
-    { dependsOn: secrets },
+    nodeTemplate(
+      prefix,
+      settings.spot === false ? standardScheduling : spotScheduling,
+    ),
+    settings.targetSize,
   );
+  const standardGroup =
+    settings.spot !== false && (settings.standardSize ?? 0) > 0
+      ? nodeGroup(
+          `${prefix}-standard`,
+          nodeTemplate(`${prefix}-standard`, standardScheduling),
+          settings.standardSize ?? 0,
+        )
+      : undefined;
 
   return {
     bucket,
     group,
+    standardGroup,
     nodeAccount,
     hmac,
     budgetTopic:
@@ -285,8 +331,8 @@ export function gcpFleet(settings: GcpFleetSettings): GcpFleet {
   };
 }
 
-// The kill switch: a function on the budget's topic that resizes the group to
-// 0 once the cost passes `killAtUsd`. It runs as its own account, allowed to
+// The kill switch: a function on the budget's topic that resizes the (main)
+// group to 0 once the cost passes `killAtUsd`. It runs as its own account, allowed to
 // change the project's instance groups and nothing else. The budget itself
 // is made in the billing console by the billing account's administrator,
 // unless `budget` names the account (the deployer then needs a billing role).

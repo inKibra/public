@@ -332,6 +332,44 @@ Still as `docs/native-api.md` lists it: deferred, "a change feed from cell
 revisions into shared Postgres: new work". Nothing has been decided or
 built.
 
+### gRPC: Bun speaks it, the node does not pass it
+
+Written down 6 Dec 2026, against Cloudflare's gRPC for Workers (private
+beta: inbound `connect(socket)` through Spectrum, sockets passed to Durable
+Objects and Containers, and gRPC translated to gRPC-web at the edge).
+
+Bun's `node:http2` serves and calls gRPC (`@grpc/grpc-js`), but none of it
+reaches the network on Cell today:
+
+- **Inbound is HTTP/1.1 at each hop.** The tunnel delivers to celld's
+  listener, which is hyper's `http1::Builder` (`crates/celld/main.rs`), and
+  celld proxies to the app's `Bun.serve()` on a unix socket
+  (`executor/app-entry.ts`). gRPC needs HTTP/2 and trailers.
+- **Outbound, the app process has no network.** `fetch` leaves through the
+  egress proxy and raw TCP only through `connect()`; `node:net`,
+  `node:http2` and `Bun.connect` reach nothing (`docs/native-api.md`).
+
+What should work already, untested: gRPC-web and Connect over `fetch`, both
+ways (plain HTTP/1.1 POSTs).
+
+To match Cloudflare:
+
+1. HTTP/2 at the node: celld's listener on hyper's auto builder (HTTP/1 and
+   HTTP/2), and the tunnel's origin set to HTTP/2 (cloudflared
+   `http2Origin`), so gRPC and its trailers arrive.
+2. Translation in celld, as Cloudflare's edge does: gRPC in becomes gRPC-web
+   on the app's existing socket; the answer goes back as gRPC frames and
+   trailers; an outgoing gRPC-web `fetch` leaves as gRPC. The app does not
+   change.
+3. Later: `node:net` and `node:http2` sockets through the host's `connect()`
+   path (the open work above), so `@grpc/grpc-js` runs as is; and inbound
+   raw TCP (`connect(socket)` handlers) with an ingress for it (Spectrum to a
+   TCP load balancer, or a bridge Worker that carries the bytes over a
+   WebSocket, as the mail bridge does).
+
+First, a Connect / gRPC-web round trip on cell-dev, to confirm what already
+works. Wait for Cloudflare's API to leave beta before matching its shape.
+
 ## The soak fleet as a standby
 
 The GCP soak fleet (`soak/`) is kept as a ready alternative to Cloudflare.

@@ -1651,15 +1651,26 @@ impl LtxRepl {
             compaction_min_bytes: compaction.map_or(u64::MAX, |config| config.min_bytes),
             paged_restore: AtomicBool::new(config.paged_restore),
             continue_epochs: std::env::var("CELLD_LTX_CONTINUE").map_or(true, |value| value != "0"),
-            rebase_epochs: std::env::var("CELLD_LTX_REBASE_EPOCHS").ok().and_then(|value| value.parse().ok()).unwrap_or(8),
-            rebase_percent: std::env::var("CELLD_LTX_REBASE_PERCENT").ok().and_then(|value| value.parse().ok()).unwrap_or(50),
+            rebase_epochs: std::env::var("CELLD_LTX_REBASE_EPOCHS")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(8),
+            rebase_percent: std::env::var("CELLD_LTX_REBASE_PERCENT")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(50),
             paged_fleet: AtomicBool::new(false),
             paged_min_bytes: AtomicU64::new(config.paged_min_bytes),
             hydrate_bytes_per_s: config.hydrate_bytes_per_s,
             hydrations: Arc::new(Semaphore::new(1)),
             prewarms: Arc::new(Semaphore::new(2)),
             pending_rebases: Mutex::new(std::collections::BTreeSet::new()),
-            rebase_max_bytes: std::env::var("CELLD_LTX_REBASE_MAX_MB").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(512) * 1024 * 1024,
+            rebase_max_bytes: std::env::var("CELLD_LTX_REBASE_MAX_MB")
+                .ok()
+                .and_then(|value| value.parse::<u64>().ok())
+                .unwrap_or(512)
+                * 1024
+                * 1024,
             preserved,
             dirty_ship,
             dirty_tails: Mutex::new(BTreeMap::new()),
@@ -1943,7 +1954,10 @@ impl LtxRepl {
     }
 
     fn recovery_pin_key(&self, cell: &str) -> celld_ltx::object_store::path::Path {
-        celld_ltx::object_store::path::Path::from(format!("{}cells/{cell}/ltx/pinned.json", self.prefix))
+        celld_ltx::object_store::path::Path::from(format!(
+            "{}cells/{cell}/ltx/pinned.json",
+            self.prefix
+        ))
     }
 
     /// inKibra Cell: marks (or unmarks) the cell as having a recovery pin:
@@ -2273,7 +2287,11 @@ impl LtxRepl {
             .iter()
             .map(|(_, bytes)| std::io::Cursor::new(bytes.as_slice()))
             .collect();
-        let mut compactor = celld_ltx::compactor::Compactor::with_page_checksums(Vec::new(), readers, page_checksums());
+        let mut compactor = celld_ltx::compactor::Compactor::with_page_checksums(
+            Vec::new(),
+            readers,
+            page_checksums(),
+        );
         // The gathered frames are no-checksum WAL-segment files, so the
         // merged header must be too — a checksummed output header fails
         // encode validation against checksum-less inputs (the same flag
@@ -2403,8 +2421,21 @@ impl LtxRepl {
     /// inKibra Cell (warm handoff): the cells this node holds whole, the
     /// largest database first.
     pub fn resident(&self) -> Vec<(String, u64)> {
-        let mut cells: Vec<(String, u64)> = self.cells.lock().unwrap().iter().filter(|(_, handle)| handle.paged_vfs.is_none()).map(|(key, _)| key.clone()).collect();
-        cells.sort_by_cached_key(|(cell, epoch)| std::cmp::Reverse(self.ltx_host.metadata(&self.db_path(cell, *epoch)).map_or(0, |metadata| metadata.len)));
+        let mut cells: Vec<(String, u64)> = self
+            .cells
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, handle)| handle.paged_vfs.is_none())
+            .map(|(key, _)| key.clone())
+            .collect();
+        cells.sort_by_cached_key(|(cell, epoch)| {
+            std::cmp::Reverse(
+                self.ltx_host
+                    .metadata(&self.db_path(cell, *epoch))
+                    .map_or(0, |metadata| metadata.len),
+            )
+        });
         cells
     }
 
@@ -2420,7 +2451,10 @@ impl LtxRepl {
             }
             // A copy still being built has no position yet: judge it by its
             // directory.
-            let age = self.ltx_host.file_age(&entry.path.join("pos")).or_else(|_| self.ltx_host.file_age(&entry.path));
+            let age = self
+                .ltx_host
+                .file_age(&entry.path.join("pos"))
+                .or_else(|_| self.ltx_host.file_age(&entry.path));
             if age.is_ok_and(|age| age >= max_age) {
                 let _ = self.ltx_host.remove_dir_all(&entry.path);
             }
@@ -2461,7 +2495,9 @@ impl LtxRepl {
                     "a base image was made of a closed cell's chain"
                 ),
                 Ok(None) => {}
-                Err(error) => warn!(event = "ltx_background_base_failed", cell, epoch, error = %format!("{error:#}"), "no base image was made"),
+                Err(error) => {
+                    warn!(event = "ltx_background_base_failed", cell, epoch, error = %format!("{error:#}"), "no base image was made")
+                }
             }
         }
     }
@@ -2475,35 +2511,81 @@ impl LtxRepl {
     /// elsewhere, while this runs. `None` when the chain is not due one (a
     /// base was made meanwhile), or is larger than is built in memory.
     /// `(last transaction, objects read, bytes read)`.
-    pub async fn rebase_from_bucket(&self, cell: &str, epoch: u64) -> anyhow::Result<Option<(u64, usize, u64)>> {
-        let chain = self.epoch_chain_below(cell, u64::MAX, Some(epoch.saturating_add(1))).await?.ok_or_else(|| anyhow!("the bucket holds nothing of {cell} through e{epoch}"))?;
+    pub async fn rebase_from_bucket(
+        &self,
+        cell: &str,
+        epoch: u64,
+    ) -> anyhow::Result<Option<(u64, usize, u64)>> {
+        let chain = self
+            .epoch_chain_below(cell, u64::MAX, Some(epoch.saturating_add(1)))
+            .await?
+            .ok_or_else(|| anyhow!("the bucket holds nothing of {cell} through e{epoch}"))?;
         let spans = chain.spans();
-        anyhow::ensure!(spans.first().is_some_and(|(_, lo)| *lo == TXID(1)), "{cell}'s chain has no base");
-        anyhow::ensure!(spans.last().map(|(e, _)| *e) == Some(epoch), "the bucket's chain of {cell} does not end at e{epoch}");
-        let plan = replica::calc_restore_plan(&chain, TXID(0)).await.map_err(|error| anyhow!("base plan {cell}: {error}"))?;
+        anyhow::ensure!(
+            spans.first().is_some_and(|(_, lo)| *lo == TXID(1)),
+            "{cell}'s chain has no base"
+        );
+        anyhow::ensure!(
+            spans.last().map(|(e, _)| *e) == Some(epoch),
+            "the bucket's chain of {cell} does not end at e{epoch}"
+        );
+        let plan = replica::calc_restore_plan(&chain, TXID(0))
+            .await
+            .map_err(|error| anyhow!("base plan {cell}: {error}"))?;
         let bytes: u64 = plan.iter().map(|info| info.size.max(0) as u64).sum();
-        let base: u64 = plan.iter().filter(|info| info.min_txid == TXID(1)).map(|info| info.size.max(0) as u64).sum();
-        let max_txid = plan.iter().map(|info| info.max_txid).max().unwrap_or(TXID(0));
+        let base: u64 = plan
+            .iter()
+            .filter(|info| info.min_txid == TXID(1))
+            .map(|info| info.size.max(0) as u64)
+            .sum();
+        let max_txid = plan
+            .iter()
+            .map(|info| info.max_txid)
+            .max()
+            .unwrap_or(TXID(0));
         // (The database's size, to within what its changes rewrote: the plan's bytes.)
-        if !rebase_due(u32::try_from(spans.len()).unwrap_or(u32::MAX), bytes.saturating_sub(base), bytes, self.rebase_epochs, self.rebase_percent) {
+        if !rebase_due(
+            u32::try_from(spans.len()).unwrap_or(u32::MAX),
+            bytes.saturating_sub(base),
+            bytes,
+            self.rebase_epochs,
+            self.rebase_percent,
+        ) {
             return Ok(None);
         }
         if bytes > self.rebase_max_bytes {
-            info!(event = "ltx_background_base_skipped", cell, epoch, bytes, max = self.rebase_max_bytes, "the chain is larger than a base is built for");
+            info!(
+                event = "ltx_background_base_skipped",
+                cell,
+                epoch,
+                bytes,
+                max = self.rebase_max_bytes,
+                "the chain is larger than a base is built for"
+            );
             return Ok(None);
         }
-        let _move = self.move_budget.acquire(bytes, crate::move_budget::MovePriority::Restore).await;
+        let _move = self
+            .move_budget
+            .acquire(bytes, crate::move_budget::MovePriority::Restore)
+            .await;
         let mut files = Vec::with_capacity(plan.len());
         for info in &plan {
-            files.push(chain.open_ltx_file(info.level, info.min_txid, info.max_txid).await.map_err(|error| anyhow!("base {cell} e{epoch}: {error}"))?);
+            files.push(
+                chain
+                    .open_ltx_file(info.level, info.min_txid, info.max_txid)
+                    .await
+                    .map_err(|error| anyhow!("base {cell} e{epoch}: {error}"))?,
+            );
         }
         let objects = files.len();
         let timestamp = self.ltx_host.now_unix_millis();
         let snapshot = asyncrt::blocking(move || -> anyhow::Result<Vec<u8>> {
             // (Each file is checked against its own checksum as it is decoded.)
-            let image = replica::build_image(&files).map_err(|error| anyhow!("build the image: {error}"))?;
+            let image = replica::build_image(&files)
+                .map_err(|error| anyhow!("build the image: {error}"))?;
             drop(files);
-            replica::snapshot_of_image(image, max_txid, timestamp).map_err(|error| anyhow!("encode the image: {error}"))
+            replica::snapshot_of_image(image, max_txid, timestamp)
+                .map_err(|error| anyhow!("encode the image: {error}"))
         })
         .await??;
         let info = self
@@ -2511,7 +2593,12 @@ impl LtxRepl {
             .write_ltx_file(replica::SNAPSHOT_LEVEL, TXID(1), max_txid, &snapshot)
             .await
             .map_err(|error| anyhow!("publish the base of {cell} e{epoch}: {error}"))?;
-        anyhow::ensure!(info.level == replica::SNAPSHOT_LEVEL && info.min_txid == TXID(1) && info.max_txid == max_txid, "the base's metadata does not match the chain");
+        anyhow::ensure!(
+            info.level == replica::SNAPSHOT_LEVEL
+                && info.min_txid == TXID(1)
+                && info.max_txid == max_txid,
+            "the base's metadata does not match the chain"
+        );
         Ok(Some((max_txid.0, objects, bytes)))
     }
 
@@ -2520,29 +2607,53 @@ impl LtxRepl {
     /// it reached. The copy is used only by `adopt_warm`. Returns that
     /// position and the bytes read.
     pub async fn prewarm(&self, cell: &str, epoch: u64) -> anyhow::Result<(u64, u64)> {
-        let chain = self.epoch_chain_below(cell, u64::MAX, None).await?.ok_or_else(|| anyhow!("the bucket holds nothing of {cell}"))?;
+        let chain = self
+            .epoch_chain_below(cell, u64::MAX, None)
+            .await?
+            .ok_or_else(|| anyhow!("the bucket holds nothing of {cell}"))?;
         let spans = chain.spans();
-        anyhow::ensure!(spans.first().is_some_and(|(_, lo)| *lo == TXID(1)), "{cell}'s chain has no base");
-        anyhow::ensure!(spans.last().map(|(e, _)| *e) == Some(epoch), "the bucket's newest epoch of {cell} is not e{epoch}");
-        let plan = replica::calc_restore_plan(&chain, TXID(0)).await.map_err(|error| anyhow!("prewarm plan {cell}: {error}"))?;
+        anyhow::ensure!(
+            spans.first().is_some_and(|(_, lo)| *lo == TXID(1)),
+            "{cell}'s chain has no base"
+        );
+        anyhow::ensure!(
+            spans.last().map(|(e, _)| *e) == Some(epoch),
+            "the bucket's newest epoch of {cell} is not e{epoch}"
+        );
+        let plan = replica::calc_restore_plan(&chain, TXID(0))
+            .await
+            .map_err(|error| anyhow!("prewarm plan {cell}: {error}"))?;
         let txid = plan.iter().map(|info| info.max_txid.0).max().unwrap_or(0);
         let bytes: u64 = plan.iter().map(|info| info.size.max(0) as u64).sum();
         // Two copies at a time, and each image built off the async runtime:
         // the node's own cells are being served on it.
-        let _one = self.prewarms.acquire().await.map_err(|_| anyhow!("prewarm is closed"))?;
-        let _move = self.move_budget.acquire(bytes, crate::move_budget::MovePriority::Restore).await;
+        let _one = self
+            .prewarms
+            .acquire()
+            .await
+            .map_err(|_| anyhow!("prewarm is closed"))?;
+        let _move = self
+            .move_budget
+            .acquire(bytes, crate::move_budget::MovePriority::Restore)
+            .await;
         self.sweep_warm(WARM_COPY_MAX_AGE);
         let directory = self.warm_dir(cell);
         let _ = self.ltx_host.remove_dir_all(&directory);
         self.ltx_host.create_dir_all(&directory)?;
         let mut files = Vec::with_capacity(plan.len());
         for info in &plan {
-            files.push(chain.open_ltx_file(info.level, info.min_txid, info.max_txid).await.map_err(|error| anyhow!("prewarm {cell} e{epoch}: {error}"))?);
+            files.push(
+                chain
+                    .open_ltx_file(info.level, info.min_txid, info.max_txid)
+                    .await
+                    .map_err(|error| anyhow!("prewarm {cell} e{epoch}: {error}"))?,
+            );
         }
         let path = directory.join("db.sqlite");
         asyncrt::blocking(move || -> anyhow::Result<()> {
             use std::io::Write;
-            let image = replica::build_image(&files).map_err(|error| anyhow!("build the copy: {error}"))?;
+            let image =
+                replica::build_image(&files).map_err(|error| anyhow!("build the copy: {error}"))?;
             drop(files);
             let mut file = std::fs::File::create(&path)?;
             file.write_all(&image)?;
@@ -2550,7 +2661,8 @@ impl LtxRepl {
             Ok(())
         })
         .await??;
-        self.ltx_host.write(&directory.join("pos"), format!("{epoch} {txid}").as_bytes())?;
+        self.ltx_host
+            .write(&directory.join("pos"), format!("{epoch} {txid}").as_bytes())?;
         Ok((txid, bytes))
     }
 
@@ -2562,13 +2674,24 @@ impl LtxRepl {
     /// database's. `None`, with the copy removed, for anything else: the
     /// caller restores from the bucket. `(files, bytes, download_us,
     /// apply_us)` of the tail.
-    async fn adopt_warm(&self, cell: &str, chain: &EpochChain<ObjectStoreClient>, dst: &Path) -> Option<(usize, u64, u64, u64)> {
+    async fn adopt_warm(
+        &self,
+        cell: &str,
+        chain: &EpochChain<ObjectStoreClient>,
+        dst: &Path,
+    ) -> Option<(usize, u64, u64, u64)> {
         let directory = self.warm_dir(cell);
-        let copy = self.ltx_host.read(&directory.join("pos")).ok().and_then(|bytes| {
-            let text = String::from_utf8(bytes).ok()?;
-            let mut fields = text.split_whitespace().map(|field| field.parse::<u64>().ok());
-            Some((fields.next()??, fields.next()??))
-        });
+        let copy = self
+            .ltx_host
+            .read(&directory.join("pos"))
+            .ok()
+            .and_then(|bytes| {
+                let text = String::from_utf8(bytes).ok()?;
+                let mut fields = text
+                    .split_whitespace()
+                    .map(|field| field.parse::<u64>().ok());
+                Some((fields.next()??, fields.next()??))
+            });
         let expected = crate::warm::take_expected(cell);
         if copy.is_none() && expected.is_none() {
             return None;
@@ -2617,12 +2740,25 @@ impl LtxRepl {
         let _ = self.ltx_host.remove_dir_all(&directory);
         match adopted {
             Ok(tail) => {
-                info!(event = "warm_handoff", cell, files = tail.0, bytes = tail.1, download_us = tail.2, apply_us = tail.3, "took a handed-off cell from this node's copy");
+                info!(
+                    event = "warm_handoff",
+                    cell,
+                    files = tail.0,
+                    bytes = tail.1,
+                    download_us = tail.2,
+                    apply_us = tail.3,
+                    "took a handed-off cell from this node's copy"
+                );
                 Some(tail)
             }
             Err(error) => {
                 let _ = self.ltx_host.remove_file(dst);
-                info!(event = "warm_handoff_fallback", cell, reason = format!("{error:#}"), "restoring a handed-off cell from the bucket");
+                info!(
+                    event = "warm_handoff_fallback",
+                    cell,
+                    reason = format!("{error:#}"),
+                    "restoring a handed-off cell from the bucket"
+                );
                 None
             }
         }
@@ -2643,7 +2779,11 @@ impl LtxRepl {
             size => u64::from(size),
         };
         let bytes = file.file_len()?;
-        anyhow::ensure!(page_size >= 512 && bytes % page_size == 0, "{} is not a whole database ({bytes} bytes, page size {page_size})", path.display());
+        anyhow::ensure!(
+            page_size >= 512 && bytes % page_size == 0,
+            "{} is not a whole database ({bytes} bytes, page size {page_size})",
+            path.display()
+        );
         Ok(u32::try_from(bytes / page_size)?)
     }
 
@@ -2758,7 +2898,9 @@ impl LtxRepl {
             let cut_path = self.db_path(cell, epoch - 1).with_extension("cut");
             let cut = self.ltx_host.read(&cut_path).ok().and_then(|bytes| {
                 let text = String::from_utf8(bytes).ok()?;
-                let mut fields = text.split_whitespace().map(|field| field.parse::<u64>().ok());
+                let mut fields = text
+                    .split_whitespace()
+                    .map(|field| field.parse::<u64>().ok());
                 Some((fields.next()??, fields.next()??, fields.next()??))
             });
             let _ = self.ltx_host.remove_file(&cut_path);
@@ -2766,7 +2908,12 @@ impl LtxRepl {
                 continuation = Some((TXID(cut + 1), self.page_count(&dst)?));
                 chain_below = (u32::try_from(spans).unwrap_or(u32::MAX), tail);
             }
-            info!(cell, epoch, continued = continuation.is_some(), "reused local eviction snapshot");
+            info!(
+                cell,
+                epoch,
+                continued = continuation.is_some(),
+                "reused local eviction snapshot"
+            );
             restored = true;
         } else if !fresh {
             // Restore the newest durable epoch's full contiguous chain. The
@@ -2873,8 +3020,15 @@ impl LtxRepl {
                 }
                 if let Some((plan, plan_us, map, map_us)) = paged {
                     let plan_bytes: u64 = plan.iter().map(|info| info.size.max(0) as u64).sum();
-                    let base_bytes: u64 = plan.iter().filter(|info| info.min_txid == TXID(1)).map(|info| info.size.max(0) as u64).sum();
-                    chain_below = (u32::try_from(spans.len()).unwrap_or(u32::MAX), plan_bytes.saturating_sub(base_bytes));
+                    let base_bytes: u64 = plan
+                        .iter()
+                        .filter(|info| info.min_txid == TXID(1))
+                        .map(|info| info.size.max(0) as u64)
+                        .sum();
+                    chain_below = (
+                        u32::try_from(spans.len()).unwrap_or(u32::MAX),
+                        plan_bytes.saturating_sub(base_bytes),
+                    );
                     let mut readers: Vec<(TXID, Box<dyn celld_ltx::paged::RangeReader>)> =
                         Vec::with_capacity(spans.len());
                     for (span_epoch, lo) in &spans {
@@ -2937,8 +3091,15 @@ impl LtxRepl {
                         .await
                         .map_err(|error| anyhow!("restore plan {cell} e{from}: {error}"))?;
                     let plan_bytes: u64 = plan.iter().map(|info| info.size.max(0) as u64).sum();
-                    let base_bytes: u64 = plan.iter().filter(|info| info.min_txid == TXID(1)).map(|info| info.size.max(0) as u64).sum();
-                    chain_below = (u32::try_from(spans.len()).unwrap_or(u32::MAX), plan_bytes.saturating_sub(base_bytes));
+                    let base_bytes: u64 = plan
+                        .iter()
+                        .filter(|info| info.min_txid == TXID(1))
+                        .map(|info| info.size.max(0) as u64)
+                        .sum();
+                    chain_below = (
+                        u32::try_from(spans.len()).unwrap_or(u32::MAX),
+                        plan_bytes.saturating_sub(base_bytes),
+                    );
                     let warm = self.adopt_warm(cell, &chain, &dst).await;
                     if let Some((files, bytes, download_us, apply_us)) = warm {
                         remote_restore = Some(RemoteRestoreTiming {
@@ -2955,44 +3116,50 @@ impl LtxRepl {
                             levels: "warm".to_string(),
                         });
                     } else {
-                    let _move = self
-                        .move_budget
-                        .acquire(plan_bytes, crate::move_budget::MovePriority::Restore)
-                        .await;
-                    let stats = replica::restore_timed_with_host_and_download_slots(
-                        &chain,
-                        &dst,
-                        TXID(0),
-                        self.ltx_host.clone(),
-                        self.restore_slots.clone(),
-                    )
-                    .await
-                    .map_err(|error| anyhow!("restore {cell} e{from}: {error}"))?;
-                    let levels = stats
-                        .plan
-                        .by_level
-                        .iter()
-                        .map(|(level, count)| format!("L{level}:{count}"))
-                        .collect::<Vec<_>>()
-                        .join(" ");
-                    remote_restore = Some(RemoteRestoreTiming {
-                        started_mono_ms: remote_started_mono_ms,
-                        from,
-                        source_lookup_us,
-                        plan_us: stats.plan_us,
-                        map_us: 0,
-                        download_us: stats.download_us,
-                        apply_us: stats.apply_us,
-                        objects: stats.plan.objects,
-                        bytes: stats.plan.bytes,
-                        paged: false,
-                        levels,
-                    });
+                        let _move = self
+                            .move_budget
+                            .acquire(plan_bytes, crate::move_budget::MovePriority::Restore)
+                            .await;
+                        let stats = replica::restore_timed_with_host_and_download_slots(
+                            &chain,
+                            &dst,
+                            TXID(0),
+                            self.ltx_host.clone(),
+                            self.restore_slots.clone(),
+                        )
+                        .await
+                        .map_err(|error| anyhow!("restore {cell} e{from}: {error}"))?;
+                        let levels = stats
+                            .plan
+                            .by_level
+                            .iter()
+                            .map(|(level, count)| format!("L{level}:{count}"))
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        remote_restore = Some(RemoteRestoreTiming {
+                            started_mono_ms: remote_started_mono_ms,
+                            from,
+                            source_lookup_us,
+                            plan_us: stats.plan_us,
+                            map_us: 0,
+                            download_us: stats.download_us,
+                            apply_us: stats.apply_us,
+                            objects: stats.plan.objects,
+                            bytes: stats.plan.bytes,
+                            paged: false,
+                            levels,
+                        });
                     }
                     if self.continues() {
                         continuation = Some((TXID(chain.max_txid().0 + 1), self.page_count(&dst)?));
                     }
-                    info!(cell, from, to = epoch, continued = continuation.is_some(), "restored remote replica");
+                    info!(
+                        cell,
+                        from,
+                        to = epoch,
+                        continued = continuation.is_some(),
+                        "restored remote replica"
+                    );
                     restored = true;
                 }
             }
@@ -3099,8 +3266,16 @@ impl LtxRepl {
                 })
             });
         let handle = Arc::new(Cell {
-            chain_spans: if continuation.is_some() { chain_below.0 } else { 0 },
-            chain_tail: if continuation.is_some() { chain_below.1 } else { 0 },
+            chain_spans: if continuation.is_some() {
+                chain_below.0
+            } else {
+                0
+            },
+            chain_tail: if continuation.is_some() {
+                chain_below.1
+            } else {
+                0
+            },
             rebased: AtomicBool::new(false),
             snapshot_declined: AtomicBool::new(false),
             rebase_later: AtomicBool::new(false),
@@ -3278,7 +3453,9 @@ impl LtxRepl {
                 .await;
                 // (Ahead of a reader that is walking the file, the fill is
                 // not paced: the reader is waiting for these pages.)
-                let ahead = step.as_ref().is_ok_and(|(hydrator, _)| hydrator.following());
+                let ahead = step
+                    .as_ref()
+                    .is_ok_and(|(hydrator, _)| hydrator.following());
                 let progress = match step {
                     Ok((hydrator_, Ok(progress))) => {
                         hydrator = hydrator_;
@@ -3397,7 +3574,11 @@ impl LtxRepl {
                 }
             }
         }
-        let warm = self.ltx_host.metadata(&self.warm_dir(cell).join("db.sqlite")).ok().map(|metadata| metadata.len);
+        let warm = self
+            .ltx_host
+            .metadata(&self.warm_dir(cell).join("db.sqlite"))
+            .ok()
+            .map(|metadata| metadata.len);
         serde_json::json!({ "open": running, "keptImages": kept, "handoffCopyBytes": warm })
     }
 
@@ -3408,12 +3589,20 @@ impl LtxRepl {
         let read = |key: String| {
             let store = self.store.clone();
             async move {
-                let bytes = store.get(&ObjPath::from(key)).await.ok()?.bytes().await.ok()?;
+                let bytes = store
+                    .get(&ObjPath::from(key))
+                    .await
+                    .ok()?
+                    .bytes()
+                    .await
+                    .ok()?;
                 serde_json::from_slice::<serde_json::Value>(&bytes).ok()
             }
         };
         let owner = read(format!("{}cells/{cell}/own.json", self.prefix)).await;
-        let pinned = read(format!("{}cells/{cell}/ltx/pinned.json", self.prefix)).await.is_some();
+        let pinned = read(format!("{}cells/{cell}/ltx/pinned.json", self.prefix))
+            .await
+            .is_some();
         let retired = read(format!("{}cells/{cell}/ltx/retired.json", self.prefix)).await;
         let listed = self.nonempty_epochs(cell).await.unwrap_or_default();
         let total = listed.len();
@@ -3460,16 +3649,23 @@ impl LtxRepl {
         };
         let path = self.db_path(cell, epoch);
         asyncrt::blocking(move || -> anyhow::Result<bool> {
-            let mut hydrator = celld_ltx::paged_vfs::Hydrator::open(&name, &path).map_err(|error| anyhow!("fill: {error}"))?.unpaced();
+            let mut hydrator = celld_ltx::paged_vfs::Hydrator::open(&name, &path)
+                .map_err(|error| anyhow!("fill: {error}"))?
+                .unpaced();
             // One step walks the cut to its end.
-            Ok(hydrator.step(u32::MAX).map_err(|error| anyhow!("fill: {error}"))?.complete())
+            Ok(hydrator
+                .step(u32::MAX)
+                .map_err(|error| anyhow!("fill: {error}"))?
+                .complete())
         })
         .await?
     }
 
     /// inKibra Cell: whether a paged cell still has pages to fetch.
     pub fn filling(&self, cell: &str, epoch: u64) -> bool {
-        self.paged_vfs_name(cell, epoch).is_some_and(|name| celld_ltx::paged_vfs::hydration(&name).is_some_and(|hydration| !hydration.complete()))
+        self.paged_vfs_name(cell, epoch).is_some_and(|name| {
+            celld_ltx::paged_vfs::hydration(&name).is_some_and(|hydration| !hydration.complete())
+        })
     }
 
     pub fn paged_vfs_name(&self, cell: &str, epoch: u64) -> Option<String> {
@@ -3943,13 +4139,25 @@ impl LtxRepl {
         // image only when the chain is due one (`rebase_due`); otherwise the
         // close proves durability through the change files, as for a cell
         // whose image was declined, and the next epoch continues the chain.
-        if self.continues() && handle.paged_vfs.is_none() && !handle.snapshot_declined.load(Ordering::Relaxed) {
-            let bytes = self.ltx_host.metadata(&self.db_path(cell, epoch)).map_or(0, |metadata| metadata.len);
+        if self.continues()
+            && handle.paged_vfs.is_none()
+            && !handle.snapshot_declined.load(Ordering::Relaxed)
+        {
+            let bytes = self
+                .ltx_host
+                .metadata(&self.db_path(cell, epoch))
+                .map_or(0, |metadata| metadata.len);
             let tail = handle.chain_tail.saturating_add(captured_bytes(&handle));
             // A cell a peer holds a copy of is handed to it without an
             // image: that upload is what its callers would wait for. The
             // chain stays due, and a later idle close gives it its base.
-            let due = rebase_due(handle.chain_spans.saturating_add(1), tail, bytes, self.rebase_epochs, self.rebase_percent);
+            let due = rebase_due(
+                handle.chain_spans.saturating_add(1),
+                tail,
+                bytes,
+                self.rebase_epochs,
+                self.rebase_percent,
+            );
             if crate::warm::prewarmed(cell) || !due {
                 handle.snapshot_declined.store(true, Ordering::Relaxed);
             } else if bytes > self.snapshot_budget_bytes.load(Ordering::Relaxed) {
@@ -3964,30 +4172,38 @@ impl LtxRepl {
         } else if self.continues() && handle.paged_vfs.is_some() {
             // A paged cell closes through its change files; its chain is
             // cut back the same way.
-            let bytes = self.ltx_host.metadata(&self.db_path(cell, epoch)).map_or(0, |metadata| metadata.len);
+            let bytes = self
+                .ltx_host
+                .metadata(&self.db_path(cell, epoch))
+                .map_or(0, |metadata| metadata.len);
             let tail = handle.chain_tail.saturating_add(captured_bytes(&handle));
-            if rebase_due(handle.chain_spans.saturating_add(1), tail, bytes, self.rebase_epochs, self.rebase_percent) {
+            if rebase_due(
+                handle.chain_spans.saturating_add(1),
+                tail,
+                bytes,
+                self.rebase_epochs,
+                self.rebase_percent,
+            ) {
                 handle.rebase_later.store(true, Ordering::Relaxed);
             }
         }
         // Reserve the snapshot's bytes (the database file's size) in the
         // node's move budget, held through the upload (#1488). A paged cell,
         // or one whose snapshot was declined, builds no image.
-        let _move = if handle.paged_vfs.is_none()
-            && !handle.snapshot_declined.load(Ordering::Relaxed)
-        {
-            let bytes = self
-                .ltx_host
-                .metadata(&self.db_path(cell, epoch))
-                .map_or(0, |metadata| metadata.len);
-            Some(
-                self.move_budget
-                    .acquire(bytes, crate::move_budget::MovePriority::Handoff)
-                    .await,
-            )
-        } else {
-            None
-        };
+        let _move =
+            if handle.paged_vfs.is_none() && !handle.snapshot_declined.load(Ordering::Relaxed) {
+                let bytes = self
+                    .ltx_host
+                    .metadata(&self.db_path(cell, epoch))
+                    .map_or(0, |metadata| metadata.len);
+                Some(
+                    self.move_budget
+                        .acquire(bytes, crate::move_budget::MovePriority::Handoff)
+                        .await,
+                )
+            } else {
+                None
+            };
         let (snapshot, compaction_pause) = self.prepare_handoff_snapshot(&handle).await?;
         if abandon.is_some_and(EvictionAbandon::requested) {
             return Err(abandoned());
@@ -4209,7 +4425,10 @@ impl LtxRepl {
         if let Some(handle) = &removed {
             self.note_covered(cell, epoch, percell_coverage(handle));
             if handle.rebase_later.load(Ordering::Relaxed) {
-                self.pending_rebases.lock().unwrap().insert((cell.to_string(), epoch));
+                self.pending_rebases
+                    .lock()
+                    .unwrap()
+                    .insert((cell.to_string(), epoch));
             }
         }
         // A paged activation's file is a sparse cache of the cut, never a
@@ -4221,7 +4440,9 @@ impl LtxRepl {
         // the whole database, and is kept like any other cell's: the cell
         // wakes on this node as an ordinary cell, without fetching again
         // (docs/paging.md).
-        let filled = paged_vfs.as_deref().is_some_and(|name| celld_ltx::paged_vfs::hydration(name).is_some_and(|hydration| hydration.complete()));
+        let filled = paged_vfs.as_deref().is_some_and(|name| {
+            celld_ltx::paged_vfs::hydration(name).is_some_and(|hydration| hydration.complete())
+        });
         let preserve_local = preserve_local && (paged_vfs.is_none() || filled);
         if let Some(hydration) = removed
             .as_ref()
@@ -4235,7 +4456,10 @@ impl LtxRepl {
             if handle.rebased.load(Ordering::Relaxed) {
                 (1, 0)
             } else {
-                (handle.chain_spans.saturating_add(1), handle.chain_tail.saturating_add(captured_bytes(handle)))
+                (
+                    handle.chain_spans.saturating_add(1),
+                    handle.chain_tail.saturating_add(captured_bytes(handle)),
+                )
             }
         });
         let (staged, close_result) =
@@ -4246,13 +4470,28 @@ impl LtxRepl {
         // inKibra Cell (warm handoff): a cell a peer holds a copy of leaves
         // with the position and checksum of its closed database, which is
         // whole only if the close left nothing in the WAL.
-        if let (true, Some(txid), true) = (crate::warm::prewarmed(cell), staged, close_result.is_ok()) {
+        if let (true, Some(txid), true) =
+            (crate::warm::prewarmed(cell), staged, close_result.is_ok())
+        {
             let db = self.db_path(cell, epoch);
             let mut wal = db.clone().into_os_string();
             wal.push("-wal");
-            if self.ltx_host.metadata(&PathBuf::from(wal)).map(|m| m.len).unwrap_or(0) == 0 {
+            if self
+                .ltx_host
+                .metadata(&PathBuf::from(wal))
+                .map(|m| m.len)
+                .unwrap_or(0)
+                == 0
+            {
                 if let Ok(checksum) = crate::warm::database_checksum(&db) {
-                    crate::warm::closed(cell, crate::warm::FinalState { epoch, txid, checksum });
+                    crate::warm::closed(
+                        cell,
+                        crate::warm::FinalState {
+                            epoch,
+                            txid,
+                            checksum,
+                        },
+                    );
                 }
             }
         }
@@ -4262,8 +4501,15 @@ impl LtxRepl {
         // kept; an image without it opens its epoch whole, as before.
         if let (true, Some(cut), Some((spans, tail))) = (preserve_local, staged, chain) {
             let db = self.db_path(cell, epoch);
-            if self.ltx_host.metadata(&db.with_extension("evicted")).is_ok_and(|m| m.is_file) {
-                let _ = self.ltx_host.write(&db.with_extension("cut"), format!("{cut} {spans} {tail}").as_bytes());
+            if self
+                .ltx_host
+                .metadata(&db.with_extension("evicted"))
+                .is_ok_and(|m| m.is_file)
+            {
+                let _ = self.ltx_host.write(
+                    &db.with_extension("cut"),
+                    format!("{cut} {spans} {tail}").as_bytes(),
+                );
             }
         }
         staged
@@ -4353,7 +4599,10 @@ impl LtxRepl {
         };
         let wal_bytes = self.ltx_host.metadata(&wal).map(|m| m.len).unwrap_or(0);
         let preserve_local = if preserve_local && wal_bytes > 0 {
-            warn!(cell, epoch, wal_bytes, "WAL not checkpointed at close; discarding local snapshot");
+            warn!(
+                cell,
+                epoch, wal_bytes, "WAL not checkpointed at close; discarding local snapshot"
+            );
             false
         } else {
             preserve_local
@@ -4563,7 +4812,11 @@ impl LtxRepl {
     /// inKibra Cell: the cell as it was before epoch `bound` (everything its
     /// earlier epochs hold in the bucket), as a private snapshot: what a
     /// recovery pin restores. `None` bounds nothing (`restore_snapshot`).
-    pub async fn restore_below(&self, cell: &str, bound: Option<u64>) -> anyhow::Result<Option<RestoredSnapshot>> {
+    pub async fn restore_below(
+        &self,
+        cell: &str,
+        bound: Option<u64>,
+    ) -> anyhow::Result<Option<RestoredSnapshot>> {
         let mut attempts_left = RESTORE_SNAPSHOT_ATTEMPTS;
         loop {
             // GC can delete a listed epoch while the chain lists its levels,
@@ -5255,7 +5508,10 @@ pub static BUNDLE_PUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::Atomic
 /// was bounded only by the bucket's latency. Writes still group-commit: the
 /// cap lengthens a write's wait for its proof, never loses it.
 fn cell_min_put_ms() -> u64 {
-    std::env::var("CELLD_LTX_CELL_MIN_PUT_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(250)
+    std::env::var("CELLD_LTX_CELL_MIN_PUT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(250)
 }
 
 /// The node's background sync loop: wake on a dirty cell (or a slow tick) and
@@ -5352,7 +5608,7 @@ async fn sync_loop(
                         && (!paced
                             || now.saturating_sub(c.last_sync_ms.load(Ordering::SeqCst))
                                 >= flush_ms)
-                    && now.saturating_sub(c.last_sync_ms.load(Ordering::SeqCst)) >= min_put_ms
+                        && now.saturating_sub(c.last_sync_ms.load(Ordering::SeqCst)) >= min_put_ms
                 })
                 .cloned()
                 .collect()
@@ -6350,7 +6606,13 @@ const WARM_COPY_MAX_AGE: Duration = Duration::from_secs(300);
 
 /// The bytes this epoch has captured beyond its opener.
 fn captured_bytes(handle: &Cell) -> u64 {
-    handle.replica.lock().unwrap().as_mut().and_then(|replica| replica.db_mut()).map_or(0, |db| db.captured_bytes())
+    handle
+        .replica
+        .lock()
+        .unwrap()
+        .as_mut()
+        .and_then(|replica| replica.db_mut())
+        .map_or(0, |db| db.captured_bytes())
 }
 
 /// Whether a chain of `spans` epochs, with `tail` bytes beyond its base
@@ -6366,11 +6628,26 @@ mod rebase_tests {
     #[test]
     fn a_chain_is_rebased_by_length_or_by_size() {
         let mib = 1u64 << 20;
-        assert!(!rebase_due(1, 0, 50 * mib, 8, 50), "an epoch that changed nothing closes without an image");
-        assert!(!rebase_due(3, 10 * mib, 50 * mib, 8, 50), "a short chain with a small tail");
-        assert!(rebase_due(3, 25 * mib, 50 * mib, 8, 50), "the tail reached half the database");
-        assert!(rebase_due(8, 1, 50 * mib, 8, 50), "the chain reached its length");
-        assert!(rebase_due(1, 0, 0, 8, 50), "an empty database's image costs nothing");
+        assert!(
+            !rebase_due(1, 0, 50 * mib, 8, 50),
+            "an epoch that changed nothing closes without an image"
+        );
+        assert!(
+            !rebase_due(3, 10 * mib, 50 * mib, 8, 50),
+            "a short chain with a small tail"
+        );
+        assert!(
+            rebase_due(3, 25 * mib, 50 * mib, 8, 50),
+            "the tail reached half the database"
+        );
+        assert!(
+            rebase_due(8, 1, 50 * mib, 8, 50),
+            "the chain reached its length"
+        );
+        assert!(
+            rebase_due(1, 0, 0, 8, 50),
+            "an empty database's image costs nothing"
+        );
     }
 }
 
@@ -6403,8 +6680,16 @@ mod retry_window_tests {
     /// each retry while the fleet was degraded.
     #[test]
     fn a_retry_skips_what_the_bucket_holds() {
-        assert_eq!(retry_from_txid(10, 250), 250, "the bucket is ahead: it bounds the retry");
-        assert_eq!(retry_from_txid(300, 250), 300, "the fleet is ahead: its credit stands");
+        assert_eq!(
+            retry_from_txid(10, 250),
+            250,
+            "the bucket is ahead: it bounds the retry"
+        );
+        assert_eq!(
+            retry_from_txid(300, 250),
+            300,
+            "the fleet is ahead: its credit stands"
+        );
         assert_eq!(retry_from_txid(0, 0), 0);
     }
 
@@ -6417,6 +6702,9 @@ mod retry_window_tests {
         assert!(round_admits(0, budget), "the first cell always goes");
         assert!(round_admits(budget - 1, budget));
         assert!(!round_admits(budget, budget));
-        assert!(!round_admits(40 << 20, budget), "a 40 MB round takes nothing more");
+        assert!(
+            !round_admits(40 << 20, budget),
+            "a 40 MB round takes nothing more"
+        );
     }
 }

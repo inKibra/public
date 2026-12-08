@@ -409,14 +409,21 @@ pub async fn ordering(world: &mut World, mode: Mode, ops: u64, base: i64) -> Res
     let proven_before_window = releases
         .values()
         .filter(|r| !r.ids.is_empty())
-        .filter(|r| windows.iter().any(|(a, b)| r.requested_us > *a && r.decided_us < *b))
+        .filter(|r| {
+            windows
+                .iter()
+                .any(|(a, b)| r.requested_us > *a && r.decided_us < *b)
+        })
         .count()
         - released_in_window;
     world.expect(released_in_window == 0, format!("ordering failing: {released_in_window} outputs requested and released inside a failure window"));
 
     let mut gave_up_report = Vec::new();
     for (id, result) in &gave_up {
-        let code = result.as_ref().err().map(|e: &WireError| e.code.to_string());
+        let code = result
+            .as_ref()
+            .err()
+            .map(|e: &WireError| e.code.to_string());
         let arrived = arrivals.iter().any(|a| a.id == Some(*id));
         let released = releases.values().any(|r| r.ids.contains(id));
         world.expect(
