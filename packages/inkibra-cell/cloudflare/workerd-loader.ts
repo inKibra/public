@@ -614,12 +614,38 @@ export type WorkerdCode = {
 
 /** A loaded Worker's entrypoint: `fetch`, and its methods by name. */
 function entrypoint(
-  client: BridgeClient,
-  loaded: () => Promise<string>,
+  loaded: () => Promise<{ client: BridgeClient; workerName: string }>,
+  reload: (
+    failed: Promise<{ client: BridgeClient; workerName: string }>,
+  ) => Promise<{ client: BridgeClient; workerName: string }>,
   name: string | null,
 ): Record<string, (...args: unknown[]) => Promise<unknown>> & {
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
 } {
+  const callWithReload = async (
+    method: string,
+    makeArgs: () => unknown[],
+  ): Promise<unknown> => {
+    const pending = loaded();
+    const { client, workerName } = await pending;
+    try {
+      return await client.call(workerName, name, method, makeArgs());
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        error.message === `nothing is loaded as ${workerName}`
+      ) {
+        const fresh = await reload(pending);
+        return await fresh.client.call(
+          fresh.workerName,
+          name,
+          method,
+          makeArgs(),
+        );
+      }
+      throw error;
+    }
+  };
   return new Proxy(
     {} as Record<string, (...args: unknown[]) => Promise<unknown>> & {
       fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
@@ -628,12 +654,19 @@ function entrypoint(
       get: (_target, method) => {
         if (typeof method !== 'string' || method === 'then') return undefined;
         if (method === 'fetch')
-          return async (input: RequestInfo | URL, init?: RequestInit) =>
-            (await client.call(await loaded(), name, '$fetch', [
-              new Request(input, init),
-            ])) as Response;
+          return async (input: RequestInfo | URL, init?: RequestInit) => {
+            const req = new Request(input, init);
+            let first = true;
+            return (await callWithReload('$fetch', () => {
+              if (first) {
+                first = false;
+                return [req.clone()];
+              }
+              return [req];
+            })) as Response;
+          };
         return async (...args: unknown[]) =>
-          client.call(await loaded(), name, method, args);
+          callWithReload(method, () => args);
       },
     },
   );
@@ -641,35 +674,77 @@ function entrypoint(
 
 /** `env.LOADER` on workerd: one bridge client for this process, reached through `reach`. */
 export function workerdLoaderBinding(reach: Reach) {
-  const client = new BridgeClient(reach);
+  let client = new BridgeClient(reach);
   let next = 0;
-  const loadAs = async (name: string, code: WorkerdCode) => {
-    await client.load(name, code as unknown as Record<string, unknown>);
-    return name;
+  type Loaded = { client: BridgeClient; workerName: string };
+  const loadAs = async (
+    target: BridgeClient,
+    workerName: string,
+    code: WorkerdCode,
+  ): Promise<Loaded> => {
+    await target.load(workerName, code as unknown as Record<string, unknown>);
+    return { client: target, workerName };
   };
-  const stub = (loaded: () => Promise<string>) => ({
-    getEntrypoint: (name?: string) => entrypoint(client, loaded, name ?? null),
+  const stub = (
+    loaded: () => Promise<Loaded>,
+    reload: (failed: Promise<Loaded>) => Promise<Loaded>,
+  ) => ({
+    getEntrypoint: (name?: string) =>
+      entrypoint(loaded, reload, name ?? null),
     dispose(): void {},
     [Symbol.dispose](): void {},
   });
-  const cached = new Map<string, Promise<string>>();
+  const cached = new Map<string, Promise<Loaded>>();
+  const resetClient = () => {
+    // Hub lost our client (idle eviction or workerd restart): a brand-new BridgeClient gives
+    // fresh client.id (avoiding stale env.LOADER isolate reuse) and empty #early (avoiding
+    // stream-ID collisions when Hub restarts client.next at 1).
+    client = new BridgeClient(reach);
+    cached.clear();
+  };
+  const getOrLoad = (
+    id: string,
+    getCode: () => WorkerdCode | Promise<WorkerdCode>,
+  ): Promise<Loaded> => {
+    let loaded = cached.get(id);
+    if (loaded === undefined) {
+      const target = client;
+      loaded = Promise.resolve(getCode()).then((code) =>
+        loadAs(target, `get-${id}`, code),
+      );
+      loaded.catch(() => {
+        if (cached.get(id) === loaded) cached.delete(id);
+      });
+      cached.set(id, loaded);
+    }
+    return loaded;
+  };
   return {
     load(code: WorkerdCode) {
-      const loaded = loadAs(`load-${next++}`, code);
-      loaded.catch(() => {});
-      return stub(() => loaded);
+      const loadName = `load-${next++}`;
+      let current = loadAs(client, loadName, code);
+      current.catch(() => {});
+      return stub(
+        () => current,
+        (failed) => {
+          if (current === failed) {
+            resetClient();
+            current = loadAs(client, loadName, code);
+            current.catch(() => {});
+          }
+          return current;
+        },
+      );
     },
     get(id: string, getCode: () => WorkerdCode | Promise<WorkerdCode>) {
-      let loaded = cached.get(id);
-      if (loaded === undefined) {
-        loaded = Promise.resolve(getCode()).then((code) =>
-          loadAs(`get-${id}`, code),
-        );
-        loaded.catch(() => cached.delete(id));
-        cached.set(id, loaded);
-      }
-      const pending = loaded;
-      return stub(() => pending);
+      const pending = getOrLoad(id, getCode);
+      return stub(
+        () => cached.get(id) ?? pending,
+        (failed) => {
+          if (cached.get(id) === failed) resetClient();
+          return getOrLoad(id, getCode);
+        },
+      );
     },
   };
 }
