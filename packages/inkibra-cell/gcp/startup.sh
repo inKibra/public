@@ -75,6 +75,7 @@ INKIBRA_CELL_FLEET=gs://$BUCKET
 INKIBRA_CELL_FLEET_NAME=$FLEET
 INKIBRA_CELL_FLEET_KEY_FILE=/etc/cell/fleet.key
 INKIBRA_CELL_APP_LISTEN=0.0.0.0:7002
+INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO=1
 INKIBRA_CELL_IDLE_MS=$(md instance/attributes/cell-idle-ms || echo 300000)
 INKIBRA_CELL_WARM_EXECUTORS=$(md instance/attributes/cell-warm-executors || echo 2)
 CELLD_LOG_FOLLOWERS=$(md instance/attributes/cell-log-followers || echo 2)

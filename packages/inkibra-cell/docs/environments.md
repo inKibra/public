@@ -330,6 +330,14 @@ processes), its own app process. A node without `INKIBRA_CELL_FLEET` runs
 one environment as before (`INKIBRA_CELL_RELEASES`,
 `INKIBRA_CELL_ENVIRONMENT`), by the same code with an empty key prefix.
 
+**Behind a proxy that ends TLS.** An app process's `Bun.serve()` builds
+`request.url` with the scheme of the hop it received, `http://`. A node
+whose app listener is reached only through a load balancer or a Cloudflare
+Tunnel (the AWS and GCP fleets) sets `INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO=1`:
+when the last `X-Forwarded-Proto` says `https`, the app is told
+`https://<Host><path>` (`x-cell-url`, which a Worker's `request.url` takes),
+so an app that checks its own origin accepts its own requests.
+
 **Keys.** A host knows its environment's prefix. It adds it to every call
 that leaves one of its processes (a cell's or the app's) and takes it off
 the key a cell is told it has.
