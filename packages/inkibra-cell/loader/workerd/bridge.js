@@ -207,14 +207,22 @@ export class Hub extends DurableObject {
     if (cap !== null) return this.capFetch(JSON.parse(cap), request);
     const url = new URL(request.url);
     const body = await request.json();
-    const client = this.client(body.client);
+    if (url.pathname === '/load') {
+      const client = this.client(body.client);
+      // Kept by name: `get(id)` reuses it, as Cloudflare's does.
+      client.code ??= new Map();
+      client.code.set(body.name, body.code);
+      return Response.json({});
+    }
+    if (url.pathname === '/drop') {
+      const client = this.clients.get(body.client);
+      if (client !== undefined) this.drop(client);
+      return Response.json({});
+    }
+    const client = this.clients.get(body.client);
+    if (client === undefined)
+      return new Response('unknown client', { status: 410 });
     switch (url.pathname) {
-      case '/load': {
-        // Kept by name: `get(id)` reuses it, as Cloudflare's does.
-        client.code ??= new Map();
-        client.code.set(body.name, body.code);
-        return Response.json({});
-      }
       case '/call': {
         const call = client.next++;
         client.calls++;
@@ -236,9 +244,6 @@ export class Hub extends DurableObject {
         client.seen = Date.now();
         return Response.json({ events: client.events.splice(0) });
       }
-      case '/drop':
-        this.drop(client);
-        return Response.json({});
       default:
         return new Response('not found', { status: 404 });
     }

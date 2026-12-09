@@ -99,6 +99,12 @@ class BridgeClient {
   #flushQueued = false;
   #flushing: Promise<void> = Promise.resolve();
   #pumping = false;
+  #dead = false;
+  #deadError: unknown = undefined;
+
+  get dead(): boolean {
+    return this.#dead;
+  }
 
   constructor(reach: Reach) {
     this.#reach = reach;
@@ -325,21 +331,31 @@ class BridgeClient {
   }
 
   #queue(message: unknown): void {
+    if (this.#dead) return;
     this.#outbox.push(message);
     if (this.#flushQueued) return;
     this.#flushQueued = true;
     queueMicrotask(() => {
       this.#flushQueued = false;
+      if (this.#dead) {
+        this.#outbox.length = 0;
+        return;
+      }
       const messages = this.#outbox.splice(0);
+      if (messages.length === 0) return;
       this.#flushing = this.#flushing.then(() =>
-        this.#post('/send', { messages }).then(
-          () => undefined,
-          (error) =>
-            console.error(
-              'Worker Loader: a message to workerd was lost:',
-              error,
+        this.#dead
+          ? undefined
+          : this.#post('/send', { messages }).then(
+              () => undefined,
+              (error) => {
+                console.error(
+                  'Worker Loader: a message to workerd was lost:',
+                  error,
+                );
+                this.#fail(error);
+              },
             ),
-        ),
       );
     });
   }
@@ -407,10 +423,15 @@ class BridgeClient {
     method: string,
     args: unknown[],
   ): Promise<unknown> {
+    if (this.#dead) return Promise.reject(this.#deadError);
     const encoded = this.encode(args);
     return new Promise((resolve, reject) => {
       this.#post('/call', { name, entrypoint, method, args: encoded }).then(
         (answer) => {
+          if (this.#dead) {
+            reject(this.#deadError);
+            return;
+          }
           const id = (answer as { call: number }).call;
           const early = this.#earlyResults.get(id);
           if (early !== undefined) {
@@ -472,6 +493,10 @@ class BridgeClient {
 
   /** The bridge is unreachable: everything waiting on it fails. */
   #fail(error: unknown): void {
+    if (this.#dead) return;
+    this.#dead = true;
+    this.#deadError = error;
+    this.#outbox.length = 0;
     for (const { reject } of this.#calls.values()) reject(error);
     this.#calls.clear();
     this.#earlyResults.clear();
@@ -643,14 +668,21 @@ function entrypoint(
     method: string,
     makeArgs: () => unknown[],
   ): Promise<unknown> => {
-    const pending = loaded();
-    const { client, workerName } = await pending;
+    let pending = loaded();
+    let { client, workerName } = await pending;
+    if (client.dead) {
+      pending = reload(pending);
+      ({ client, workerName } = await pending);
+    }
     try {
       return await client.call(workerName, name, method, makeArgs());
     } catch (error) {
       if (
         error instanceof Error &&
-        error.message === `nothing is loaded as ${workerName}`
+        (error.message === `nothing is loaded as ${workerName}` ||
+          error.message.includes(
+            "the node's Worker Loader (workerd): 410 ",
+          ))
       ) {
         const fresh = await reload(pending);
         return await fresh.client.call(
