@@ -122,12 +122,19 @@ export function pushCommands(body: Uint8Array): {
 
 const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 
-/** Cloudflare's refusal of a push over the per-push limit, as receive-pack's answer. */
-export function tooLargePush(body: Uint8Array): Uint8Array<ArrayBuffer> {
+/**
+ * Cloudflare's refusal of a push over the per-push limit, as receive-pack's
+ * answer. `body` needs only the push's commands (they lead it); `size` is the
+ * whole push's, for a caller that read the rest without keeping it.
+ */
+export function tooLargePush(
+  body: Uint8Array,
+  size = body.length,
+): Uint8Array<ArrayBuffer> {
   const { refs, capabilities } = pushCommands(body);
-  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(body.length)}, limit is ${mib(MAX_PUSH_BYTES)}`;
+  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(size)}, limit is ${mib(MAX_PUSH_BYTES)}`;
   const progress = [
-    `error: artifacts_git_receive_pack_request_too_large: this push sent ${body.length.toLocaleString('en-US')} bytes (${mib(body.length)}); the per-push limit is ${MAX_PUSH_BYTES.toLocaleString('en-US')} bytes (${mib(MAX_PUSH_BYTES)}).\n`,
+    `error: artifacts_git_receive_pack_request_too_large: this push sent ${size.toLocaleString('en-US')} bytes (${mib(size)}); the per-push limit is ${MAX_PUSH_BYTES.toLocaleString('en-US')} bytes (${mib(MAX_PUSH_BYTES)}).\n`,
     'error: the limit applies to the data sent in one push, not to repository storage; retrying the same push will fail again.\n',
     'error: push in smaller steps, for example older commits first with git push <remote> <commit>:<branch>, or split large changes across commits.\n',
   ];
