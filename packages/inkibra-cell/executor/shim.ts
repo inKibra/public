@@ -238,7 +238,12 @@ const invocation = new AsyncLocalStorage<InvocationState>();
 const inFlight = new Map<number, InvocationState>();
 /** Every invocation's cell, by id (a reply resumes it through that cell's gate). */
 const invocationSlots = new Map<number, Slot>();
-const current = (): Invocation => invocation.getStore()?.id ?? null;
+/** The running invocation, or undefined once the invocation that spawned this continuation has returned. */
+const activeInvocation = (): InvocationState | undefined => {
+  const store = invocation.getStore();
+  return store !== undefined && inFlight.has(store.id) ? store : undefined;
+};
+const current = (): Invocation => activeInvocation()?.id ?? null;
 /**
  * The cell the running code belongs to, apart from its invocation: work an
  * invocation leaves running (ConstructCell's impulse after its alarm has
@@ -411,18 +416,20 @@ const onDiagnostics = () => {
     args: unknown[],
     handle: () => unknown,
   ) => {
-    const store = invocation.getStore();
+    const invocationId = activeInvocation()?.id ?? null;
     const slot = currentSlot();
     return () =>
       deliverFor(
-        store?.id ?? null,
+        invocationId,
         () => {
           pendingTimers.delete(handle());
           const h = handle();
           if (typeof h === 'object' && h !== null && cancelled.has(h)) return;
+          const active =
+            invocationId === null ? undefined : inFlight.get(invocationId);
           inCell(slot, () => {
-            if (store === undefined) callback(...args);
-            else invocation.run(store, () => callback(...args));
+            if (active === undefined) callback(...args);
+            else invocation.run(active, () => callback(...args));
           });
         },
         slot,
@@ -555,7 +562,7 @@ const onDiagnostics = () => {
  */
 const ticket = (slot: Slot | undefined = currentSlot()): Ticket => {
   if (slot?.sqlite === undefined) return { fingerprint: null, start: null };
-  const store = invocation.getStore();
+  const store = activeInvocation();
   const own = store?.slot === slot ? store : undefined;
   return {
     ...slot.sqlite.outputTicket(),
@@ -768,7 +775,7 @@ async function hostCall(
       target,
       method,
       args,
-      chain: invocation.getStore()?.chain ?? null,
+      chain: activeInvocation()?.chain ?? null,
       ticket: ticket(),
       ...(service === undefined ? {} : { service }),
       ...(deadlineMs === undefined ? {} : { deadlineMs }),
@@ -817,7 +824,7 @@ async function hostFetch(
       },
       t0: Date.now(),
       ...to,
-      chain: invocation.getStore()?.chain ?? null,
+      chain: activeInvocation()?.chain ?? null,
     },
     current(),
   );
@@ -1320,7 +1327,7 @@ async function activate(
     },
     after({ wrote, transitions }) {
       if (wrote) {
-        const store = invocation.getStore();
+        const store = activeInvocation();
         if (store !== undefined) store.wrote = true;
         // A write outside any invocation (the start hook, an unattributed
         // timer): every invocation of the cell in flight may reveal it.
