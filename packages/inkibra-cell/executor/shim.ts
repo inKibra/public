@@ -243,7 +243,14 @@ const activeInvocation = (): InvocationState | undefined => {
   const store = invocation.getStore();
   return store !== undefined && inFlight.has(store.id) ? store : undefined;
 };
-const current = (): Invocation => activeInvocation()?.id ?? null;
+/**
+ * The AsyncLocalStorage invocation identity for the input gate and storage
+ * transaction ownership. Kept even after the invocation returns so outliving
+ * `waitUntil` / timer / I/O continuations that still hold a transaction or
+ * `blockConcurrencyWhile` lock remain deliverable and can commit cleanly.
+ * Outbound RPC `chain` propagation uses `activeInvocation()` instead.
+ */
+const current = (): Invocation => invocation.getStore()?.id ?? null;
 /**
  * The cell the running code belongs to, apart from its invocation: work an
  * invocation leaves running (ConstructCell's impulse after its alarm has
@@ -416,20 +423,18 @@ const onDiagnostics = () => {
     args: unknown[],
     handle: () => unknown,
   ) => {
-    const invocationId = activeInvocation()?.id ?? null;
+    const store = invocation.getStore();
     const slot = currentSlot();
     return () =>
       deliverFor(
-        invocationId,
+        store?.id ?? null,
         () => {
           pendingTimers.delete(handle());
           const h = handle();
           if (typeof h === 'object' && h !== null && cancelled.has(h)) return;
-          const active =
-            invocationId === null ? undefined : inFlight.get(invocationId);
           inCell(slot, () => {
-            if (active === undefined) callback(...args);
-            else invocation.run(active, () => callback(...args));
+            if (store === undefined) callback(...args);
+            else invocation.run(store, () => callback(...args));
           });
         },
         slot,
@@ -495,20 +500,26 @@ const onDiagnostics = () => {
   const realSetTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   /** An I/O context: the invocation it resumes (as before) and its cell. */
-  type Context = IoContext & { slot?: Slot };
-  const here = (): Context => ({ invocation: current(), slot: currentSlot() });
+  type Context = IoContext & { slot?: Slot; state?: InvocationState };
+  const here = (): Context => {
+    const state = invocation.getStore();
+    return { invocation: state?.id ?? null, slot: currentSlot(), state };
+  };
   const resumeIn =
     <A extends unknown[]>(context: Context, callback: (...args: A) => void) =>
     (...args: A) =>
       deliverFor(
         context.invocation,
         () => {
-          // The invocation may have answered already (its background work
-          // still reads); the delivery is still its own for the gate.
+          // The invocation may have answered already (its background waitUntil
+          // work may still hold a transaction); preserve its AsyncLocalStorage
+          // state so SQL and nested continuations keep its gate identity while
+          // activeInvocation() still drops its expired RPC chain.
           const store =
-            context.invocation === null
+            context.state ??
+            (context.invocation === null
               ? undefined
-              : inFlight.get(context.invocation);
+              : inFlight.get(context.invocation));
           inCell(context.slot, () => {
             if (store === undefined) callback(...args);
             else invocation.run(store, () => callback(...args));
