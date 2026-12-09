@@ -112,6 +112,9 @@ async function s3(
     ...(method === 'GET' || method === 'HEAD'
       ? { 'accept-encoding': 'identity' }
       : {}),
+    ...(method === 'PUT'
+      ? { 'content-length': String((options.body ?? new Uint8Array()).byteLength) }
+      : {}),
     ...options.headers,
     host: url.host,
     'x-amz-content-sha256': payload,
