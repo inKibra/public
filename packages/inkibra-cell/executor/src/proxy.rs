@@ -83,27 +83,34 @@ pub struct Proxy {
 
 impl Proxy {
     pub async fn start(app_socket: &Path) -> Result<Self> {
-        Self::start_on("127.0.0.1:0", app_socket).await
+        Self::start_on("127.0.0.1:0", app_socket, false).await
     }
 
     /// The proxy on a given address (spike 8: the node's public app port).
-    pub async fn start_on(address: &str, app_socket: &Path) -> Result<Self> {
-        Self::serve(address, Upstream::Socket(app_socket.to_path_buf())).await
+    /// `trust_forwarded_proto`: see `client_url`.
+    pub async fn start_on(address: &str, app_socket: &Path, trust_forwarded_proto: bool) -> Result<Self> {
+        Self::serve(address, Upstream::Socket(app_socket.to_path_buf()), trust_forwarded_proto).await
     }
 
     /// The proxy for a node that hosts several environments: each request
     /// goes to the app process `resolve` gives for its `Host`.
     pub async fn start_routed(address: &str, resolve: Resolve) -> Result<Self> {
-        Self::serve(address, Upstream::Routed(resolve, None, None)).await
+        Self::serve(address, Upstream::Routed(resolve, None, None), false).await
     }
 
     /// `start_routed`, with what the node answers before the app, and
-    /// where a debugger's requests go.
-    pub async fn start_routed_with(address: &str, resolve: Resolve, intercept: Intercept, debugger: Option<Debugger>) -> Result<Self> {
-        Self::serve(address, Upstream::Routed(resolve, Some(intercept), debugger)).await
+    /// where a debugger's requests go. `trust_forwarded_proto`: see `client_url`.
+    pub async fn start_routed_with(
+        address: &str,
+        resolve: Resolve,
+        intercept: Intercept,
+        debugger: Option<Debugger>,
+        trust_forwarded_proto: bool,
+    ) -> Result<Self> {
+        Self::serve(address, Upstream::Routed(resolve, Some(intercept), debugger), trust_forwarded_proto).await
     }
 
-    async fn serve(address: &str, app: Upstream) -> Result<Self> {
+    async fn serve(address: &str, app: Upstream, trust_forwarded_proto: bool) -> Result<Self> {
         let listener = TcpListener::bind(address).await?;
         let url = format!("http://{}", listener.local_addr()?);
         let (stop, mut stopped) = watch::channel(false);
@@ -122,7 +129,7 @@ impl Proxy {
                         let mut stopped = stopped.clone();
                         counter.fetch_add(1, Ordering::SeqCst);
                         tokio::spawn(async move {
-                            let service = service_fn(move |req| route(req, app.clone(), upgrades.clone()));
+                            let service = service_fn(move |req| route(req, app.clone(), upgrades.clone(), trust_forwarded_proto));
                             let conn = hyper::server::conn::http1::Builder::new()
                                 .serve_connection(TokioIo::new(stream), service)
                                 .with_upgrades();
@@ -182,9 +189,45 @@ fn text(status: StatusCode, message: String) -> Response<Body> {
     response
 }
 
-async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>) -> Result<Response<Body>, hyper::Error> {
+/// The URL the client named, when a proxy in front of the node ended its TLS:
+/// `https://` with the request's `Host`, path and query. An app process's
+/// `Bun.serve()` builds `request.url` with `http://`, the scheme of the hop
+/// it received, so an app that compares its own origin (`https://…`) with
+/// the request's would refuse every request it gets through such a proxy.
+///
+/// Only when the node trusts the proxy (`trust_forwarded_proto`: it replaces
+/// or appends `X-Forwarded-Proto`, as a load balancer or a Cloudflare Tunnel
+/// does), and the last value says `https`. The host stays the `Host` the
+/// node routed the request by. `None` leaves the app the URL Bun builds.
+fn client_url<B>(req: &Request<B>, trust_forwarded_proto: bool) -> Option<String> {
+    if !trust_forwarded_proto {
+        return None;
+    }
+    let proto = req
+        .headers()
+        .get_all("x-forwarded-proto")
+        .into_iter()
+        .next_back()
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next_back())
+        .map(str::trim)?;
+    if !proto.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    // A hostname, an IPv4 or bracketed IPv6 address, and a port: nothing that
+    // could move the path into the authority, a query or a fragment.
+    let host = req.headers().get(hyper::header::HOST)?.to_str().ok()?;
+    if host.is_empty() || !host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']')) {
+        return None;
+    }
+    let target = req.uri().path_and_query().map_or("/", |target| target.as_str());
+    Some(format!("https://{host}{target}"))
+}
+
+async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>, trust_forwarded_proto: bool) -> Result<Response<Body>, hyper::Error> {
+    let url = client_url(&req, trust_forwarded_proto);
     match app {
-        Upstream::Socket(socket) => forward(req, socket, upgrades, Box::new(())).await,
+        Upstream::Socket(socket) => forward(req, socket, upgrades, Box::new(()), url).await,
         Upstream::Routed(resolve, intercept, debugger) => {
             if let Some(debugger) = debugger.filter(|_| req.uri().path().starts_with(DEBUG_PATH)) {
                 let target = req.uri().path_and_query().map_or_else(|| req.uri().path().to_string(), |target| target.as_str().to_string());
@@ -202,7 +245,7 @@ async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>
                     }
                     DebugRoute::Socket(socket) => forward_inspector(req, socket).await,
                     DebugRoute::Peer { addr, path, headers } => match tokio::net::TcpStream::connect(&addr).await {
-                        Ok(stream) => forward_on(req, stream, upgrades, Box::new(()), Some(Rewrite { path, headers })).await,
+                        Ok(stream) => forward_on(req, stream, upgrades, Box::new(()), Some(Rewrite { path, headers }), None).await,
                         Err(error) => Ok(text(StatusCode::BAD_GATEWAY, format!("{addr}: {error}"))),
                     },
                 };
@@ -230,7 +273,7 @@ async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>
                 }
             }
             match resolve(host).await {
-                Ok((socket, lease)) => forward(req, socket, upgrades, lease).await,
+                Ok((socket, lease)) => forward(req, socket, upgrades, lease, url).await,
                 Err((status, message)) => {
                     let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
                     let mut response = text(status, message);
@@ -246,8 +289,9 @@ async fn route(req: Request<Incoming>, app: Upstream, upgrades: Arc<AtomicUsize>
 }
 
 /// What only the node may tell an app process: who is calling (a
-/// deployment of the fleet, verified by its signature). A client's own copy
-/// of these is dropped, so a public request cannot name itself a caller.
+/// deployment of the fleet, verified by its signature), and the URL the
+/// caller named. A client's own copy of these is dropped, so a public
+/// request cannot name itself a caller.
 const PLATFORM_HEADERS: &[&str] = &[crate::service::CALLER_HEADER, crate::service::FROM_HEADER, crate::service::SIGNATURE_HEADER, crate::service::URL_HEADER];
 
 fn is_platform_header(name: &str) -> bool {
@@ -259,6 +303,7 @@ async fn forward(
     app: PathBuf,
     upgrades: Arc<AtomicUsize>,
     lease: Lease,
+    url: Option<String>,
 ) -> Result<Response<Body>, hyper::Error> {
     let stream = match UnixStream::connect(&app).await {
         Ok(stream) => stream,
@@ -269,7 +314,7 @@ async fn forward(
             ))
         }
     };
-    forward_on(req, stream, upgrades, lease, None).await
+    forward_on(req, stream, upgrades, lease, None, url).await
 }
 
 /// A request forwarded somewhere other than as it came: another path, and
@@ -284,17 +329,20 @@ struct Rewrite {
 /// answers at `/`), without the credentials it came with.
 pub async fn forward_inspector(req: Request<Incoming>, socket: PathBuf) -> Result<Response<Body>, hyper::Error> {
     match UnixStream::connect(&socket).await {
-        Ok(stream) => forward_on(req, stream, Arc::new(AtomicUsize::new(0)), Box::new(()), Some(Rewrite { path: "/".into(), headers: Vec::new() })).await,
+        Ok(stream) => forward_on(req, stream, Arc::new(AtomicUsize::new(0)), Box::new(()), Some(Rewrite { path: "/".into(), headers: Vec::new() }), None).await,
         Err(error) => Ok(text(StatusCode::BAD_GATEWAY, format!("the inspector is not listening: {error}"))),
     }
 }
 
+/// `url`: the URL the client named (`client_url`), told to the app as
+/// `URL_HEADER`, which a Worker's `request.url` takes.
 async fn forward_on<S>(
     mut req: Request<Incoming>,
     stream: S,
     upgrades: Arc<AtomicUsize>,
     lease: Lease,
     rewrite: Option<Rewrite>,
+    url: Option<String>,
 ) -> Result<Response<Body>, hyper::Error>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
@@ -327,6 +375,9 @@ where
         for (name, value) in rewrite.iter().flat_map(|rewrite| rewrite.headers.iter()) {
             upstream = upstream.header(name.as_str(), value.as_str());
         }
+        if let Some(url) = &url {
+            upstream = upstream.header(crate::service::URL_HEADER, url.as_str());
+        }
         let upstream = upstream.body(empty()).expect("valid request");
         let mut response = sender.send_request(upstream).await?;
         if response.status() == StatusCode::SWITCHING_PROTOCOLS {
@@ -348,6 +399,9 @@ where
     let (mut parts, body) = req.into_parts();
     for name in PLATFORM_HEADERS {
         parts.headers.remove(*name);
+    }
+    if let Some(value) = url.and_then(|url| HeaderValue::from_str(&url).ok()) {
+        parts.headers.insert(crate::service::URL_HEADER, value);
     }
     parts.headers.insert(
         "x-forwarded-by",
@@ -383,4 +437,54 @@ where
         .map_err(|error| -> BoxError { error.into() })
         .boxed_unsync()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::client_url;
+    use hyper::Request;
+
+    fn request(target: &str, headers: &[(&str, &str)]) -> Request<()> {
+        let mut builder = Request::builder().uri(target);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        builder.body(()).unwrap()
+    }
+
+    #[test]
+    fn names_https_when_the_trusted_proxy_ended_tls() {
+        let req = request("/mcp?x=1", &[("host", "work.example.dev"), ("x-forwarded-proto", "https")]);
+        assert_eq!(client_url(&req, true).as_deref(), Some("https://work.example.dev/mcp?x=1"));
+    }
+
+    #[test]
+    fn leaves_the_url_alone_without_trust() {
+        let req = request("/mcp", &[("host", "work.example.dev"), ("x-forwarded-proto", "https")]);
+        assert_eq!(client_url(&req, false), None);
+    }
+
+    #[test]
+    fn leaves_the_url_alone_for_http_or_no_header() {
+        assert_eq!(client_url(&request("/", &[("host", "a.dev"), ("x-forwarded-proto", "http")]), true), None);
+        assert_eq!(client_url(&request("/", &[("host", "a.dev")]), true), None);
+    }
+
+    #[test]
+    fn takes_the_last_value_the_proxy_appended() {
+        let client_said_http = request("/", &[("host", "a.dev"), ("x-forwarded-proto", "http, https")]);
+        assert_eq!(client_url(&client_said_http, true).as_deref(), Some("https://a.dev/"));
+        let client_said_https = request("/", &[("host", "a.dev"), ("x-forwarded-proto", "https"), ("x-forwarded-proto", "http")]);
+        assert_eq!(client_url(&client_said_https, true), None);
+    }
+
+    #[test]
+    fn refuses_a_host_that_could_reshape_the_url() {
+        for host in ["", "evil.dev/x", "a.dev?q", "a.dev#f", "user@a.dev", "a.dev\\b"] {
+            let req = request("/", &[("host", host), ("x-forwarded-proto", "https")]);
+            assert_eq!(client_url(&req, true), None, "{host:?}");
+        }
+        let port = request("/", &[("host", "[::1]:8443"), ("x-forwarded-proto", "HTTPS")]);
+        assert_eq!(client_url(&port, true).as_deref(), Some("https://[::1]:8443/"));
+    }
 }

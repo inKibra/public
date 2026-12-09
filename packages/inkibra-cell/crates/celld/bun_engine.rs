@@ -1154,13 +1154,18 @@ impl BunEngine {
         // environment it belongs to the node, not to a release: a deploy
         // does not move it (spike 12). On a fleet each environment has its
         // own, part of its release, picked by the request's hostname.
+        // INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO=1: whatever reaches the app
+        // listener comes through a proxy that ended its TLS and set
+        // `X-Forwarded-Proto` (a load balancer, a Cloudflare Tunnel), so an
+        // app is told the `https://` URL its client named (proxy.rs, `client_url`).
+        let trust_forwarded_proto = crate::env_vars::flag("INKIBRA_CELL_APP_TRUST_FORWARDED_PROTO", false)?;
         match (&only, std::env::var("INKIBRA_CELL_APP_LISTEN")) {
             (Some((_, host, _)), Ok(listen)) => {
                 if let Ok(entry) = std::env::var("INKIBRA_CELL_APP_ENTRY") {
                     let socket = run.join("app.sock");
                     let _ = std::fs::remove_file(&socket);
                     let app = host.spawn_app(&socket, Path::new(&entry)).await?;
-                    let proxy = inkibra_cell_executor::proxy::Proxy::start_on(&listen, &socket).await?;
+                    let proxy = inkibra_cell_executor::proxy::Proxy::start_on(&listen, &socket, trust_forwarded_proto).await?;
                     *engine.app_socket.lock().unwrap() = Some(socket.clone());
                     engine.event(json!({ "t": "app", "session": session, "listen": listen, "pid": app.pid }));
                     *engine.app.lock().unwrap() = Some((app, proxy));
@@ -1189,7 +1194,7 @@ impl BunEngine {
                     let engine = debugging.clone();
                     Box::pin(async move { engine.debug_ingress(&method, &target, &headers).await })
                 });
-                let proxy = inkibra_cell_executor::proxy::Proxy::start_routed_with(&listen, resolve, intercept, Some(debugger)).await?;
+                let proxy = inkibra_cell_executor::proxy::Proxy::start_routed_with(&listen, resolve, intercept, Some(debugger), trust_forwarded_proto).await?;
                 engine.event(json!({ "t": "app-proxy", "session": session, "listen": listen }));
                 *engine.proxy.lock().unwrap() = Some(proxy);
             }
