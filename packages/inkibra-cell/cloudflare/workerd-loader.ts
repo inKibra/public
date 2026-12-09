@@ -94,6 +94,7 @@ class BridgeClient {
   >();
   readonly #sockets = new Map<string, Socket>();
   readonly #early = new Map<string, Event[]>();
+  readonly #earlyResults = new Map<number, Extract<Event, { kind: 'result' }>>();
   #outbox: unknown[] = [];
   #flushQueued = false;
   #flushing: Promise<void> = Promise.resolve();
@@ -310,12 +311,14 @@ class BridgeClient {
 
   /** A stream the bridge sends: filled by its `chunk` events (those that came first wait for it). */
   #receive(id: string): ReadableStream<Uint8Array> {
-    this.#start();
     return new ReadableStream<Uint8Array>({
       start: (controller) => {
         this.#streams.set(id, controller);
         for (const event of this.#early.get(id) ?? []) this.#event(event);
         this.#early.delete(id);
+        // Start the pump AFTER registering the stream (so #active() sees it if the
+        // result event just emptied #calls), if not already closed by early events.
+        if (this.#streams.has(id)) this.#start();
       },
       cancel: () => void this.#streams.delete(id),
     });
@@ -408,7 +411,15 @@ class BridgeClient {
     return new Promise((resolve, reject) => {
       this.#post('/call', { name, entrypoint, method, args: encoded }).then(
         (answer) => {
-          this.#calls.set((answer as { call: number }).call, {
+          const id = (answer as { call: number }).call;
+          const early = this.#earlyResults.get(id);
+          if (early !== undefined) {
+            this.#earlyResults.delete(id);
+            if (early.error !== undefined) reject(this.decode(early.error));
+            else resolve(this.decode(early.value));
+            return;
+          }
+          this.#calls.set(id, {
             resolve,
             reject,
           });
@@ -463,6 +474,7 @@ class BridgeClient {
   #fail(error: unknown): void {
     for (const { reject } of this.#calls.values()) reject(error);
     this.#calls.clear();
+    this.#earlyResults.clear();
     for (const controller of this.#streams.values()) controller.error(error);
     this.#streams.clear();
     for (const socket of this.#sockets.values())
@@ -474,8 +486,13 @@ class BridgeClient {
     switch (event.kind) {
       case 'result': {
         const call = this.#calls.get(event.call);
+        if (call === undefined) {
+          // A concurrent /receive poll can deliver this call's result before
+          // POST /call's HTTP response registers #calls.set(id, ...); hold it.
+          this.#earlyResults.set(event.call, event);
+          return;
+        }
         this.#calls.delete(event.call);
-        if (call === undefined) return;
         if (event.error !== undefined) call.reject(this.decode(event.error));
         else call.resolve(this.decode(event.value));
         return;
