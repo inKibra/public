@@ -285,6 +285,10 @@ impl S3<'_> {
             request = request.header("accept-encoding", "identity");
         }
         request = request.header("authorization", format!("AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={names}, Signature={signature}", self.key));
+        // AWS S3 rejects empty PUTs (e.g. 0-byte Artifacts pack markers) with 411 MissingContentLength unless Content-Length is explicit.
+        if method == "PUT" {
+            request = request.header(reqwest::header::CONTENT_LENGTH, body.len());
+        }
         let response = request
             .body(body)
             .send()
