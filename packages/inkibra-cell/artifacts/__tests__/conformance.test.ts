@@ -572,6 +572,39 @@ describe('git', () => {
     ).toBe('true');
   });
 
+  test('a push from a shallow clone: its boundary is kept, and reads and clones stop there', async () => {
+    const repo = name('shallow-push');
+    const created = await value<Created>('create', [repo]);
+    const { dir: from, commits: history } = await source();
+    const shallow = join(work, 'shallow-push');
+    expect(
+      (await git(['clone', '-q', '--depth', '1', `file://${from}`, shallow]))
+        .code,
+    ).toBe(0);
+    const pushed = await git(
+      [...bearer(created.token), 'push', created.remote, 'HEAD:refs/heads/main'],
+      shallow,
+    );
+    expect(pushed.stderr).not.toContain('shallow update not allowed');
+    expect(pushed.code).toBe(0);
+    const log = await value<{ hash: string }[]>('repo.log', [
+      repo,
+      { ref: 'main', limit: 10 },
+    ]);
+    expect(log.map((commit) => commit.hash)).toEqual([history[0] as string]);
+    const cloned = join(work, 'shallow-push-clone');
+    expect(
+      (await git([...bearer(created.token), 'clone', '-q', created.remote, cloned]))
+        .code,
+    ).toBe(0);
+    expect((await git(['rev-parse', 'HEAD'], cloned)).stdout.trim()).toBe(
+      history[0] as string,
+    );
+    expect(
+      (await git(['rev-parse', '--is-shallow-repository'], cloned)).stdout.trim(),
+    ).toBe('true');
+  });
+
   test('partial clone: blob:none over protocol v2', async () => {
     const dir = join(work, 'blobless');
     expect(

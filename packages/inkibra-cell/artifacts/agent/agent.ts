@@ -131,6 +131,10 @@ const CONFIG: [string, string][] = [
   ['transfer.unpackLimit', '1'],
   ['receive.autogc', 'false'],
   ['receive.denyDeleteCurrent', 'false'],
+  // As Cloudflare's: a push may bring history cut off below its commits (a
+  // shallow clone's, or a tip sent alone); the boundaries it needs are kept
+  // with the push (`neededShallow`).
+  ['receive.shallowUpdate', 'true'],
   ['receive.denyCurrentBranch', 'ignore'],
   ['uploadpack.allowFilter', 'true'],
   ['uploadpack.allowAnySHA1InWant', 'true'],
@@ -407,23 +411,80 @@ async function* rewriteReport(
   yield flush();
 }
 
-/** The capabilities on a receive-pack request's first command. */
-async function pushCapabilities(body: Uint8Array): Promise<Set<string>> {
-  const length = Number.parseInt(
-    new TextDecoder().decode(body.subarray(0, 4)),
-    16,
-  );
-  if (!(length > 4) || body.length < length) return new Set();
-  const text = new TextDecoder().decode(body.subarray(4, length));
-  const nul = text.indexOf('\0');
-  return new Set(
-    nul < 0
-      ? []
-      : text
-          .slice(nul + 1)
-          .trim()
-          .split(' '),
-  );
+/**
+ * A receive-pack request's leading pkt-lines: the shallow boundaries it sends
+ * (they come first), then the capabilities on its first command.
+ */
+function pushHead(body: Uint8Array): {
+  shallow: string[];
+  capabilities: Set<string>;
+} {
+  const decoder = new TextDecoder();
+  const shallow: string[] = [];
+  let at = 0;
+  while (body.length - at >= 4) {
+    const length = Number.parseInt(
+      decoder.decode(body.subarray(at, at + 4)),
+      16,
+    );
+    // A flush, or a line cut short: no command.
+    if (!(length > 4) || body.length - at < length) break;
+    const text = decoder.decode(body.subarray(at + 4, at + length));
+    at += length;
+    const boundary = /^shallow ([0-9a-f]{40,64})\n?$/.exec(text);
+    if (boundary !== null) {
+      shallow.push(boundary[1] as string);
+      continue;
+    }
+    const nul = text.indexOf('\0');
+    return {
+      shallow,
+      capabilities: new Set(
+        nul < 0
+          ? []
+          : text
+              .slice(nul + 1)
+              .trim()
+              .split(' '),
+      ),
+    };
+  }
+  return { shallow, capabilities: new Set() };
+}
+
+/**
+ * Of the boundaries a push sends, those the repository needs: commits it
+ * holds once the push lands (in the push's quarantine, or already) whose
+ * parents it does not hold. git records the same in its shallow file.
+ */
+async function neededShallow(
+  quarantine: string,
+  offered: readonly string[],
+): Promise<string[]> {
+  const env: Record<string, string> =
+    quarantine === ''
+      ? {}
+      : {
+          GIT_OBJECT_DIRECTORY: quarantine,
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: join(REPO, 'objects'),
+        };
+  const needed: string[] = [];
+  for (const oid of offered) {
+    const commit = await git(['cat-file', 'commit', oid], { env });
+    if (commit.code !== 0) continue;
+    const header = new TextDecoder().decode(commit.stdout).split('\n\n')[0] ?? '';
+    const parents = [...header.matchAll(/^parent ([0-9a-f]{40,64})$/gm)].map(
+      (match) => match[1] as string,
+    );
+    if (parents.length === 0) continue;
+    const present = await git(['cat-file', '--batch-check=%(objectname)'], {
+      stdin: `${parents.join('\n')}\n`,
+      env,
+    });
+    if (new TextDecoder().decode(present.stdout).includes(' missing'))
+      needed.push(oid);
+  }
+  return needed;
 }
 
 // ---- transactions: a push, an import, a repack --------------------------------
@@ -451,6 +512,8 @@ type Txn = {
   decided: Promise<Record<string, string | null>>;
   decide: (results: Record<string, string | null>) => void;
   packs: Proposal['packs'];
+  /** The shallow boundaries a push sent. */
+  shallow: string[];
 };
 const txns = new Map<string, Txn>();
 
@@ -459,7 +522,13 @@ function newTxn(id: string, onProposal: (proposal: Proposal) => void): Txn {
   const decided = new Promise<Record<string, string | null>>((resolve) => {
     decide = resolve;
   });
-  const txn: Txn = { proposal: onProposal, decided, decide, packs: [] };
+  const txn: Txn = {
+    proposal: onProposal,
+    decided,
+    decide,
+    packs: [],
+    shallow: [],
+  };
   txns.set(id, txn);
   return txn;
 }
@@ -537,7 +606,7 @@ const stagePath = (id: string) => {
 
 async function receivePack(request: Request, txnId: string): Promise<Response> {
   const body = await requestBody(request);
-  const capabilities = await pushCapabilities(body);
+  const { shallow, capabilities } = pushHead(body);
   return framed(async (emit) => {
     const txn = newTxn(txnId, (proposal) =>
       emit(
@@ -549,6 +618,7 @@ async function receivePack(request: Request, txnId: string): Promise<Response> {
         }),
       ),
     );
+    txn.shallow = shallow;
     try {
       const child = Bun.spawn([GIT, 'receive-pack', '--stateless-rpc', REPO], {
         cwd: DIR,
@@ -600,6 +670,7 @@ async function hook(txnId: string, request: Request): Promise<Response> {
     updates,
     packs: txn.packs,
     ...(await pushedObjects(quarantine, txn.packs)),
+    shallow: await neededShallow(quarantine, txn.shallow),
   });
   const results = await txn.decided;
   decidedNow.set(txnId, results);

@@ -1662,6 +1662,10 @@ export class RepoCell {
               keys[pack.name] as string,
               (this.#repo() as RepoRow).id,
             );
+          // The history the push cut off below its commits (a shallow clone's,
+          // or a tip sent alone): reads and clones stop there.
+          for (const oid of proposal.shallow ?? [])
+            this.#sql.exec('INSERT OR IGNORE INTO shallow (oid) VALUES (?)', oid);
           const at = now();
           this.#sql.exec(
             'UPDATE repo SET updated_at = ?, last_push_at = ? WHERE one = 1',

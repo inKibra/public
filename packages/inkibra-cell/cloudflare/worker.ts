@@ -450,6 +450,12 @@ export function worker<Env>(
   Bun.serve<{ held: HeldSocket; queue: Promise<unknown> }>({
     // A Worker has no idle limit of its own; long polls and streams decide.
     idleTimeout: 255,
+    // Bun's default (128 MiB) cuts a larger body off before the Worker sees
+    // it, and the client gets a dropped connection (a 502 from the node).
+    // Workers takes up to 500 MB, so the handler answers instead: an
+    // Artifacts push over its 64 MiB limit gets receive-pack's own refusal
+    // (artifacts/git-http.ts), which a pusher reads to push in smaller steps.
+    maxRequestBodySize: 500 * 1000 * 1000,
     async fetch(arrived, server) {
       try {
         // A service binding's request keeps the URL its caller named, as on Workers.
