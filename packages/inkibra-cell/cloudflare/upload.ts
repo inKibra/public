@@ -85,6 +85,8 @@ export type UploadProfile = {
     instanceType?: string;
     /** The environment's bound on a repository's size, in bytes; unset, none (ArtifactsSettings.maxRepositoryBytes). */
     maxRepositoryBytes?: number;
+    /** The environment's per-push size limit in bytes; unset, 64 MiB (ArtifactsSettings.maxPushBytes). */
+    maxPushBytes?: number;
   };
   /** Browser Run: the session image. */
   browser?: Omit<BrowserOptions, 'cell'>;
@@ -284,6 +286,9 @@ export function workerFromUpload(
           ...(settings.maxRepositoryBytes === undefined
             ? {}
             : { maxRepositoryBytes: settings.maxRepositoryBytes }),
+          ...(settings.maxPushBytes === undefined
+            ? {}
+            : { maxPushBytes: settings.maxPushBytes }),
         };
         artifacts = {
           image: settings.image,
