@@ -1201,19 +1201,26 @@ export class RepoCell {
   }
 
   /** A request to the agent at this repository's state: synced first when the agent holds another. */
-  async #agentCall(path: string, init: RequestInit): Promise<Response> {
-    const body = init.body;
+  async #agentCall(
+    path: string,
+    init: RequestInit,
+    stage?: { headers: Headers; body: Uint8Array<ArrayBuffer> },
+  ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const repo = this.#repo();
       if (repo === null)
         throw new ArtifactsError('NOT_FOUND', 'Repository not found.');
       if (this.#syncedGeneration !== repo.generation) await this.#sync();
-      const headers = new Headers(init.headers);
+      const prepared =
+        stage === undefined
+          ? { headers: new Headers(init.headers), body: init.body }
+          : await this.#staged(stage.headers, stage.body);
+      const headers = new Headers(prepared.headers);
       headers.set('x-artifacts-generation', String(repo.generation));
       const response = await this.#host.agent.fetch(path, {
         ...init,
         headers,
-        body,
+        body: prepared.body,
       });
       if (response.status !== 409 || attempt > 1) return response;
       await response.arrayBuffer();
@@ -1525,10 +1532,11 @@ export class RepoCell {
     }
     const body = new Uint8Array(await request.arrayBuffer());
     if (path === '/git-upload-pack') {
-      const answer = await this.#agentCall('/upload-pack', {
-        method: 'POST',
-        ...(await this.#staged(forwarded, body)),
-      });
+      const answer = await this.#agentCall(
+        '/upload-pack',
+        { method: 'POST' },
+        { headers: forwarded, body },
+      );
       return new Response(answer.body, {
         status: answer.status,
         headers: answer.headers,
@@ -1552,10 +1560,11 @@ export class RepoCell {
     headers: Headers,
   ): Promise<Response> {
     const txn = crypto.randomUUID();
-    const answer = await this.#agentCall(`/receive-pack?txn=${txn}`, {
-      method: 'POST',
-      ...(await this.#staged(headers, body)),
-    });
+    const answer = await this.#agentCall(
+      `/receive-pack?txn=${txn}`,
+      { method: 'POST' },
+      { headers, body },
+    );
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     // The client may go away mid-push: what it no longer reads is dropped,
     // and the transaction (its commit, the verdict the container waits for)
