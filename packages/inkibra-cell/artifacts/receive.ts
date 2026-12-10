@@ -3,6 +3,19 @@
 // sent in one push), with its words.
 
 export const MAX_PUSH_BYTES = 64 * 1024 * 1024;
+/**
+ * Per-push limit in bytes. Defaults to Cloudflare's 64 MiB limit; self-hosted
+ * cells may raise it via `INKIBRA_ARTIFACTS_MAX_PUSH_BYTES` for large monorepos
+ * whose single-commit tree exceeds 64 MiB.
+ */
+export function maxPushBytes(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES?.trim();
+  if (!raw) return MAX_PUSH_BYTES;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : MAX_PUSH_BYTES;
+}
 /** Cloudflare's per-object (per-file) limit, uncompressed. */
 export const MAX_OBJECT_BYTES = 32 * 1024 * 1024;
 
@@ -130,11 +143,12 @@ const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 export function tooLargePush(
   body: Uint8Array,
   size = body.length,
+  limit = maxPushBytes(),
 ): Uint8Array<ArrayBuffer> {
   const { refs, capabilities } = pushCommands(body);
-  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(size)}, limit is ${mib(MAX_PUSH_BYTES)}`;
+  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(size)}, limit is ${mib(limit)}`;
   const progress = [
-    `error: artifacts_git_receive_pack_request_too_large: this push sent ${size.toLocaleString('en-US')} bytes (${mib(size)}); the per-push limit is ${MAX_PUSH_BYTES.toLocaleString('en-US')} bytes (${mib(MAX_PUSH_BYTES)}).\n`,
+    `error: artifacts_git_receive_pack_request_too_large: this push sent ${size.toLocaleString('en-US')} bytes (${mib(size)}); the per-push limit is ${limit.toLocaleString('en-US')} bytes (${mib(limit)}).\n`,
     'error: the limit applies to the data sent in one push, not to repository storage; retrying the same push will fail again.\n',
     'error: push in smaller steps, for example older commits first with git push <remote> <commit>:<branch>, or split large changes across commits.\n',
   ];

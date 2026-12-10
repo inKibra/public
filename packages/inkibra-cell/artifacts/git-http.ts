@@ -1,7 +1,7 @@
 // The git remote's front door: `/git/<namespace>/<repo>.git/...` goes to the
 // repository's cell, which authorises the token and runs git in its container.
 
-import { MAX_PUSH_BYTES, tooLargePush } from './receive';
+import { maxPushBytes, tooLargePush } from './receive';
 import { validateRepoName } from './validate';
 
 const ROUTE = /^\/git\/([^/]+)\/([^/]+)\.git(\/.*)?$/;
@@ -30,16 +30,16 @@ const COMMANDS_BYTES = 1024 * 1024;
  */
 async function readPush(
   body: ReadableStream<Uint8Array> | null,
+  limit: number,
 ): Promise<{ bytes: Uint8Array<ArrayBuffer>; size: number }> {
   let kept: Uint8Array[] = [];
   let size = 0;
   if (body !== null)
     for await (const chunk of body) {
       size += chunk.length;
-      if (size <= MAX_PUSH_BYTES) {
+      if (size <= limit) {
         kept.push(chunk);
-      } else if (size - chunk.length <= MAX_PUSH_BYTES) {
-        // The push just went over: keep its commands, drop the rest.
+      } else if (size - chunk.length <= limit) {
         const head: Uint8Array[] = [];
         let length = 0;
         for (const part of [...kept, chunk]) {
@@ -87,9 +87,10 @@ export async function serveGit(
     request.method === 'POST' &&
     new URL(request.url).pathname.endsWith('/git-receive-pack')
   ) {
-    const { bytes, size } = await readPush(request.body);
-    if (size > MAX_PUSH_BYTES)
-      return new Response(tooLargePush(bytes, size), {
+    const limit = maxPushBytes();
+    const { bytes, size } = await readPush(request.body, limit);
+    if (size > limit)
+      return new Response(tooLargePush(bytes, size, limit), {
         headers: {
           'content-type': 'application/x-git-receive-pack-result',
           'cache-control': 'no-cache',
