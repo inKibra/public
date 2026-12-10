@@ -89,4 +89,31 @@ describe('serveGit', () => {
     await serveGit(request, route, repo);
     expect(seen[0]?.request).toBe(request);
   });
+
+  test('respects INKIBRA_ARTIFACTS_MAX_PUSH_BYTES when configured', async () => {
+    const prev = process.env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES;
+    try {
+      process.env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES = '1024';
+      const { seen, repo } = recordingRepo();
+      const line = `${'0'.repeat(40)} ${'1'.repeat(40)} refs/heads/main\0report-status side-band-64k\n`;
+      const command = new TextEncoder().encode(
+        `${(line.length + 4).toString(16).padStart(4, '0')}${line}0000`,
+      );
+      const over = new Uint8Array(2048);
+      over.set(command);
+      const refused = await serveGit(push(over), route, repo);
+      expect(seen).toHaveLength(0);
+      const text = new TextDecoder().decode(await refused.arrayBuffer());
+      expect(text).toContain('the per-push limit is 1,024 bytes');
+      expect(text).toContain('ng refs/heads/main');
+
+      process.env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES = '4096';
+      const allowed = await serveGit(push(over), route, repo);
+      expect(await allowed.text()).toBe('from the repository');
+      expect(seen).toHaveLength(1);
+    } finally {
+      if (prev === undefined) delete process.env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES;
+      else process.env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES = prev;
+    }
+  });
 });

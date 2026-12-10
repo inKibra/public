@@ -26,7 +26,7 @@ import { packKey, type PackStore } from './packs';
 import {
   MAX_FOLDER_ENTRIES,
   MAX_OBJECT_BYTES,
-  MAX_PUSH_BYTES,
+  maxPushBytes,
   objectTooLarge,
   repositoryTooLarge,
   tooLargePush,
@@ -1535,8 +1535,9 @@ export class RepoCell {
       });
     }
     // Cloudflare's per-push limit: refused before git, in git's protocol.
-    if (body.length > MAX_PUSH_BYTES)
-      return new Response(tooLargePush(body), {
+    const limit = maxPushBytes();
+    if (body.length > limit)
+      return new Response(tooLargePush(body, body.length, limit), {
         headers: {
           'content-type': 'application/x-git-receive-pack-result',
           'cache-control': 'no-cache',
