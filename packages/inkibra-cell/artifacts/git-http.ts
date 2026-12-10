@@ -76,6 +76,7 @@ export async function serveGit(
     namespace: string,
     name: string,
   ) => { fetch(request: Request): Promise<Response> },
+  options?: { maxPushBytes?: number },
 ): Promise<Response> {
   try {
     validateRepoName(route.name);
@@ -87,7 +88,7 @@ export async function serveGit(
     request.method === 'POST' &&
     new URL(request.url).pathname.endsWith('/git-receive-pack')
   ) {
-    const limit = maxPushBytes();
+    const limit = options?.maxPushBytes ?? maxPushBytes();
     const { bytes, size } = await readPush(request.body, limit);
     if (size > limit)
       return new Response(tooLargePush(bytes, size, limit), {

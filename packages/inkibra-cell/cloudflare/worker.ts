@@ -244,6 +244,9 @@ export function worker<Env>(
           ...(typeof spec.maxRepositoryBytes === 'number'
             ? { maxRepositoryBytes: spec.maxRepositoryBytes }
             : {}),
+          ...(typeof spec.maxPushBytes === 'number'
+            ? { maxPushBytes: spec.maxPushBytes }
+            : {}),
           ...(spec.packs === 'attached' || spec.packs === 'presigned'
             ? { packs: spec.packs }
             : {}),
@@ -390,7 +393,9 @@ export function worker<Env>(
 
   // The git remote of this deployment's Artifacts namespaces.
   const git = artifactsGitRoute(
-    new Set(artifacts.map((each) => each.namespace)),
+    new Map(
+      artifacts.map((each) => [each.namespace, { maxPushBytes: each.maxPushBytes }]),
+    ),
   );
   // Its own remote is reached in-process, from the app and from its objects,
   // as Cloudflare's Artifacts is reached without the Internet: GitSpace's

@@ -106,7 +106,7 @@ export type RepoHost = {
    * set, smaller for a test), and the operator's bound on a repository's
    * size (none unless set).
    */
-  limits?: { folderEntries?: number; repositoryBytes?: number };
+  limits?: { folderEntries?: number; repositoryBytes?: number; pushBytes?: number };
   /** Live packs past this many start a compaction (default 16). */
   compactAfter?: number;
   /** The cell's alarm: `alarm()` runs at `at` (a registration retried). */
@@ -1535,7 +1535,7 @@ export class RepoCell {
       });
     }
     // Cloudflare's per-push limit: refused before git, in git's protocol.
-    const limit = maxPushBytes();
+    const limit = this.#host.limits?.pushBytes ?? maxPushBytes();
     if (body.length > limit)
       return new Response(tooLargePush(body, body.length, limit), {
         headers: {
