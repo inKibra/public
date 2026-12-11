@@ -4658,6 +4658,19 @@ async fn async_main(telemetry_config: Option<celld::telemetry::Config>) -> anyho
                 })
             })
             .await?;
+            if !clean_reload_candidate {
+                let repl = replication.clone();
+                let pruned = celld::asyncrt::blocking(move || repl.prune_orphaned_live())
+                    .await
+                    .unwrap_or(0);
+                if pruned > 0 {
+                    tracing::info!(
+                        event = "orphaned_live_pruned",
+                        pruned,
+                        "pruned orphaned live epoch directories from previous process"
+                    );
+                }
+            }
             let mut owner = celld::node_log::DurabilityOwner::new(manager, durability == "fleet");
             owner.start_background(follower.clone());
             durability_owner.install_runtime(owner);

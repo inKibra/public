@@ -140,6 +140,18 @@ LimitNOFILE=1048576
 [Install]
 WantedBy=multi-user.target
 EOF
+cat > /etc/logrotate.d/celld <<EOF
+/var/lib/cell/celld.log /var/lib/cell/tunnel.log {
+  daily
+  maxsize 256M
+  rotate 3
+  compress
+  delaycompress
+  missingok
+  notifempty
+  copytruncate
+}
+EOF
 if [ "$CELL_TUNNEL" = on ]; then
   fetch secrets/tunnel-token /etc/cell/tunnel-token
   printf 'TUNNEL_TOKEN=%s\n' "$(cat /etc/cell/tunnel-token)" > /etc/cell/tunnel.env

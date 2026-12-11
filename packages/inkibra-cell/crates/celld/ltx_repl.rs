@@ -3221,6 +3221,10 @@ impl LtxRepl {
         if let (Some(name), Some(hydration)) = (&paged_vfs_name, hydration) {
             self.spawn_hydration(cell, epoch, name.clone(), dst.clone(), hydration);
         }
+        let pruned = self.prune_older_epochs(cell, epoch);
+        if pruned > 0 {
+            info!(cell, epoch, pruned, "pruned superseded local epoch directories");
+        }
 
         Ok(ActivationResult {
             path: dst,
@@ -4744,6 +4748,76 @@ impl LtxRepl {
             remaining.len()
         );
         Ok(stale.len())
+    }
+
+    /// Remove superseded local `ltx/e<K>` directories (`K < active_epoch`) for
+    /// `cell` once `active_epoch` is admitted, skipping any epoch still active
+    /// or closing. S3 and the replicated node log hold the authoritative state.
+    pub fn prune_older_epochs(&self, cell: &str, active_epoch: u64) -> usize {
+        let ltx_dir = self.watch.join(cell).join("ltx");
+        let Ok(entries) = self.ltx_host.read_dir(&ltx_dir) else {
+            return 0;
+        };
+        let mut pruned = 0usize;
+        for entry in entries {
+            if !entry.is_dir {
+                continue;
+            }
+            let Some(epoch) = entry
+                .file_name
+                .to_str()
+                .and_then(|name| name.strip_prefix('e'))
+                .and_then(|raw| raw.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if epoch >= active_epoch {
+                continue;
+            }
+            let key = (cell.to_string(), epoch);
+            if self.cells.lock().unwrap().contains_key(&key)
+                || self.stopped_cells.lock().unwrap().contains_key(&key)
+            {
+                continue;
+            }
+            if self.ltx_host.remove_dir_all(&entry.path).is_ok() {
+                let db = self.db_path(cell, epoch);
+                let mut preserved = self.preserved.lock().expect("preserved cache poisoned");
+                preserved.forget(&db.with_extension("evicted"));
+                preserved.forget(&db.with_extension("hibernated"));
+                pruned += 1;
+            }
+        }
+        pruned
+    }
+
+    /// Delete orphaned live-named (`db.sqlite`) epoch directories left behind
+    /// after an ungraceful exit (crash / reboot), once predecessor recovery has
+    /// completed. Preserved `.evicted` / `.hibernated` copies stay under the
+    /// `CELLD_LOCAL_CACHE_MAX_BYTES` LRU cap.
+    pub fn prune_orphaned_live(&self) -> usize {
+        let mut pruned = 0usize;
+        for cell in self.local_cells() {
+            if !cell.live {
+                continue;
+            }
+            let key = (cell.id.clone(), cell.epoch);
+            if self.cells.lock().unwrap().contains_key(&key)
+                || self.stopped_cells.lock().unwrap().contains_key(&key)
+            {
+                continue;
+            }
+            let db = self.db_path(&cell.id, cell.epoch);
+            if let Some(parent) = db.parent() {
+                if self.ltx_host.remove_dir_all(parent).is_ok() {
+                    let mut preserved = self.preserved.lock().expect("preserved cache poisoned");
+                    preserved.forget(&db.with_extension("evicted"));
+                    preserved.forget(&db.with_extension("hibernated"));
+                    pruned += 1;
+                }
+            }
+        }
+        pruned
     }
 
     /// There is no external process, so the in-process replicator is healthy while celld runs.
@@ -6418,5 +6492,72 @@ mod retry_window_tests {
         assert!(round_admits(budget - 1, budget));
         assert!(!round_admits(budget, budget));
         assert!(!round_admits(40 << 20, budget), "a 40 MB round takes nothing more");
+    }
+}
+
+#[cfg(test)]
+mod epoch_prune_tests {
+    use super::*;
+
+    static TEST_RT: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        crate::asyncrt::set_host_handle(rt.handle().clone());
+        rt
+    });
+
+    fn test_repl(watch: &Path, store_dir: &Path) -> LtxRepl {
+        let _ = &*TEST_RT;
+        LtxRepl::start(
+            watch,
+            crate::bucket::StorageBackend::Local,
+            store_dir.join("store.sqlite").to_string_lossy().into_owned(),
+            String::new(),
+            None,
+            String::new(),
+            None,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn prune_older_epochs_removes_superseded_epochs_and_keeps_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let repl = test_repl(dir.path(), store.path());
+        let cell = "space-authority-do:test$ws1";
+        for (ep, file) in [(1, "db.sqlite"), (2, "db.sqlite"), (3, "db.evicted"), (6, "db.sqlite")] {
+            let ep_dir = dir.path().join(cell).join("ltx").join(format!("e{ep}"));
+            std::fs::create_dir_all(ep_dir.join(".db.sqlite-litestream/ltx/0")).unwrap();
+            std::fs::write(ep_dir.join(file), b"sqlite").unwrap();
+            std::fs::write(ep_dir.join(".db.sqlite-litestream/ltx/0/seg.ltx"), b"ltx").unwrap();
+        }
+        let pruned = repl.prune_older_epochs(cell, 6);
+        assert_eq!(pruned, 3);
+        for ep in [1, 2, 3] {
+            assert!(!dir.path().join(cell).join("ltx").join(format!("e{ep}")).exists());
+        }
+        assert!(dir.path().join(cell).join("ltx/e6/db.sqlite").exists());
+    }
+
+    #[test]
+    fn prune_orphaned_live_deletes_crashed_live_dbs_but_keeps_evicted_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let repl = test_repl(dir.path(), store.path());
+        let crashed = dir.path().join("cell-a/ltx/e1");
+        let evicted = dir.path().join("cell-b/ltx/e2");
+        std::fs::create_dir_all(&crashed).unwrap();
+        std::fs::create_dir_all(&evicted).unwrap();
+        std::fs::write(crashed.join("db.sqlite"), b"crashed").unwrap();
+        std::fs::write(evicted.join("db.evicted"), b"cached").unwrap();
+
+        let pruned = repl.prune_orphaned_live();
+        assert_eq!(pruned, 1);
+        assert!(!crashed.exists(), "orphaned live db.sqlite epoch must be pruned");
+        assert!(evicted.join("db.evicted").exists(), "evicted snapshot must remain for LRU cache");
     }
 }

@@ -235,6 +235,7 @@ impl Fleet {
             .env("INKIBRA_CELL_APP_DIR", &self.app_dir)
             .env("INKIBRA_CELL_BUNDLE_DIR", &self.bundle_dir)
             .env("INKIBRA_CELL_RUN_DIR", &run)
+            .env("INKIBRA_CELL_RELEASE_LOG", "1")
             .envs(self.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
             .stdin(std::process::Stdio::null())
             .stdout(log.try_clone()?)

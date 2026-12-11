@@ -96,6 +96,10 @@ impl Replication {
         self.ltx.prune_stale_live(keep)
     }
 
+    pub fn prune_orphaned_live(&self) -> usize {
+        self.ltx.prune_orphaned_live()
+    }
+
     /// Copy the exact published epoch into a private read-only snapshot.
     pub fn snapshot_active(
         &self,
