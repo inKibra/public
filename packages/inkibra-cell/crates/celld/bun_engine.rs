@@ -561,8 +561,10 @@ impl HostBase {
             bundle_dir,
             guard_in_sandbox: self.guard_in_sandbox.clone(),
             launcher_in_sandbox: self.launcher_in_sandbox.clone(),
-            // Every release host appends to the node's one release log.
-            release_log: Some(self.run.join("releases.jsonl")),
+            // Opt-in audit log for verification harnesses (`celld-node`); off in production
+            // so long-running nodes do not accumulate multi-gigabyte unrotated JSONL files.
+            release_log: (std::env::var("INKIBRA_CELL_RELEASE_LOG").as_deref() == Ok("1"))
+                .then(|| self.run.join("releases.jsonl")),
             run,
             // Bounds an executor's wait for celld's verdict; celld's own
             // durability timeout decides first.
