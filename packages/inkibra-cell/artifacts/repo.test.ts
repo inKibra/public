@@ -458,6 +458,27 @@ describe('registration', () => {
     );
   });
 
+  test('concurrent forks from the same parent succeed in parallel', async () => {
+    const parent = await repository('concurrent-parent');
+    await parent.commit();
+    expect((await parent.push()).code).toBe(0);
+    const source = await artifacts.binding.get('concurrent-parent');
+    const [a, b, c] = await Promise.all([
+      source.fork('concurrent-fork-a'),
+      source.fork('concurrent-fork-b'),
+      source.fork('concurrent-fork-c'),
+    ]);
+    expect([a.name, b.name, c.name]).toEqual([
+      'concurrent-fork-a',
+      'concurrent-fork-b',
+      'concurrent-fork-c',
+    ]);
+    for (const forkName of ['concurrent-fork-a', 'concurrent-fork-b', 'concurrent-fork-c']) {
+      const info = await (await artifacts.binding.get(forkName)).info();
+      expect(info.defaultBranch).toBe('main');
+    }
+  });
+
   test('a registration lost and failing is retried on the alarm until it holds', async () => {
     const repo = await repository('retried');
     artifacts.dropFromIndex(artifacts.namespace, 'retried');

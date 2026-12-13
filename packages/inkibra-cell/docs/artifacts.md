@@ -169,8 +169,8 @@ repository.
   the target's cell, which commits them with a token in one transaction. No
   pack is copied: the rows name the parent's objects, which stay named while
   any repository (or retained version) names them, so a fork of a fork
-  outlives its parents' deletion. `FORK_IN_PROGRESS` while a fork of the same
-  repository runs.
+  outlives its parents' deletion. Forks of the same repository are read-only on
+  the source cell and run concurrently.
 - **Reads** run in the container: `git cat-file` (`readBlob`, `readCommit`,
   `readTree`, which reads a commit's id as its tree), `git ls-tree` +
   `cat-file` (`readFile`, its content type from the extension or the bytes),

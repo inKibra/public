@@ -241,8 +241,10 @@ const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 export class RepoCell {
   readonly #host: RepoHost;
   readonly #sql: SqlStorage;
-  /** An import or a fork this process is running. */
-  #running: 'creating' | 'importing' | 'forking' | null = null;
+  /** An exclusive create or import this process is running. */
+  #running: 'creating' | 'importing' | null = null;
+  /** Concurrent read-only forks currently handing pack/ref metadata to target cells. */
+  #activeForks = 0;
   /** Registrations retried in a row (the alarm's backoff). */
   #registerAttempts = 0;
 
@@ -852,12 +854,7 @@ export class RepoCell {
       const repo = this.#require(name, expectedId);
       validateRepoName(target);
       const resolved = repoOptions(options);
-      if (this.#running === 'forking')
-        throw new ArtifactsError(
-          'FORK_IN_PROGRESS',
-          `A fork of ${name} is already running.`,
-        );
-      this.#running = 'forking';
+      this.#activeForks += 1;
       try {
         const head = `refs/heads/${repo.default_branch}`;
         const refs = this.#refs();
@@ -881,7 +878,7 @@ export class RepoCell {
         const failure = answer.$artifactsError;
         throw new ArtifactsError(failure.code, failure.message);
       } finally {
-        this.#running = null;
+        this.#activeForks -= 1;
       }
     });
   }
