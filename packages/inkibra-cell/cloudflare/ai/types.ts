@@ -26,6 +26,7 @@ export type ProviderConfig =
     }
   | { kind: 'deepgram'; key: SecretName; baseUrl?: string }
   | { kind: 'exa'; key: SecretName; baseUrl?: string }
+  | { kind: 'firecrawl'; key: SecretName; baseUrl?: string }
   | { kind: 'typesafe'; key: SecretName; baseUrl?: string };
 
 /** A model the catalog offers under its own id: which provider runs it, for which task. */
