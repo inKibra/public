@@ -30,6 +30,7 @@ import { cloudflareProvider } from './providers/cloudflare';
 import { awsProvider } from './providers/aws';
 import { deepgramProvider } from './providers/deepgram';
 import { exaProvider } from './providers/exa';
+import { firecrawlProvider } from './providers/firecrawl';
 import { typesafeProvider } from './providers/typesafe';
 import { AI_TASKS } from './tasks';
 import type {
@@ -61,6 +62,8 @@ function provider(
       return deepgramProvider(config, context);
     case 'exa':
       return exaProvider(config, context);
+    case 'firecrawl':
+      return firecrawlProvider(config, context);
     case 'typesafe':
       return typesafeProvider(config, context);
   }

@@ -958,6 +958,59 @@ describe('native providers answer in Workers AI’s shapes', () => {
     expect(((await refused.json()) as { ok: boolean }).ok).toBe(false);
   });
 
+  test('Firecrawl answers websearch in the gateway’s shape', async () => {
+    let seenAuth = '';
+    let seenBody: unknown = null;
+    const fakeFirecrawl: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      expect(url).toBe('https://firecrawl.test/v1/search');
+      seenAuth = new Headers(init?.headers).get('authorization') ?? '';
+      seenBody = JSON.parse(String(init?.body ?? '{}'));
+      if (seenAuth !== 'Bearer fc-good') {
+        return Response.json({ success: false, error: 'Invalid API key' }, { status: 401 });
+      }
+      return Response.json({
+        success: true,
+        data: [
+          {
+            url: 'https://www.dupaco.com/rates/',
+            title: 'Dupaco Rates',
+            description: 'Current share savings and certificate rates.',
+          },
+        ],
+      });
+    };
+    const fcSpec = {
+      providers: {
+        firecrawl: { kind: 'firecrawl' as const, key: 'FIRECRAWL_API_KEY', baseUrl: 'https://firecrawl.test' },
+      },
+      websearch: 'firecrawl',
+    };
+    const response = await aiBinding(fcSpec, () => ({ FIRECRAWL_API_KEY: 'fc-good' }), fakeFirecrawl).websearch({
+      gatewayId: 'default',
+      query: 'Dupaco rates',
+      limit: 5,
+    });
+    expect(response.status).toBe(200);
+    expect(seenAuth).toBe('Bearer fc-good');
+    expect(seenBody).toEqual({ query: 'Dupaco rates', limit: 5 });
+    const body = (await response.json()) as { items: unknown[]; metadata: { query: string; requestId: string; latencyMs: number } };
+    expect(body.items).toEqual([
+      {
+        url: 'https://www.dupaco.com/rates/',
+        title: 'Dupaco Rates',
+        description: 'Current share savings and certificate rates.',
+      },
+    ]);
+    expect(body.metadata.query).toBe('Dupaco rates');
+    const refused = await aiBinding(fcSpec, () => ({ FIRECRAWL_API_KEY: 'fc-bad' }), fakeFirecrawl).websearch({
+      gatewayId: 'default',
+      query: 'Dupaco rates',
+    });
+    expect(refused.status).toBe(401);
+    expect(((await refused.json()) as { ok: boolean }).ok).toBe(false);
+  });
+
   test('TypeSafe answers Jev as Workers AI wraps it', async () => {
     expect(
       await nativeAi().run('typesafe/jev', {
