@@ -321,6 +321,10 @@ pub enum HaltReason {
     /// that carries a stale folded log stamp; the readback cannot tell them
     /// apart, so the reason names the observation, not an author.
     NodeLeaseMismatch,
+    /// Consecutive durability proofs failed across the node without any proof
+    /// landing, so continuing to renew the node lease would keep cells pinned
+    /// on a degraded node instead of letting healthy peers adopt them.
+    DurabilityStalled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

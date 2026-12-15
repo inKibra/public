@@ -834,6 +834,13 @@ pub struct State {
     memory_headroom: bool,
     /// Which resource is holding the latch, for the effect the shell logs.
     shed_reason: Option<&'static str>,
+    /// Consecutive node-wide durability proof failures since the last proven
+    /// write (`output_gate` `AwaitDurable` or eviction `EnsureDurable`).
+    /// Reset to 0 whenever any proof lands. Once this reaches
+    /// `DURABILITY_FENCE_THRESHOLD` (or `DRAIN_DURABILITY_FENCE_THRESHOLD`
+    /// during shutdown handoff), a lease-holding node self-fences rather than
+    /// renewing a zombie lease while churning cell epochs.
+    consecutive_durability_failures: u32,
 }
 
 impl State {
@@ -899,6 +906,7 @@ impl State {
             shedding: false,
             memory_headroom: false,
             shed_reason: None,
+            consecutive_durability_failures: 0,
         }
     }
 
@@ -3101,6 +3109,14 @@ impl State {
             }
             Timer::NodeLeaseRenew { generation }
                 if generation == held.timer_generation
+                    && matches!(self.node_authority, NodeAuthority::Held(_))
+                    && self.consecutive_durability_failures
+                        >= durability::DURABILITY_FENCE_THRESHOLD =>
+            {
+                self.fence_node(HaltReason::DurabilityStalled, effects);
+            }
+            Timer::NodeLeaseRenew { generation }
+                if generation == held.timer_generation
                     && matches!(self.node_authority, NodeAuthority::Held(_)) =>
             {
                 let NodeAuthority::Held(mut prior) =
@@ -3572,6 +3588,29 @@ impl State {
         self.node_authority = NodeAuthority::Fenced;
         self.fence(effects);
         effects.push(Effect::Halt { code: 3, reason });
+    }
+
+    pub(crate) fn note_durability_success(&mut self) {
+        self.consecutive_durability_failures = 0;
+    }
+
+    fn durability_fence_threshold(&self) -> u32 {
+        if self.draining {
+            durability::DRAIN_DURABILITY_FENCE_THRESHOLD
+        } else {
+            durability::DURABILITY_FENCE_THRESHOLD
+        }
+    }
+
+    pub(crate) fn note_durability_failure(&mut self, effects: &mut Vec<Effect>) {
+        self.consecutive_durability_failures =
+            self.consecutive_durability_failures.saturating_add(1);
+        if self.config.require_node_lease
+            && !self.fenced
+            && self.consecutive_durability_failures >= self.durability_fence_threshold()
+        {
+            self.fence_node(HaltReason::DurabilityStalled, effects);
+        }
     }
 
     fn request(
@@ -5484,6 +5523,7 @@ impl State {
         };
         match result {
             Ok(()) => {
+                self.consecutive_durability_failures = 0;
                 // Minted inline: `cell` still borrows the map, and field
                 // accesses split where a method call cannot.
                 let stop = self.next_op;
@@ -5515,6 +5555,7 @@ impl State {
                 cell.eviction_refused_mono_ms = Some(now);
                 self.eviction_permits.remove(&id);
                 self.finish_eviction(op, Err(EvictError::Failed(reason)), effects);
+                self.note_durability_failure(effects);
             }
         }
     }
@@ -5625,6 +5666,14 @@ impl State {
     /// bound exists to prevent, and trips the `validate` ceiling besides.
     fn release_all(&mut self, effects: &mut Vec<Effect>) {
         self.draining = true;
+        if self.config.require_node_lease
+            && !self.fenced
+            && self.consecutive_durability_failures
+                >= durability::DRAIN_DURABILITY_FENCE_THRESHOLD
+        {
+            self.fence_node(HaltReason::DurabilityStalled, effects);
+            return;
+        }
         self.pump_release(effects);
     }
 

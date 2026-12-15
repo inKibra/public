@@ -74,3 +74,72 @@ pub fn proof_deadline(wait: &ProofWait, progress: &ProofProgress) -> u64 {
         .saturating_add(wait.budget_ms.saturating_mul(QUEUED_BUDGETS));
     anchor.saturating_add(wait.budget_ms).min(cap)
 }
+
+/// How many consecutive node-wide durability proof failures (across any cells,
+/// with no intervening proven write) cause a lease-holding node to self-fence
+/// (`HaltReason::DurabilityStalled`) so healthy peers adopt its cells instead
+/// of letting a disk- or uploader-stalled node renew its lease forever.
+/// Verified by `crates/logic/node-durability-fencing.qnt` (`NoZombieLease`,
+/// `BoundedEpochChurn`).
+pub const DURABILITY_FENCE_THRESHOLD: u32 = 5;
+
+/// Faster self-fence threshold while graceful shutdown (`ShutdownMode::Handoff`)
+/// is already draining: once two consecutive durability proofs fail during
+/// drain, fast-abort and let peers recover from S3/replicated log instead of
+/// stalling until the hard 25 s process deadline (`BoundedShutdownDrain`).
+pub const DRAIN_DURABILITY_FENCE_THRESHOLD: u32 = 2;
+
+/// Consecutive `put_bundle` failures before `BundleCircuit` opens and
+/// temporarily disables `bundle_active()` so `sync_loop` falls back to
+/// per-cell LTX uploads (`NoBundleStarvation`).
+pub const BUNDLE_CIRCUIT_FAILURE_THRESHOLD: u32 = 3;
+
+/// Cooldown window while `BundleCircuit` stays open before probing bundle PUTs
+/// again, in milliseconds.
+pub const BUNDLE_CIRCUIT_COOLDOWN_MS: u64 = 15_000;
+
+/// Sans-IO circuit breaker for the node's bundle PUT sink (`NodeLogManager`).
+///
+/// While `shipper.active() && manager.bundle_active()`, `sync_loop` skips
+/// per-cell uploads (`&& !bundling`). If `put_bundle` fails repeatedly (e.g.
+/// transient S3 503s or bundle key failures), leaving `bundle_active() == true`
+/// strands the node at `cell_puts=0, bundle_puts=0`. Opening the circuit for a
+/// bounded cooldown immediately unblocks per-cell fallback uploads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BundleCircuit {
+    consecutive_failures: u32,
+    open_until_mono_ms: u64,
+}
+
+impl BundleCircuit {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn consecutive_failures(&self) -> u32 {
+        self.consecutive_failures
+    }
+
+    /// Record a credited bundle PUT: close the circuit and reset failures.
+    pub fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.open_until_mono_ms = 0;
+    }
+
+    /// Record a failed bundle PUT at `now_mono_ms`. Returns `true` when this
+    /// failure trips (or re-arms) the circuit breaker.
+    pub fn record_failure(&mut self, now_mono_ms: u64) -> bool {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        if self.consecutive_failures >= BUNDLE_CIRCUIT_FAILURE_THRESHOLD {
+            self.open_until_mono_ms = now_mono_ms.saturating_add(BUNDLE_CIRCUIT_COOLDOWN_MS);
+            return true;
+        }
+        false
+    }
+
+    /// Whether the circuit is currently open (bundle sink disabled so
+    /// `sync_loop` drains via per-cell uploads).
+    pub fn is_open(&self, now_mono_ms: u64) -> bool {
+        now_mono_ms < self.open_until_mono_ms
+    }
+}

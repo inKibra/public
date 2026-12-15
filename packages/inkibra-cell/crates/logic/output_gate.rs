@@ -320,7 +320,7 @@ impl State {
             effects.push(Effect::VerifyOwnership { op, cell, epoch });
             return;
         }
-        self.settle_gate(op, proven, effects);
+        self.settle_gate(op, proven, !proven, effects);
     }
 
     /// Ownership verification for a bucket-proof gate. A record that no longer
@@ -336,7 +336,7 @@ impl State {
         if !self.barriers.contains_key(&op) {
             return;
         }
-        self.settle_gate(op, result.is_ok(), effects);
+        self.settle_gate(op, result.is_ok(), false, effects);
     }
 
     /// Release one withheld output, unpinning it first so the cleanup that
@@ -358,11 +358,18 @@ impl State {
         });
     }
 
-    fn settle_gate(&mut self, op: OpId, proven: bool, effects: &mut Vec<Effect>) {
+    fn settle_gate(
+        &mut self,
+        op: OpId,
+        proven: bool,
+        durability_failed: bool,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(gate) = self.barriers.remove(&op) else {
             return;
         };
         let result = if proven {
+            self.note_durability_success();
             self.note_proven(&gate.cell, gate.epoch, gate.position);
             Ok(())
         } else {
@@ -411,6 +418,9 @@ impl State {
         if !proven {
             let (id, epoch) = (gate.cell.clone(), gate.epoch);
             self.reset_cell(&id, epoch, effects);
+            if durability_failed {
+                self.note_durability_failure(effects);
+            }
         }
     }
 }
