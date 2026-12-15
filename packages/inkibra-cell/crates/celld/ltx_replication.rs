@@ -96,6 +96,14 @@ impl Replication {
         self.ltx.prune_stale_live(keep)
     }
 
+    pub fn snapshot_orphaned_live(&self) -> Vec<(String, u64)> {
+        self.ltx.snapshot_orphaned_live()
+    }
+
+    pub fn prune_epoch_list(&self, targets: Vec<(String, u64)>) -> usize {
+        self.ltx.prune_epoch_list(targets)
+    }
+
     pub fn prune_orphaned_live(&self) -> usize {
         self.ltx.prune_orphaned_live()
     }
