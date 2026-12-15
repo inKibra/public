@@ -4660,15 +4660,31 @@ async fn async_main(telemetry_config: Option<celld::telemetry::Config>) -> anyho
             .await?;
             if !clean_reload_candidate {
                 let repl = replication.clone();
-                let pruned = celld::asyncrt::blocking(move || repl.prune_orphaned_live())
-                    .await
-                    .unwrap_or(0);
-                if pruned > 0 {
+                let orphaned = celld::asyncrt::blocking({
+                    let repl = repl.clone();
+                    move || repl.snapshot_orphaned_live()
+                })
+                .await
+                .unwrap_or_default();
+                if !orphaned.is_empty() {
+                    let count = orphaned.len();
                     tracing::info!(
-                        event = "orphaned_live_pruned",
-                        pruned,
-                        "pruned orphaned live epoch directories from previous process"
+                        event = "orphaned_live_prune_queued",
+                        queued = count,
+                        "queuing background prune of orphaned live epoch directories"
                     );
+                    celld::asyncrt::spawn(async move {
+                        let pruned = celld::asyncrt::blocking(move || repl.prune_epoch_list(orphaned))
+                            .await
+                            .unwrap_or(0);
+                        if pruned > 0 {
+                            tracing::info!(
+                                event = "orphaned_live_pruned",
+                                pruned,
+                                "pruned orphaned live epoch directories from previous process"
+                            );
+                        }
+                    });
                 }
             }
             let mut owner = celld::node_log::DurabilityOwner::new(manager, durability == "fleet");
