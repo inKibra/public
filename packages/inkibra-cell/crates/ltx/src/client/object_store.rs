@@ -1310,6 +1310,13 @@ impl S3RangeReader {
                 .limit(8192)
                 .read_to_string()
                 .unwrap_or_default();
+            // AWS S3 returns HTTP 400 Bad Request with `<Code>ExpiredToken</Code>`
+            // (not 403 Forbidden) when an EC2 IMDSv2 / STS session token expires.
+            // Map it to Error::Forbidden so `read_range` refreshes ambient role
+            // credentials instead of permanently failing every subsequent page fault.
+            if is_expired_token_response(status, &detail) {
+                return Err(Error::Forbidden);
+            }
             // Not transient: the retry below is for transport errors only.
             return Err(Error::Other(
                 format!("paged get: {status} for range {offset}+{len} of {url}: {detail}").into(),
@@ -1394,6 +1401,13 @@ pub fn refresh_aws_credential(
     .flatten()
 }
 
+fn is_expired_token_response(status: http::StatusCode, body: &str) -> bool {
+    status == http::StatusCode::BAD_REQUEST
+        && (body.contains("<Code>ExpiredToken</Code>")
+            || body.contains("<Code>TokenRefreshRequired</Code>")
+            || body.contains("<Code>InvalidToken</Code>"))
+}
+
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)]
 mod store_range_reader_tests {
@@ -1434,5 +1448,29 @@ mod store_range_reader_tests {
         });
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_millis(700), "eight reads of 150 ms took {took:?}");
+    }
+
+    #[test]
+    fn s3_400_expired_token_maps_to_credential_refresh() {
+        assert!(is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message></Error>",
+        ));
+        assert!(is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>TokenRefreshRequired</Code></Error>",
+        ));
+        assert!(is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>InvalidToken</Code></Error>",
+        ));
+        assert!(!is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>InvalidArgument</Code></Error>",
+        ));
+        assert!(!is_expired_token_response(
+            http::StatusCode::NOT_FOUND,
+            "<Error><Code>NoSuchKey</Code></Error>",
+        ));
     }
 }
