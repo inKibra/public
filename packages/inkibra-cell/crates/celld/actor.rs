@@ -4365,6 +4365,11 @@ impl Actor {
                         code,
                         "SELF-FENCE: node lease record no longer matches this process — halting"
                     ),
+                    celld_logic::HaltReason::DurabilityStalled => tracing::warn!(
+                        event = "durability_stalled_fence",
+                        code,
+                        "SELF-FENCE: consecutive durability proof failures exceeded threshold — halting"
+                    ),
                 }
                 let _ = self.fence.send(code);
             }
@@ -4569,3 +4574,365 @@ include!(env!("CELLD_INTERNAL_ACTOR_OBSERVERS"));
 /// (`State::authority_deadline_mono_ms`), for checks outside the actor.
 pub(crate) static AUTHORITY_UNTIL_MONO_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(u64::MAX);
+
+#[cfg(test)]
+mod durability_fencing_tests {
+    use celld_logic::durability::{
+        BundleCircuit, BUNDLE_CIRCUIT_COOLDOWN_MS, BUNDLE_CIRCUIT_FAILURE_THRESHOLD,
+        DRAIN_DURABILITY_FENCE_THRESHOLD, DURABILITY_FENCE_THRESHOLD,
+    };
+    use celld_logic::{
+        on_event, pressure::PressureConfig, CasOutcome, Channel, Config, Effect, Event, Failure,
+        HaltReason, LeaseCasOutcome, NodeLeaseSpec, OwnershipOnEvict, ProofSource, RestoreOutcome,
+        State,
+    };
+
+    fn test_config() -> Config {
+        Config {
+            max_resident: 16,
+            max_activations: 8,
+            max_evictions: 4,
+            max_releases: 4,
+            alarm_resident_ms: 0,
+            require_node_lease: true,
+            peer_protocol: 1,
+            operation_deadline_ms: None,
+            alarm_deadline_ms: None,
+            owner_log_recovery_backoff_ms: 100,
+            owner_log_recovery_attempts: 3,
+            idle_evict_ms: None,
+            pressure: PressureConfig::default(),
+            max_outbound_websockets: 8,
+            ownership_on_evict: OwnershipOnEvict::Release,
+        }
+    }
+
+    fn leased_state() -> State {
+        let mut state = State::new("node-1", test_config());
+        let effects = on_event(
+            &mut state,
+            Event::StartNodeLease {
+                now_ms: 1_000,
+                now_mono_ms: 1_000,
+                spec: NodeLeaseSpec {
+                    addr: "10.0.0.1:7001".to_string(),
+                    peer_protocol: 1,
+                    generation: "gen-1".to_string(),
+                    resume_generation: None,
+                    ttl_ms: 10_000,
+                },
+            },
+        );
+        let read_op = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::ReadSelfNodeLease { op } => Some(*op),
+                _ => None,
+            })
+            .expect("StartNodeLease must emit ReadSelfNodeLease");
+        let effects = on_event(
+            &mut state,
+            Event::SelfNodeLeaseRead {
+                op: read_op,
+                now_ms: 1_005,
+                now_mono_ms: 1_005,
+                result: Ok(None),
+            },
+        );
+        let cas_op = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::CasNodeLease { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("SelfNodeLeaseRead(None) must emit CasNodeLease");
+        on_event(
+            &mut state,
+            Event::NodeLeaseCasCompleted {
+                op: cas_op,
+                now_mono_ms: 1_010,
+                result: Ok(LeaseCasOutcome::Applied {
+                    etag: "etag-1".to_string(),
+                }),
+                stamped_log_state: None,
+            },
+        );
+        assert!(state.node_authoritative());
+        state
+    }
+
+    fn activate_cell(state: &mut State, req_id: u64, cell: &str) -> u64 {
+        let mut effects = on_event(
+            state,
+            Event::Request {
+                request: req_id,
+                cell: cell.to_string(),
+            },
+        );
+        let read_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::ReadOwner { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("Request must emit ReadOwner");
+        effects = on_event(
+            state,
+            Event::OwnerRead {
+                op: read_op,
+                now_ms: 1_020,
+                result: Ok(None),
+            },
+        );
+        let cas_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::CasOwner { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("OwnerRead(None) must emit CasOwner");
+        effects = on_event(
+            state,
+            Event::OwnerCasCompleted {
+                op: cas_op,
+                result: Ok(CasOutcome::Applied),
+            },
+        );
+        let restore_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Restore { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("CasOwner(Applied) must emit Restore");
+        effects = on_event(
+            state,
+            Event::RestoreCompleted {
+                op: restore_op,
+                result: Ok(RestoreOutcome {
+                    restored: true,
+                    alarm: None,
+                }),
+            },
+        );
+        let start_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartRuntime { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("RestoreCompleted must emit StartRuntime");
+        effects = on_event(
+            state,
+            Event::RuntimeStarted {
+                op: start_op,
+                isolate: None,
+                generation: 0,
+                result: Ok(()),
+            },
+        );
+        let pub_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Publish { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("RuntimeStarted must emit Publish");
+        let _ = on_event(
+            state,
+            Event::Published {
+                op: pub_op,
+                result: Ok(()),
+            },
+        );
+        1
+    }
+
+    fn open_write_barrier(state: &mut State, req_id: u64, output_id: u64, pos: u64) -> u64 {
+        let effects = on_event(
+            state,
+            Event::Output {
+                request: req_id,
+                channel: Channel::Response,
+                output: output_id,
+                position: Some(pos),
+                observed: None,
+                epoch: None,
+            },
+        );
+        effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::AwaitDurable { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("write Output must open AwaitDurable barrier")
+    }
+
+    #[test]
+    fn repeated_output_gate_durability_failures_self_fence_node() {
+        let mut state = leased_state();
+        for i in 0..DURABILITY_FENCE_THRESHOLD {
+            let req = 100 + u64::from(i);
+            let cell = format!("cell-{i}");
+            activate_cell(&mut state, req, &cell);
+            let op = open_write_barrier(&mut state, req, req, 1);
+            let effects = on_event(
+                &mut state,
+                Event::DurableReached {
+                    op,
+                    result: Err(Failure::Ambiguous),
+                    source: ProofSource::Bucket,
+                },
+            );
+            let halted = effects.iter().any(|e| {
+                matches!(
+                    e,
+                    Effect::Halt {
+                        code: 3,
+                        reason: HaltReason::DurabilityStalled
+                    }
+                )
+            });
+            if i + 1 < DURABILITY_FENCE_THRESHOLD {
+                assert!(!halted, "must not fence before threshold (fail #{i})");
+                assert!(!state.is_fenced());
+            } else {
+                assert!(halted, "must emit Halt(DurabilityStalled) at threshold");
+                assert!(state.is_fenced());
+                assert!(!state.node_authoritative());
+            }
+        }
+    }
+
+    #[test]
+    fn intervening_proven_write_resets_durability_failure_counter() {
+        let mut state = leased_state();
+        for i in 0..(DURABILITY_FENCE_THRESHOLD - 1) {
+            let req = 200 + u64::from(i);
+            activate_cell(&mut state, req, &format!("fail-a-{i}"));
+            let op = open_write_barrier(&mut state, req, req, 1);
+            on_event(
+                &mut state,
+                Event::DurableReached {
+                    op,
+                    result: Err(Failure::Ambiguous),
+                    source: ProofSource::Bucket,
+                },
+            );
+        }
+        assert!(!state.is_fenced());
+
+        // One healthy fleet proof resets the consecutive failure counter.
+        activate_cell(&mut state, 300, "healthy-cell");
+        let ok_op = open_write_barrier(&mut state, 300, 300, 1);
+        on_event(
+            &mut state,
+            Event::DurableReached {
+                op: ok_op,
+                result: Ok(1),
+                source: ProofSource::Fleet,
+            },
+        );
+        assert!(!state.is_fenced());
+
+        // Another (THRESHOLD - 1) failures still must not fence because counter reset.
+        for i in 0..(DURABILITY_FENCE_THRESHOLD - 1) {
+            let req = 400 + u64::from(i);
+            activate_cell(&mut state, req, &format!("fail-b-{i}"));
+            let op = open_write_barrier(&mut state, req, req, 1);
+            on_event(
+                &mut state,
+                Event::DurableReached {
+                    op,
+                    result: Err(Failure::Ambiguous),
+                    source: ProofSource::Bucket,
+                },
+            );
+        }
+        assert!(!state.is_fenced());
+    }
+
+    #[test]
+    fn ownership_verification_loss_does_not_count_as_node_durability_stall() {
+        let mut state = leased_state();
+        for i in 0..(DURABILITY_FENCE_THRESHOLD + 2) {
+            let req = 500 + u64::from(i);
+            activate_cell(&mut state, req, &format!("stolen-{i}"));
+            let op = open_write_barrier(&mut state, req, req, 1);
+            let effects = on_event(
+                &mut state,
+                Event::DurableReached {
+                    op,
+                    result: Ok(1),
+                    source: ProofSource::Bucket,
+                },
+            );
+            assert!(effects
+                .iter()
+                .any(|e| matches!(e, Effect::VerifyOwnership { op: vop, .. } if *vop == op)));
+            let effects = on_event(
+                &mut state,
+                Event::OwnershipVerified {
+                    op,
+                    result: Err(Failure::Definite),
+                },
+            );
+            assert!(!effects.iter().any(|e| matches!(e, Effect::Halt { .. })));
+            assert!(!state.is_fenced());
+        }
+    }
+
+    #[test]
+    fn shutdown_release_all_fast_aborts_when_durability_already_degraded() {
+        let mut state = leased_state();
+        for i in 0..DRAIN_DURABILITY_FENCE_THRESHOLD {
+            let req = 600 + u64::from(i);
+            activate_cell(&mut state, req, &format!("drain-fail-{i}"));
+            let op = open_write_barrier(&mut state, req, req, 1);
+            on_event(
+                &mut state,
+                Event::DurableReached {
+                    op,
+                    result: Err(Failure::Ambiguous),
+                    source: ProofSource::Bucket,
+                },
+            );
+        }
+        assert!(!state.is_fenced());
+        let effects = on_event(&mut state, Event::ReleaseAll);
+        assert!(
+            effects.iter().any(|e| matches!(
+                e,
+                Effect::Halt {
+                    code: 3,
+                    reason: HaltReason::DurabilityStalled
+                }
+            )),
+            "ReleaseAll must fast-abort with Halt(DurabilityStalled) when durability already failed"
+        );
+        assert!(state.is_fenced());
+    }
+
+    #[test]
+    fn bundle_circuit_breaker_opens_at_threshold_and_closes_after_cooldown_or_success() {
+        let mut circuit = BundleCircuit::new();
+        assert!(!circuit.is_open(1_000));
+        for i in 0..(BUNDLE_CIRCUIT_FAILURE_THRESHOLD - 1) {
+            let tripped = circuit.record_failure(1_000 + u64::from(i) * 100);
+            assert!(!tripped);
+            assert!(!circuit.is_open(1_000 + u64::from(i) * 100));
+        }
+        // Hitting threshold opens the circuit for BUNDLE_CIRCUIT_COOLDOWN_MS.
+        let tripped = circuit.record_failure(2_000);
+        assert!(tripped);
+        assert!(circuit.is_open(2_000));
+        assert!(circuit.is_open(2_000 + BUNDLE_CIRCUIT_COOLDOWN_MS - 1));
+        // Cooldown expiry closes it for probing.
+        assert!(!circuit.is_open(2_000 + BUNDLE_CIRCUIT_COOLDOWN_MS));
+        // A credited PUT resets failure counter completely.
+        circuit.record_success();
+        assert_eq!(circuit.consecutive_failures(), 0);
+        assert!(!circuit.is_open(2_000));
+    }
+}
