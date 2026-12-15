@@ -3221,10 +3221,7 @@ impl LtxRepl {
         if let (Some(name), Some(hydration)) = (&paged_vfs_name, hydration) {
             self.spawn_hydration(cell, epoch, name.clone(), dst.clone(), hydration);
         }
-        let pruned = self.prune_older_epochs(cell, epoch);
-        if pruned > 0 {
-            info!(cell, epoch, pruned, "pruned superseded local epoch directories");
-        }
+        self.spawn_prune_older_epochs(cell, epoch);
 
         Ok(ActivationResult {
             path: dst,
@@ -4750,15 +4747,12 @@ impl LtxRepl {
         Ok(stale.len())
     }
 
-    /// Remove superseded local `ltx/e<K>` directories (`K < active_epoch`) for
-    /// `cell` once `active_epoch` is admitted, skipping any epoch still active
-    /// or closing. S3 and the replicated node log hold the authoritative state.
-    pub fn prune_older_epochs(&self, cell: &str, active_epoch: u64) -> usize {
+    fn collect_older_epoch_dirs(&self, cell: &str, active_epoch: u64) -> Vec<PathBuf> {
         let ltx_dir = self.watch.join(cell).join("ltx");
         let Ok(entries) = self.ltx_host.read_dir(&ltx_dir) else {
-            return 0;
+            return Vec::new();
         };
-        let mut pruned = 0usize;
+        let mut dirs = Vec::new();
         for entry in entries {
             if !entry.is_dir {
                 continue;
@@ -4780,23 +4774,60 @@ impl LtxRepl {
             {
                 continue;
             }
-            if self.ltx_host.remove_dir_all(&entry.path).is_ok() {
-                let db = self.db_path(cell, epoch);
-                let mut preserved = self.preserved.lock().expect("preserved cache poisoned");
-                preserved.forget(&db.with_extension("evicted"));
-                preserved.forget(&db.with_extension("hibernated"));
+            let db = self.db_path(cell, epoch);
+            let mut preserved = self.preserved.lock().expect("preserved cache poisoned");
+            preserved.forget(&db.with_extension("evicted"));
+            preserved.forget(&db.with_extension("hibernated"));
+            dirs.push(entry.path);
+        }
+        dirs
+    }
+
+    /// Remove superseded local `ltx/e<K>` directories (`K < active_epoch`) for
+    /// `cell` once `active_epoch` is admitted, skipping any epoch still active
+    /// or closing. S3 and the replicated node log hold the authoritative state.
+    pub fn prune_older_epochs(&self, cell: &str, active_epoch: u64) -> usize {
+        let dirs = self.collect_older_epoch_dirs(cell, active_epoch);
+        let mut pruned = 0usize;
+        for path in dirs {
+            if self.ltx_host.remove_dir_all(&path).is_ok() {
                 pruned += 1;
             }
         }
         pruned
     }
 
-    /// Delete orphaned live-named (`db.sqlite`) epoch directories left behind
-    /// after an ungraceful exit (crash / reboot), once predecessor recovery has
-    /// completed. Preserved `.evicted` / `.hibernated` copies stay under the
-    /// `CELLD_LOCAL_CACHE_MAX_BYTES` LRU cap.
-    pub fn prune_orphaned_live(&self) -> usize {
-        let mut pruned = 0usize;
+    /// Asynchronous counterpart to `prune_older_epochs`: collects the directory
+    /// list and forgets preserved-cache entries immediately, then runs the
+    /// recursive deletes on a detached blocking thread so DO activation never
+    /// stalls on filesystem unlink latency.
+    pub fn spawn_prune_older_epochs(&self, cell: &str, active_epoch: u64) {
+        let dirs = self.collect_older_epoch_dirs(cell, active_epoch);
+        if dirs.is_empty() {
+            return;
+        }
+        let ltx_host = self.ltx_host.clone();
+        let cell = cell.to_string();
+        let _ = crate::asyncrt::blocking(move || {
+            let mut pruned = 0usize;
+            for path in dirs {
+                if ltx_host.remove_dir_all(&path).is_ok() {
+                    pruned += 1;
+                }
+            }
+            if pruned > 0 {
+                info!(cell, epoch = active_epoch, pruned, "pruned superseded local epoch directories");
+            }
+        });
+    }
+
+    /// Snapshot all currently orphaned live-named (`db.sqlite`) epoch
+    /// directories before the node starts admitting new cells. Passing the
+    /// snapshot to `prune_epoch_list` on a background task avoids blocking
+    /// startup accept loops while guaranteeing newly admitted epochs are never
+    /// touched.
+    pub fn snapshot_orphaned_live(&self) -> Vec<(String, u64)> {
+        let mut targets = Vec::new();
         for cell in self.local_cells() {
             if !cell.live {
                 continue;
@@ -4807,7 +4838,23 @@ impl LtxRepl {
             {
                 continue;
             }
-            let db = self.db_path(&cell.id, cell.epoch);
+            targets.push(key);
+        }
+        targets
+    }
+
+    /// Delete a pre-snapshotted list of `(cell_id, epoch)` directories, still
+    /// skipping any entry currently active or closing.
+    pub fn prune_epoch_list(&self, targets: Vec<(String, u64)>) -> usize {
+        let mut pruned = 0usize;
+        for (id, epoch) in targets {
+            let key = (id.clone(), epoch);
+            if self.cells.lock().unwrap().contains_key(&key)
+                || self.stopped_cells.lock().unwrap().contains_key(&key)
+            {
+                continue;
+            }
+            let db = self.db_path(&id, epoch);
             if let Some(parent) = db.parent() {
                 if self.ltx_host.remove_dir_all(parent).is_ok() {
                     let mut preserved = self.preserved.lock().expect("preserved cache poisoned");
@@ -4818,6 +4865,14 @@ impl LtxRepl {
             }
         }
         pruned
+    }
+
+    /// Delete orphaned live-named (`db.sqlite`) epoch directories left behind
+    /// after an ungraceful exit (crash / reboot), once predecessor recovery has
+    /// completed. Preserved `.evicted` / `.hibernated` copies stay under the
+    /// `CELLD_LOCAL_CACHE_MAX_BYTES` LRU cap.
+    pub fn prune_orphaned_live(&self) -> usize {
+        self.prune_epoch_list(self.snapshot_orphaned_live())
     }
 
     /// There is no external process, so the in-process replicator is healthy while celld runs.
