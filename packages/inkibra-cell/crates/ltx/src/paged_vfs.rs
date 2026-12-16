@@ -179,7 +179,10 @@ unsafe fn x_read_inner(
                 // reads. The page is in the local file by then; read it there
                 // instead of failing the query.
                 Err(_) if state.hydrated.lock().unwrap().contains(&pgno) => continue,
-                Err(_) => return ffi::SQLITE_IOERR_READ,
+                Err(err) => {
+                    eprintln!("paged_vfs: read_run(pgno={pgno}) failed: {err}");
+                    return ffi::SQLITE_IOERR_READ;
+                }
             };
             let mut hydrated = state.hydrated.lock().unwrap();
             if hydrated.contains(&pgno) {
@@ -193,6 +196,7 @@ unsafe fn x_read_inner(
             // the read instead.
             if run.is_empty() {
                 if pgno <= reader.commit() && pgno != lock_pgno(ps as u32) {
+                    eprintln!("paged_vfs: missing page pgno={pgno} inside commit={}", reader.commit());
                     return ffi::SQLITE_IOERR_READ;
                 }
                 hydrated.insert(pgno);
