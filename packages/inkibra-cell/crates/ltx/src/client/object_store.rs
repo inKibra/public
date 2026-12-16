@@ -1459,11 +1459,26 @@ fn fetch_imds_v2_credential(agent: &ureq::Agent) -> Option<Arc<AwsCredential>> {
     parse_imds_credential_json(&body)
 }
 
+fn extract_json_string(body: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after_key = body.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let mut chars = after_colon.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            other => out.push(other),
+        }
+    }
+    None
+}
+
 fn parse_imds_credential_json(body: &str) -> Option<Arc<AwsCredential>> {
-    let parsed: serde_json::Value = serde_json::from_str(body).ok()?;
-    let key_id = parsed.get("AccessKeyId")?.as_str()?.to_string();
-    let secret_key = parsed.get("SecretAccessKey")?.as_str()?.to_string();
-    let token = parsed.get("Token").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let key_id = extract_json_string(body, "AccessKeyId")?;
+    let secret_key = extract_json_string(body, "SecretAccessKey")?;
+    let token = extract_json_string(body, "Token");
     if key_id.is_empty() || secret_key.is_empty() {
         return None;
     }
