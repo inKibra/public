@@ -90,13 +90,13 @@ const hmac = (key: string | Uint8Array, data: string) =>
   );
 
 /** RFC 3986 encoding, as SigV4 canonicalizes paths and queries. */
-const encode = (value: string, slash = true) =>
-  encodeURIComponent(value)
-    .replace(
-      /[!'()*]/g,
-      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-    )
-    .replace(slash ? /%2F/g : /$^/, '/');
+const encode = (value: string, slash = true) => {
+  const encoded = encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return slash ? encoded.replace(/%2F/g, '/') : encoded;
+};
 
 async function s3(
   config: ResolvedObjectStore,

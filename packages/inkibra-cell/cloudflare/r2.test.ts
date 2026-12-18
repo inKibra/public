@@ -171,6 +171,8 @@ describe('r2Bucket multipart upload adapter', () => {
       customMetadata: { scope: 'space:ws-1', size: String(part1.byteLength + part2.byteLength) },
       ssecKey,
     });
+    // Regression: empty-value query params (?uploads=) must never encode '' as '/' (?uploads=/ -> S3 403 SignatureDoesNotMatch).
+    expect(mock.requests[0]).toEqual({ method: 'POST', path: key, query: '?uploads=' });
     expect(created.uploadId).toBe('up-1/with+special=chars');
 
     // 2. Resume in separate requests (out-of-order uploadPart to also test ascending sort on complete)
