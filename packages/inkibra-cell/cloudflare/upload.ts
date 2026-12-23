@@ -96,6 +96,10 @@ export type UploadProfile = {
   services?: Readonly<Record<string, string>>;
   /** send_email bindings by name (`{ $binding: 'send-email', ... }`). Unlisted: unbound. */
   sendEmail?: Readonly<Record<string, BindingSpec>>;
+  /** Inbound bridge (Cloudflare Email Routing or AWS SES Lambda) secret name. */
+  bridge?: import('./bridge/fleet').BridgeOptions;
+  /** Provider-native inbound email webhooks (e.g. Resend). */
+  inbound?: import('./mail/inbound').InboundMailOptions;
   /** Where the Worker and its objects may send (default `any`, as on Workers). */
   outbound?: NamespacePolicy['outbound'];
   /** Secrets the profile's own settings name (store credentials, provider keys): given to every process. */
@@ -380,5 +384,7 @@ export function workerFromUpload(
     durableObjectIds: { namespace: objects },
     ...(artifacts === undefined ? {} : { artifacts }),
     ...(browser === undefined ? {} : { browser }),
+    ...(profile.bridge === undefined ? {} : { bridge: profile.bridge }),
+    ...(profile.inbound === undefined ? {} : { inbound: profile.inbound }),
   });
 }

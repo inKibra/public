@@ -59,6 +59,33 @@ function headersOf(raw: Uint8Array): Headers {
   return headers;
 }
 
+/** Build a Cloudflare-compatible InboundEmail from raw RFC-5322 bytes and run a Worker's `email()` handler. */
+export async function deliverInboundEmail<Env, Context>(
+  email: NonNullable<BridgeHandlers<Env, Context>['email']>,
+  input: { from: string; to: string; raw: Uint8Array<ArrayBuffer> },
+  env: Env,
+  ctx: Context,
+): Promise<EmailAnswer> {
+  const answer: EmailAnswer = { reject: null, forward: [] };
+  const message: InboundEmail = {
+    from: input.from,
+    to: input.to,
+    headers: headersOf(input.raw),
+    raw: new Response(input.raw).body as ReadableStream<Uint8Array>,
+    rawSize: input.raw.byteLength,
+    setReject: (reason) => void (answer.reject = reason),
+    forward: async (rcptTo) => void answer.forward.push(rcptTo),
+    reply: () =>
+      Promise.reject(
+        new Error(
+          'reply() is not available through the bridge: send a message with the send_email binding',
+        ),
+      ),
+  };
+  await email(message as never, env, ctx);
+  return answer;
+}
+
 type Wire = {
   queue: string;
   messages: {
@@ -124,23 +151,16 @@ export function bridgeRoutes<
           { error: 'this Worker has no email() handler' },
           { status: 501 },
         );
-      const answer: EmailAnswer = { reject: null, forward: [] };
-      const message: InboundEmail = {
-        from: url.searchParams.get('from') ?? '',
-        to: url.searchParams.get('to') ?? '',
-        headers: headersOf(body),
-        raw: new Response(body).body as ReadableStream<Uint8Array>,
-        rawSize: body.byteLength,
-        setReject: (reason) => void (answer.reject = reason),
-        forward: async (rcptTo) => void answer.forward.push(rcptTo),
-        reply: () =>
-          Promise.reject(
-            new Error(
-              'reply() is not available through the bridge: send a message with the send_email binding',
-            ),
-          ),
-      };
-      await email(message as never, env, ctx);
+      const answer = await deliverInboundEmail(
+        email,
+        {
+          from: url.searchParams.get('from') ?? '',
+          to: url.searchParams.get('to') ?? '',
+          raw: body,
+        },
+        env,
+        ctx,
+      );
       return Response.json(answer);
     }
 

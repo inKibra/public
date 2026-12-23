@@ -15,7 +15,9 @@
     "./modules/*": "./modules/*.ts",
     "./loader": "./loader.ts",
     "./node-loader": "./node-loader.ts",
-    "./upload": "./upload.ts"
+    "./upload": "./upload.ts",
+    "./bridge/ses": "./bridge/ses.ts",
+    "./mail/inbound": "./mail/inbound.ts"
   },
   "scripts": {
     "test": "bun test --path-ignore-patterns 'cron.test.ts' --path-ignore-patterns 'queues.test.ts' --path-ignore-patterns 'node-loader.test.ts'",

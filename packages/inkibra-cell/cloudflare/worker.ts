@@ -34,6 +34,10 @@ import {
 import { type BindingSpec, createBindings, declareBindings } from './bindings';
 import { type BridgeOptions, bridgeRoutes } from './bridge/fleet';
 import {
+  type InboundMailOptions,
+  inboundMailRoutes,
+} from './mail/inbound';
+import {
   type ArtifactsCellOptions,
   type ArtifactsSettings,
   artifactsGitRoute,
@@ -107,11 +111,16 @@ export type WorkerOptions = {
   /** The secrets the app process is given as values in `env`. (A Durable Object's are its namespace's.) */
   secrets?: readonly string[];
   /**
-   * The Cloudflare bridge delivers to this Worker: inbound mail to its
-   * `email()` handler, queue batches to `queue()`. `secret` names the
+   * The Cloudflare or AWS SES bridge delivers to this Worker: inbound mail to
+   * its `email()` handler, queue batches to `queue()`. `secret` names the
    * secret (one of `secrets`) the bridge holds too.
    */
   bridge?: BridgeOptions;
+  /**
+   * Provider-native inbound email webhooks (e.g. Resend `email.received`) that
+   * deliver directly to this Worker's `email()` handler.
+   */
+  inbound?: InboundMailOptions;
   /**
    * The cell type of this Worker's own D1 databases (`d1` bindings without
    * a `service`): its namespace says who may call them. Another deployment
@@ -450,6 +459,13 @@ export function worker<Env>(
           module as never,
           options.bridge,
         );
+  const inboundMail =
+    options.inbound === undefined
+      ? undefined
+      : inboundMailRoutes<Readonly<Record<string, unknown>>, WorkerContext>(
+          module as never,
+          options.inbound,
+        );
   const queued = queueRoute<Env, WorkerContext>(module.queue);
   const scheduled = cronRoute<Env, WorkerContext>(module.scheduled);
   Bun.serve<{ held: HeldSocket; queue: Promise<unknown> }>({
@@ -496,6 +512,12 @@ export function worker<Env>(
           context,
         );
         if (delivered !== undefined) return delivered;
+        const received = await inboundMail?.(
+          request,
+          env() as Readonly<Record<string, unknown>>,
+          context,
+        );
+        if (received !== undefined) return received;
         // A batch from one of this deployment's queues.
         const taken = await queued(request, env, context);
         if (taken !== undefined) return taken;
