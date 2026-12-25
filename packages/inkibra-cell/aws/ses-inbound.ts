@@ -3,6 +3,11 @@
 // given), private S3 bucket (`raw/` with lifecycle expiry), IAM role,
 // Lambda running `cloudflare/bridge/ses.ts`, and SES Receipt Rule.
 
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as aws from '@pulumi/aws';
 import * as pulumi from '@pulumi/pulumi';
 
@@ -15,8 +20,8 @@ export type SesInboundOptions = {
   fleetUrl: pulumi.Input<string>;
   /** Shared HMAC secret matching the Worker's `bridge.secret`. */
   bridgeSecret: pulumi.Input<string>;
-  /** Path to the bundled zip archive containing `index.mjs` (built from `@inkibra-cell/cloudflare/bridge/ses`). */
-  lambdaZipPath: string;
+  /** Path to a prebuilt zip containing `index.mjs`; omitted, bundles `../cloudflare/bridge/ses.ts` automatically. */
+  lambdaZipPath?: string;
   /** Route 53 hosted zone ID for MX + DKIM records; omit if DNS is managed externally. */
   hostedZoneId?: pulumi.Input<string>;
   /** Existing SES receipt rule set name (default `inbound`). */
@@ -25,11 +30,58 @@ export type SesInboundOptions = {
   manageRuleSet?: boolean;
   /** S3 bucket name override (default `ses-inbound-<accountId>-<sanitized-domain>`). */
   bucketName?: string;
+  /** Lambda function name override (default Pulumi auto-name). */
+  functionName?: string;
+  /** IAM role name override (default Pulumi auto-name). */
+  roleName?: string;
+  /** Lambda CPU architecture (default `arm64`). */
+  architecture?: 'arm64' | 'x86_64';
+  /** Lambda memory size in MB (default `256`). */
+  memorySize?: number;
   /** Days to retain raw MIME objects in S3 before expiry (default `7`). */
   rawRetentionDays?: number;
   /** Optional verified SES sender address used when a Worker calls `message.forward()`. */
   forwardFrom?: pulumi.Input<string>;
 };
+
+function defaultSesBridgeArchive(): pulumi.asset.Archive {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const entry = join(here, '../cloudflare/bridge/ses.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'cell-ses-pulumi-'));
+  try {
+    const out = join(dir, 'index.mjs');
+    const bunBin =
+      process.env.CELL_BUN_BIN ??
+      (typeof (globalThis as Record<string, unknown>).Bun !== 'undefined'
+        ? process.execPath
+        : 'bun');
+    const built = spawnSync(
+      bunBin,
+      [
+        'build',
+        entry,
+        '--target',
+        'node',
+        '--format',
+        'esm',
+        '--minify',
+        '--outfile',
+        out,
+      ],
+      { encoding: 'utf8' },
+    );
+    if (built.status !== 0)
+      throw new Error(
+        `sesInboundBridge: bundling ${entry} failed: ${built.stderr ?? built.error?.message ?? 'unknown error'}`,
+      );
+    const code = readFileSync(out, 'utf8');
+    return new pulumi.asset.AssetArchive({
+      'index.mjs': new pulumi.asset.StringAsset(code),
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 export type SesInboundResult = {
   bucket: aws.s3.BucketV2;
@@ -157,6 +209,7 @@ export function sesInboundBridge(
   const role = new aws.iam.Role(
     `${name}-role`,
     {
+      ...(options.roleName ? { name: options.roleName } : {}),
       assumeRolePolicy: JSON.stringify({
         Version: '2012-10-17',
         Statement: [
@@ -213,13 +266,16 @@ export function sesInboundBridge(
   const lambda = new aws.lambda.Function(
     `${name}-fn`,
     {
+      ...(options.functionName ? { name: options.functionName } : {}),
       runtime: 'nodejs24.x',
-      architectures: ['arm64'],
+      architectures: [options.architecture ?? 'arm64'],
       handler: 'index.handler',
       role: role.arn,
       timeout: 60,
-      memorySize: 256,
-      code: new pulumi.asset.FileArchive(options.lambdaZipPath),
+      memorySize: options.memorySize ?? 256,
+      code: options.lambdaZipPath
+        ? new pulumi.asset.FileArchive(options.lambdaZipPath)
+        : defaultSesBridgeArchive(),
       environment: {
         variables: {
           BUCKET: bucket.bucket,
