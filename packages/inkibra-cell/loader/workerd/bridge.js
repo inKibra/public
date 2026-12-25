@@ -55,8 +55,12 @@ class Client {
   }
 }
 
+const IDLE_CLIENT_MS = 5 * 60 * 1000;
+const IDLE_SWEEP_INTERVAL_MS = 60 * 1000;
+
 export class Hub extends DurableObject {
   clients = new Map();
+  lastSweep = 0;
 
   client(id) {
     let client = this.clients.get(id);
@@ -66,6 +70,28 @@ export class Hub extends DurableObject {
     }
     client.seen = Date.now();
     return client;
+  }
+
+  /** Sweep orphaned/idle clients (never evicting any client with active calls, streams, sockets, or pending answers). */
+  sweepIdle(now = Date.now(), idleMs = IDLE_CLIENT_MS) {
+    if (now - this.lastSweep < IDLE_SWEEP_INTERVAL_MS && idleMs === IDLE_CLIENT_MS) return 0;
+    this.lastSweep = now;
+    let dropped = 0;
+    for (const client of [...this.clients.values()]) {
+      if (
+        client.calls === 0 &&
+        client.answers.size === 0 &&
+        client.streams.size === 0 &&
+        client.sockets.size === 0 &&
+        client.events.length === 0 &&
+        client.waiter === undefined &&
+        now - client.seen > idleMs
+      ) {
+        this.drop(client);
+        dropped++;
+      }
+    }
+    return dropped;
   }
 
   // ---- values ---------------------------------------------------------------------
@@ -207,6 +233,7 @@ export class Hub extends DurableObject {
     if (cap !== null) return this.capFetch(JSON.parse(cap), request);
     const url = new URL(request.url);
     const body = await request.json();
+    this.sweepIdle();
     if (url.pathname === '/load') {
       const client = this.client(body.client);
       // Kept by name: `get(id)` reuses it, as Cloudflare's does.
@@ -250,9 +277,19 @@ export class Hub extends DurableObject {
   }
 
   drop(client) {
+    const wake = client.waiter;
+    client.waiter = undefined;
+    wake?.();
     for (const socket of client.sockets.values()) socket.close(1001, 'the caller went away');
     for (const { reject } of client.answers.values()) reject(new Error('the caller went away'));
     for (const controller of client.streams.values()) controller.error(new Error('the caller went away'));
+    client.sockets.clear();
+    client.answers.clear();
+    client.streams.clear();
+    client.early.clear();
+    client.earlyWs.clear();
+    client.events.length = 0;
+    client.code?.clear();
     this.clients.delete(client.id);
   }
 

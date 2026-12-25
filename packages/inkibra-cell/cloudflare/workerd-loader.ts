@@ -101,9 +101,21 @@ class BridgeClient {
   #pumping = false;
   #dead = false;
   #deadError: unknown = undefined;
+  #sideEffects = 0;
 
   get dead(): boolean {
     return this.#dead;
+  }
+
+  /** Monotonic count of capability callbacks invoked on this client (guards at-most-once retry). */
+  get sideEffects(): number {
+    return this.#sideEffects;
+  }
+
+  /** Best-effort `/drop` so a live workerd Hub frees this client's state immediately. */
+  drop(): void {
+    this.#fail(new Error('the Worker Loader client was dropped'));
+    void this.#post('/drop', {}).catch(() => {});
   }
 
   constructor(reach: Reach) {
@@ -446,7 +458,10 @@ class BridgeClient {
           });
           this.#start();
         },
-        reject,
+        (error) => {
+          if (isWorkerdTransportLoss(error)) this.#fail(error);
+          reject(error);
+        },
       );
     });
   }
@@ -567,6 +582,7 @@ class BridgeClient {
 
   /** Loaded code calls something this process passed it. */
   async #capability(event: Extract<Event, { kind: 'cap' }>): Promise<void> {
+    this.#sideEffects++;
     try {
       const target = this.#caps.get(event.cap) as Record<
         string,
@@ -654,11 +670,39 @@ export type WorkerdCode = {
   limits?: { cpuMs?: number; subRequests?: number };
 };
 
+const WORKERD_PREFIX = "the node's Worker Loader (workerd): ";
+const WORKERD_TRANSPORT_PATTERNS = [
+  '410 ',
+  'connection closed before message completed',
+  'Broken pipe',
+  'Connection reset by peer',
+  'Connection refused',
+  'No such file or directory',
+  'early eof',
+] as const;
+
+function isWorkerdTransportLoss(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (!error.message.includes(WORKERD_PREFIX)) return false;
+  return WORKERD_TRANSPORT_PATTERNS.some((pattern) =>
+    error.message.includes(pattern),
+  );
+}
+
+function isRetryableLoaderLoss(error: unknown, workerName: string): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    error.message === `nothing is loaded as ${workerName}` ||
+    isWorkerdTransportLoss(error)
+  );
+}
+
 /** A loaded Worker's entrypoint: `fetch`, and its methods by name. */
 function entrypoint(
   loaded: () => Promise<{ client: BridgeClient; workerName: string }>,
   reload: (
     failed: Promise<{ client: BridgeClient; workerName: string }>,
+    failedClient: BridgeClient,
   ) => Promise<{ client: BridgeClient; workerName: string }>,
   name: string | null,
 ): Record<string, (...args: unknown[]) => Promise<unknown>> & {
@@ -671,26 +715,27 @@ function entrypoint(
     let pending = loaded();
     let { client, workerName } = await pending;
     if (client.dead) {
-      pending = reload(pending);
+      pending = reload(pending, client);
       ({ client, workerName } = await pending);
     }
+    const effectsBefore = client.sideEffects;
     try {
       return await client.call(workerName, name, method, makeArgs());
     } catch (error) {
-      if (
-        error instanceof Error &&
-        (error.message === `nothing is loaded as ${workerName}` ||
-          error.message.includes(
-            "the node's Worker Loader (workerd): 410 ",
-          ))
-      ) {
-        const fresh = await reload(pending);
-        return await fresh.client.call(
-          fresh.workerName,
-          name,
-          method,
-          makeArgs(),
-        );
+      if (isRetryableLoaderLoss(error, workerName)) {
+        // At-most-once invariant (workerd-loader-lifecycle.qnt): only replay after a
+        // workerd crash/eviction when zero capability side effects crossed first.
+        if (client.sideEffects === effectsBefore) {
+          const fresh = await reload(pending, client);
+          return await fresh.client.call(
+            fresh.workerName,
+            name,
+            method,
+            makeArgs(),
+          );
+        }
+        // Side effect already ran: do not replay, but rotate the dead client so future calls recover.
+        void reload(pending, client).catch(() => {});
       }
       throw error;
     }
@@ -736,7 +781,7 @@ export function workerdLoaderBinding(reach: Reach) {
   };
   const stub = (
     loaded: () => Promise<Loaded>,
-    reload: (failed: Promise<Loaded>) => Promise<Loaded>,
+    reload: (failed: Promise<Loaded>, failedClient: BridgeClient) => Promise<Loaded>,
   ) => ({
     getEntrypoint: (name?: string) =>
       entrypoint(loaded, reload, name ?? null),
@@ -744,12 +789,14 @@ export function workerdLoaderBinding(reach: Reach) {
     [Symbol.dispose](): void {},
   });
   const cached = new Map<string, Promise<Loaded>>();
-  const resetClient = () => {
-    // Hub lost our client (idle eviction or workerd restart): a brand-new BridgeClient gives
-    // fresh client.id (avoiding stale env.LOADER isolate reuse) and empty #early (avoiding
-    // stream-ID collisions when Hub restarts client.next at 1).
+  const resetClient = (failedClient: BridgeClient) => {
+    // No-double-reset invariant (workerd-loader-lifecycle.qnt): only rotate when the
+    // failing stub's client is still the active client (or active client is already dead).
+    if (failedClient !== client && !client.dead) return;
+    const old = client;
     client = new BridgeClient(reach);
     cached.clear();
+    old.drop();
   };
   const getOrLoad = (
     id: string,
@@ -775,9 +822,9 @@ export function workerdLoaderBinding(reach: Reach) {
       current.catch(() => {});
       return stub(
         () => current,
-        (failed) => {
+        (failed, failedClient) => {
           if (current === failed) {
-            resetClient();
+            resetClient(failedClient);
             current = loadAs(client, loadName, code);
             current.catch(() => {});
           }
@@ -789,8 +836,9 @@ export function workerdLoaderBinding(reach: Reach) {
       const pending = getOrLoad(id, getCode);
       return stub(
         () => cached.get(id) ?? pending,
-        (failed) => {
-          if (cached.get(id) === failed) resetClient();
+        (failed, failedClient) => {
+          resetClient(failedClient);
+          if (cached.get(id) === failed) cached.delete(id);
           return getOrLoad(id, getCode);
         },
       );

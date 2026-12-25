@@ -5349,7 +5349,18 @@ impl BunEngine {
         let dir = self.base.run.join("loaders").join(&name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        let log = std::fs::File::create(self.base.run.join("loaders").join(format!("{name}.log")))?;
+        let log_path = self.base.run.join("loaders").join(format!("{name}.log"));
+        // Rotate rather than truncate on respawn so crash/OOM stderr from the previous helper is preserved.
+        if let Ok(meta) = std::fs::metadata(&log_path) {
+            if meta.len() > 10 * 1024 * 1024 {
+                let _ = std::fs::rename(&log_path, self.base.run.join("loaders").join(format!("{name}.log.prev")));
+            }
+        }
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+        let _ = std::io::Write::write_all(
+            &mut log,
+            format!("\n--- loader spawn ({}) ---\n", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)).as_bytes(),
+        );
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let child = std::process::Command::new("bwrap")
             .args(["--unshare-all", "--die-with-parent", "--new-session", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
@@ -5385,8 +5396,23 @@ impl BunEngine {
         let key = format!("{prefix}\u{0}workerd");
         let mut helpers = self.loaders.lock().await;
         if let Some((child, socket)) = helpers.get_mut(&key) {
-            if child.try_wait()?.is_none() && socket.exists() {
-                return Ok(socket.clone());
+            match child.try_wait()? {
+                None if socket.exists() => return Ok(socket.clone()),
+                Some(status) => {
+                    tracing::warn!(
+                        event = "workerd_exited",
+                        prefix = %prefix,
+                        status = %status,
+                        "the Worker Loader's workerd exited; restarting",
+                    );
+                }
+                None => {
+                    tracing::warn!(
+                        event = "workerd_socket_missing",
+                        prefix = %prefix,
+                        "the Worker Loader's workerd socket disappeared; restarting",
+                    );
+                }
             }
         }
         if let Some((mut gone, _)) = helpers.remove(&key) {
@@ -5409,7 +5435,18 @@ impl BunEngine {
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("config.capnp"), CONFIG)?;
         std::fs::write(dir.join("bridge.js"), BRIDGE)?;
-        let log = std::fs::File::create(self.base.run.join("loaders").join(format!("{name}.log")))?;
+        let log_path = self.base.run.join("loaders").join(format!("{name}.log"));
+        // Rotate rather than truncate on respawn so crash/OOM stderr from the previous helper is preserved.
+        if let Ok(meta) = std::fs::metadata(&log_path) {
+            if meta.len() > 10 * 1024 * 1024 {
+                let _ = std::fs::rename(&log_path, self.base.run.join("loaders").join(format!("{name}.log.prev")));
+            }
+        }
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)?;
+        let _ = std::io::Write::write_all(
+            &mut log,
+            format!("\n--- loader spawn ({}) ---\n", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)).as_bytes(),
+        );
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let child = std::process::Command::new("bwrap")
             .args(["--unshare-all", "--die-with-parent", "--new-session", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])

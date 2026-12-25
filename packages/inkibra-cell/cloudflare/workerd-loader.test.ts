@@ -23,10 +23,12 @@ import {
   workerExports,
 } from './workers';
 
-const WORKERD = join(
-  import.meta.dir,
-  'node_modules/@cloudflare/workerd-linux-64/bin/workerd',
-);
+const WORKERD =
+  process.env.CELLD_WORKERD ??
+  join(
+    import.meta.dir,
+    'node_modules/@cloudflare/workerd-linux-64/bin/workerd',
+  );
 const BRIDGE = join(import.meta.dir, '../loader/workerd');
 const dir = mkdtempSync(join(tmpdir(), 'workerd-loader-'));
 const socket = join(dir, 'workerd.sock');
@@ -417,5 +419,116 @@ describe('Worker Loader on workerd', () => {
     expect(failed).toBeInstanceOf(Error);
     expect((failed as Error).message).toBe('no such attempt');
     expect((failed as Error).name).toBe('TypeError');
+  }, 30_000);
+
+  test('transport crash before any side effect reloads and retries transparently; after a cap callback it never double-executes', async () => {
+    let capCalls = 0;
+    let failCallOnce = true;
+    let failReceiveAfterCap = false;
+    const flakyReach = async (request: Request): Promise<Response> => {
+      const url = new URL(request.url);
+      if (url.pathname === '/call' && failCallOnce) {
+        failCallOnce = false;
+        throw new Error(
+          "the node's Worker Loader (workerd): connection closed before message completed",
+        );
+      }
+      if (url.pathname === '/receive' && failReceiveAfterCap && capCalls > 0) {
+        failReceiveAfterCap = false;
+        throw new Error(
+          "the node's Worker Loader (workerd): connection closed before message completed",
+        );
+      }
+      return reach(request);
+    };
+
+    const loader = workerdLoaderBinding(flakyReach);
+    const worker = loader.get('retry-test', () => ({
+      compatibilityDate: '2026-08-27',
+      mainModule: 'main.js',
+      modules: {
+        'main.js': `
+          import { WorkerEntrypoint } from 'cloudflare:workers';
+          export default class extends WorkerEntrypoint {
+            async ping() { return 'pong'; }
+            async runWithSideEffect() {
+              return await this.env.EFFECT.record();
+            }
+          }`,
+      },
+      env: {
+        EFFECT: {
+          record: async () => {
+            capCalls++;
+            await new Promise((r) => setTimeout(r, 40));
+            return 'recorded';
+          },
+        },
+      },
+      globalOutbound: null,
+    }));
+
+    // 1. Pre-side-effect transport crash on POST /call -> reloads & succeeds!
+    expect(await (worker.getEntrypoint() as Entry).ping!()).toBe('pong');
+
+    // 2. Post-side-effect transport crash on POST /receive -> MUST fail instead of double-running cap!
+    failReceiveAfterCap = true;
+    const err = await (worker.getEntrypoint() as Entry)
+      .runWithSideEffect!()
+      .catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toContain('connection closed before message completed');
+    expect(capCalls).toBe(1);
+  }, 30_000);
+
+  test('a stale load() failure on an old client never double-resets a healthy client created by get()', async () => {
+    const loadsByClient = new Map<string, string[]>();
+    let firstClientId: string | null = null;
+    let droppedOldOnce = false;
+    const spyReach = async (request: Request): Promise<Response> => {
+      const url = new URL(request.url);
+      const clone = request.clone();
+      const body = (await clone.json()) as { client?: string; name?: string };
+      if (url.pathname === '/load' && body.client && body.name) {
+        firstClientId ??= body.client;
+        const arr = loadsByClient.get(body.client) ?? [];
+        arr.push(body.name);
+        loadsByClient.set(body.client, arr);
+      }
+      if (
+        url.pathname === '/call' &&
+        body.client === firstClientId &&
+        !droppedOldOnce
+      ) {
+        droppedOldOnce = true;
+        return new Response('unknown client', { status: 410 });
+      }
+      return reach(request);
+    };
+
+    const loader = workerdLoaderBinding(spyReach);
+    const code = {
+      compatibilityDate: '2026-08-27',
+      mainModule: 'main.js',
+      modules: {
+        'main.js': `
+          import { WorkerEntrypoint } from 'cloudflare:workers';
+          export default class extends WorkerEntrypoint {
+            who() { return 'ok'; }
+          }`,
+      },
+      globalOutbound: null,
+    };
+    const getStub = loader.get('shared', () => code);
+    const loadStub = loader.load(code);
+    // Prime both on client_1
+    expect(await (getStub.getEntrypoint() as Entry).who!()).toBe('ok');
+    expect(await (loadStub.getEntrypoint() as Entry).who!()).toBe('ok');
+
+    // Trigger 410 on getStub -> creates client_2; then loadStub still points at dead client_1 ->
+    // loadStub reloads onto client_2 WITHOUT wiping client_2 to client_3!
+    expect(await (getStub.getEntrypoint() as Entry).who!()).toBe('ok');
+    expect(await (loadStub.getEntrypoint() as Entry).who!()).toBe('ok');
+    expect(loadsByClient.size).toBe(2);
   }, 30_000);
 });
