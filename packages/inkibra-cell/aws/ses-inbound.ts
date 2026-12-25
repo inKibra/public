@@ -34,6 +34,10 @@ export type SesInboundOptions = {
   functionName?: string;
   /** IAM role name override (default Pulumi auto-name). */
   roleName?: string;
+  /** Inline IAM RolePolicy name override (default Pulumi auto-name). */
+  rolePolicyName?: string;
+  /** Lambda invoke Permission statementId override (default Pulumi auto-name). */
+  permissionStatementId?: string;
   /** Lambda CPU architecture (default `arm64`). */
   architecture?: 'arm64' | 'x86_64';
   /** Lambda memory size in MB (default `256`). */
@@ -237,6 +241,7 @@ export function sesInboundBridge(
   new aws.iam.RolePolicy(
     `${name}-s3-read`,
     {
+      ...(options.rolePolicyName ? { name: options.rolePolicyName } : {}),
       role: role.id,
       policy: bucket.arn.apply((bucketArn) =>
         JSON.stringify({
@@ -292,6 +297,9 @@ export function sesInboundBridge(
   const invokePerm = new aws.lambda.Permission(
     `${name}-ses-invoke`,
     {
+      ...(options.permissionStatementId
+        ? { statementId: options.permissionStatementId }
+        : {}),
       action: 'lambda:InvokeFunction',
       function: lambda.name,
       principal: 'ses.amazonaws.com',
