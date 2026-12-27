@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
 } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { bucketStore, type Store } from '../cli/store';
 
@@ -57,9 +58,12 @@ export class Fleet {
     name: string,
     port: number,
     minio = '/tmp/s9cell/bin/minio',
+    /** `0.0.0.0` when containers read it too. */
+    listen = '127.0.0.1',
   ): Promise<Bucket> {
-    const key = `${name.slice(0, 12)}admin`;
-    const secret = `${name}-secret-1`;
+    // (Made for this run: with `0.0.0.0` others on the network can ask.)
+    const key = `drill${randomBytes(6).toString('hex')}`;
+    const secret = randomBytes(24).toString('hex');
     const endpoint = `http://127.0.0.1:${port}`;
     this.children.push(
       Bun.spawn(
@@ -68,7 +72,7 @@ export class Fleet {
           'server',
           join(this.dir, `minio-${name}`),
           '--address',
-          `127.0.0.1:${port}`,
+          `${listen}:${port}`,
           '--console-address',
           `127.0.0.1:${port + 1}`,
         ],

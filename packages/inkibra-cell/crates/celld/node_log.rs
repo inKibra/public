@@ -4107,6 +4107,9 @@ pub struct NodeLogManager {
     /// A bundle flush between its PUT and its credit; the graceful seal
     /// waits this out after latching `closing`.
     flush_in_flight: std::sync::atomic::AtomicBool,
+    /// Circuit breaker for `put_bundle`: opens temporarily after consecutive
+    /// bundle PUT failures so `sync_loop` unblocks per-cell fallback uploads.
+    bundle_circuit: Mutex<celld_logic::durability::BundleCircuit>,
     #[cfg(all(test, celld_internal_tests))]
     close_transition_pause: Mutex<Option<Arc<NodeLogTransitionPause>>>,
     #[cfg(all(test, celld_internal_tests))]
@@ -4589,6 +4592,7 @@ impl NodeLogManager {
             shortfall_logged_ms: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             closing: std::sync::atomic::AtomicBool::new(false),
             flush_in_flight: std::sync::atomic::AtomicBool::new(false),
+            bundle_circuit: Mutex::new(celld_logic::durability::BundleCircuit::new()),
             #[cfg(all(test, celld_internal_tests))]
             close_transition_pause: Mutex::new(None),
             #[cfg(all(test, celld_internal_tests))]
@@ -6807,14 +6811,14 @@ impl NodeLogManager {
         let body = match celld_ltx::bundle::encode(&entries) {
             Ok(body) => body,
             Err(error) => {
-                warn!(%error, "bundle encode failed");
+                self.bundle_failed("encode", &error);
                 return false;
             }
         };
         let rows = match celld_ltx::bundle::decode_rows(&body) {
             Ok(rows) => rows,
             Err(error) => {
-                warn!(%error, "bundle self-decode failed");
+                self.bundle_failed("self-decode", &error);
                 return false;
             }
         };
@@ -6858,12 +6862,34 @@ impl NodeLogManager {
                     return false;
                 }
                 self.bundle_index.lock().unwrap().insert(key, rows);
+                self.bundle_circuit.lock().unwrap().record_success();
                 true
             }
             Err(error) => {
-                warn!(%error, key, "bundle put failed");
+                self.bundle_failed("put", &error);
                 false
             }
+        }
+    }
+
+    /// A bundle did not go up. Whatever kept it, the same entries are in the
+    /// next one: after a few failures the cells upload one by one for a while.
+    fn bundle_failed(&self, step: &str, error: &dyn std::fmt::Display) {
+        let open = self
+            .bundle_circuit
+            .lock()
+            .unwrap()
+            .record_failure(crate::asyncrt::mono_ms());
+        if open {
+            warn!(
+                event = "bundle_circuit_open",
+                cooldown_ms = celld_logic::durability::BUNDLE_CIRCUIT_COOLDOWN_MS,
+                step,
+                %error,
+                "bundles keep failing: uploading each cell by itself for now"
+            );
+        } else {
+            warn!(step, %error, "bundle failed");
         }
     }
 
@@ -6878,7 +6904,13 @@ impl NodeLogManager {
         // once the graceful close begins its seal scan, a new flush could
         // credit rows the scan never saw, so `closing` quiesces the sink
         // and late writes ride per-cell acks instead.
-        !self.closing.load(Ordering::SeqCst) && self.inner.lock().unwrap().is_some()
+        !self.closing.load(Ordering::SeqCst)
+            && self.inner.lock().unwrap().is_some()
+            && !self
+                .bundle_circuit
+                .lock()
+                .unwrap()
+                .is_open(crate::asyncrt::mono_ms())
     }
 
     /// One cell epoch's retained bundle rows, for the compaction overlay.

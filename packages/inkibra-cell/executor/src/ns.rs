@@ -100,14 +100,14 @@ pub fn enter_host_namespace() -> Result<()> {
 /// Spike 9: the template's slots root, a small tmpfs shared into the
 /// template's sandbox. Each slot's view is mounted beneath it later, and the
 /// mounts propagate into the sandbox (and so to the child forked for it).
-pub fn shared_tmpfs(dir: &Path) -> Result<()> {
+pub fn shared_tmpfs(dir: &Path, size_mib: u32) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     mount(
         Some("tmpfs"),
         dir,
         Some("tmpfs"),
         0,
-        Some("size=4m,mode=0755"),
+        Some(&format!("size={size_mib}m,mode=0755")),
     )?;
     mount(None, dir, None, libc::MS_SHARED, None)
 }

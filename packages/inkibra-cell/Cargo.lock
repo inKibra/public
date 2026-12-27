@@ -347,6 +347,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell-embed-bekko-static-v1-slim-32k-256"
+version = "0.0.0"
+dependencies = [
+ "ese",
+ "ese-build",
+]
+
+[[package]]
+name = "cell-embed-potion-retrieval-32m"
+version = "0.0.0"
+dependencies = [
+ "ese",
+ "ese-build",
+]
+
+[[package]]
 name = "celld"
 version = "0.6.3"
 dependencies = [
@@ -846,6 +862,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "djs-core"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=21eda41a0258f8a9501971e0ecf0936f5e5fecdc#21eda41a0258f8a9501971e0ecf0936f5e5fecdc"
+dependencies = [
+ "djs-libm",
+]
+
+[[package]]
+name = "djs-libm"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=21eda41a0258f8a9501971e0ecf0936f5e5fecdc#21eda41a0258f8a9501971e0ecf0936f5e5fecdc"
+
+[[package]]
+name = "djs-lzrc"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=21eda41a0258f8a9501971e0ecf0936f5e5fecdc#21eda41a0258f8a9501971e0ecf0936f5e5fecdc"
+
+[[package]]
+name = "djs-prelude"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=21eda41a0258f8a9501971e0ecf0936f5e5fecdc#21eda41a0258f8a9501971e0ecf0936f5e5fecdc"
+dependencies = [
+ "djs-core",
+ "djs-lzrc",
+]
+
+[[package]]
 name = "dsa"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -973,6 +1016,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "ese"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1c1b7875350f7a0148c0728c6384e06d9d0e97745b87c418a1156543687ac007"
+dependencies = [
+ "ese-unicode",
+ "libm",
+]
+
+[[package]]
+name = "ese-build"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89ca370a50cf2bab0fee8a9b5a89ff866b3d9548fb029b29c729a95904f2b81d"
+dependencies = [
+ "ese",
+ "minreq",
+ "serde_json",
+]
+
+[[package]]
+name = "ese-unicode"
+version = "17.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "59b944133e4cf9476e92b28f6f5db4d46e7a654c15e35f24291ceaebfe9ab042"
+
+[[package]]
 name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1055,6 +1125,21 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "foreign-types"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1"
+dependencies = [
+ "foreign-types-shared",
+]
+
+[[package]]
+name = "foreign-types-shared"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b"
 
 [[package]]
 name = "form_urlencoded"
@@ -1667,6 +1752,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkibra-cell-embed"
+version = "0.0.0"
+dependencies = [
+ "cell-embed-bekko-static-v1-slim-32k-256",
+ "cell-embed-potion-retrieval-32m",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "inkibra-cell-executor"
 version = "0.0.0"
 dependencies = [
@@ -1699,8 +1794,10 @@ dependencies = [
 name = "inkibra-cell-loader"
 version = "0.0.0"
 dependencies = [
- "cc",
+ "djs-core",
+ "djs-prelude",
  "libc",
+ "serde",
  "serde_json",
 ]
 
@@ -2011,6 +2108,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "minreq"
+version = "2.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05015102dad0f7d61691ca347e9d9d9006685a64aefb3d79eecf62665de2153d"
+dependencies = [
+ "native-tls",
+]
+
+[[package]]
 name = "mio"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2037,6 +2143,23 @@ dependencies = [
  "mime",
  "spin 0.9.9",
  "version_check",
+]
+
+[[package]]
+name = "native-tls"
+version = "0.2.18"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "465500e14ea162429d264d44189adc38b199b62b1c21eea9f69e4b73cb03bbf2"
+dependencies = [
+ "libc",
+ "log",
+ "openssl",
+ "openssl-probe",
+ "openssl-sys",
+ "schannel",
+ "security-framework",
+ "security-framework-sys",
+ "tempfile",
 ]
 
 [[package]]
@@ -2233,10 +2356,47 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08d65885ee38876c4f86fa503fb49d7b507c2b62552df7c70b2fce627e06381"
 
 [[package]]
+name = "openssl"
+version = "0.10.83"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5afbb421262f92493420c49d81f59a59357241666f42859ed77403785685df51"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "foreign-types",
+ "libc",
+ "openssl-macros",
+ "openssl-sys",
+]
+
+[[package]]
+name = "openssl-macros"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69b95b14a57dba1226deefbd9a1199f14bd1e8fbe47f87166ce2af627c8f7842"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.3",
+]
+
+[[package]]
 name = "openssl-probe"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c87def4c32ab89d880effc9e097653c8da5d6ef28e6b539d313baaacfbafcbe"
+
+[[package]]
+name = "openssl-sys"
+version = "0.9.119"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608"
+dependencies = [
+ "cc",
+ "libc",
+ "pkg-config",
+ "vcpkg",
+]
 
 [[package]]
 name = "p256"

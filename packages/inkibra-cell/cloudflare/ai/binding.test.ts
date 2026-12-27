@@ -15,6 +15,7 @@ import {
 } from '../outbound-websocket';
 import { decodeEvent, encodeEvent, signHeaders } from './aws';
 import { aiBinding, type AiSpec, type CellAi } from './binding';
+import { aiCatalog } from './catalog';
 import { nodeAiBackend } from './node';
 import { capabilitiesServer } from '../capabilities/handler';
 import { InferenceUpstreamError } from './errors';
@@ -981,6 +982,85 @@ describe('native providers answer in Workers AI’s shapes', () => {
     const refused = await onNode(nativeSpec, { EXA_KEY: 'wrong' }).websearch({
       gatewayId: 'default',
       query: 'x',
+    });
+    expect(refused.status).toBe(401);
+    expect(((await refused.json()) as { ok: boolean }).ok).toBe(false);
+  });
+
+  test('Firecrawl answers websearch in the gateway’s shape', async () => {
+    let seenAuth = '';
+    let seenBody: unknown = null;
+    const fakeFirecrawl = async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ): Promise<Response> => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      expect(url).toBe('https://firecrawl.test/v1/search');
+      seenAuth = new Headers(init?.headers).get('authorization') ?? '';
+      seenBody = JSON.parse(String(init?.body ?? '{}'));
+      if (seenAuth !== 'Bearer fc-good') {
+        return Response.json(
+          { success: false, error: 'Invalid API key' },
+          { status: 401 },
+        );
+      }
+      return Response.json({
+        success: true,
+        data: [
+          {
+            url: 'https://riverbend.example.com/prices/',
+            title: 'Riverbend Bakery Prices',
+            description: 'Current bread and cake prices.',
+          },
+        ],
+      });
+    };
+    const fcSpec = {
+      providers: {
+        firecrawl: {
+          kind: 'firecrawl' as const,
+          key: 'FIRECRAWL_API_KEY',
+          baseUrl: 'https://firecrawl.test',
+        },
+      },
+      websearch: 'firecrawl',
+    };
+    const response = await aiCatalog(
+      fcSpec,
+      (name) => ({ FIRECRAWL_API_KEY: 'fc-good' })[name],
+      fakeFirecrawl,
+    ).websearch({
+      gatewayId: 'default',
+      query: 'Riverbend prices',
+      limit: 5,
+    });
+    expect(response.status).toBe(200);
+    expect(seenAuth).toBe('Bearer fc-good');
+    expect(seenBody).toEqual({ query: 'Riverbend prices', limit: 5 });
+    const body = (await response.json()) as {
+      items: unknown[];
+      metadata: { query: string; requestId: string; latencyMs: number };
+    };
+    expect(body.items).toEqual([
+      {
+        url: 'https://riverbend.example.com/prices/',
+        title: 'Riverbend Bakery Prices',
+        description: 'Current bread and cake prices.',
+      },
+    ]);
+    expect(body.metadata.query).toBe('Riverbend prices');
+    const refused = await aiCatalog(
+      fcSpec,
+      (name) => ({ FIRECRAWL_API_KEY: 'fc-bad' })[name],
+      fakeFirecrawl,
+    ).websearch({
+      gatewayId: 'default',
+      query: 'Riverbend prices',
     });
     expect(refused.status).toBe(401);
     expect(((await refused.json()) as { ok: boolean }).ok).toBe(false);

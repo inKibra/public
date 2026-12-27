@@ -104,10 +104,11 @@ id without a row, and `models()` lists everything it has.
 | `kind`       | Fields (secret names in capitals)                           | Serves                                                                                                                      |
 | ------------ | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `cloudflare` | `accountId`, `token`, `baseUrl?`                            | any Workers AI model, `models()` (Cloudflare's catalog), `toMarkdown`, `websearch`                                          |
-| `aws`        | `region`, `accessKeyId`, `secretAccessKey`, `sessionToken?` | Text Generation, Text Classification (Bedrock), Text-to-Image (Nova Canvas), Text-to-Speech (Polly), streaming Automatic Speech Recognition (Transcribe), `toMarkdown` (Textract) |
+| `aws`        | `region`, `accessKeyId`, `secretAccessKey`, `sessionToken?` | Text Generation, Text Classification, Text Embeddings (Bedrock), Text-to-Image (Nova Canvas), Text-to-Speech (Polly), streaming Automatic Speech Recognition (Transcribe), `toMarkdown` (Textract) |
 | `deepgram`   | `key`, `baseUrl?`                                           | Automatic Speech Recognition (batch and WebSocket), Text-to-Speech (Aura)                                                  |
 | `exa`        | `key`, `baseUrl?`                                           | `websearch` only                                                                                                            |
 | `typesafe`   | `key`, `baseUrl?`                                           | Jev (`typesafe/jev`), Text Classification                                                                                   |
+| `encoders`   | none                                                        | Text Embeddings on the node (`@inkibra/encoders/…`): [embeddings.md](embeddings.md)                                         |
 
 `baseUrl` points a provider at another endpoint (a stand-in in tests). A
 native provider's answers have Workers AI's shapes but the provider's own
@@ -143,6 +144,7 @@ credential chain: use an IAM user for AI alone, or temporary keys with
 | Text Generation              | Bedrock Converse                                             | a Bedrock model or inference profile id         | `bedrock:InvokeModel`                                        |
 | Text Generation, `stream: true` | Bedrock ConverseStream                                    | same                                           | `bedrock:InvokeModelWithResponseStream`                      |
 | Text Classification          | Bedrock Converse, answered in Clef's decision shape          | same                                           | `bedrock:InvokeModel`                                        |
+| Text Embeddings              | Bedrock InvokeModel, answered as Workers AI's text embeddings: Titan Text Embeddings a text a call (`dimensions` passed on), Cohere Embed a batch a call (`input_type` passed on, `search_document` unless given) | `amazon.titan-embed-text-v2:0`, `cohere.embed-english-v3`, … | `bedrock:InvokeModel`                                        |
 | Text-to-Image                | Bedrock InvokeModel, Nova Canvas (`TEXT_IMAGE`, `IMAGE_VARIATION`) | a Nova Canvas id                          | `bedrock:InvokeModel`                                        |
 | Text-to-Speech               | Polly SynthesizeSpeech (`text`, `speaker`, `encoding`)       | `polly/generative`, `polly/neural`, …           | `polly:SynthesizeSpeech`                                     |
 | Automatic Speech Recognition | Transcribe streaming, behind Nova-3's WebSocket protocol     | any (for example `transcribe/streaming`)        | `transcribe:StartStreamTranscriptionWebSocket`               |
@@ -242,6 +244,26 @@ Each value is sealed to the fleet's key, bound to the fleet, in
 within 15 seconds of a change, so a rotated value or a changed catalog
 needs no deploy. No app's environment holds them, and no app is
 redeployed for them.
+
+### `encoders`
+
+The node's own text-embedding models, embedded on the node by its
+embeddings helper: no credential, no outbound host, nothing billed
+([embeddings.md](embeddings.md) has the models, their quality and what to
+use them for).
+
+```jsonc
+"providers": { "local": { "kind": "encoders" } }
+```
+
+- Ids are `@inkibra/encoders/<model>`. With the provider, they need no
+  row, and `models()` lists them as Text Embeddings. Without it they are
+  `5007`; they never go to the `cloudflare` provider.
+- A row may not give another id to one of them: vectors of different
+  models do not compare, so `cell capabilities set` refuses a row on this
+  provider whose id is not an `@inkibra/encoders/…` id.
+- Input and answer are Workers AI's text embeddings', except that
+  `pooling` may only be `mean`.
 
 ## Outbound hosts
 

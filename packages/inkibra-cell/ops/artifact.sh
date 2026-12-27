@@ -3,8 +3,10 @@
 # boot script unpacks into /opt/cell:
 #   app/target/lab/{celld,libcellguard.so,libcellpager.so,libcellvec.so}   the node (built with --profile lab)
 #   app/target/lab/cell-loaderd              the loader helper the node starts
-#   app/target/lab/workerd                   the Worker Loader's engine (pinned in cloudflare/package.json)
-#   app/{executor,cell,sqlite,cloudflare}/*.ts   the executor's sources (no tests), and executor/ws.cjs
+#   app/target/lab/cell-embedd               the embeddings helper (its models compiled in) the AI catalog starts
+#   app/target/lab/workerd                   the Worker Loader's engine for releases built before loader/bun (pinned in cloudflare/package.json)
+#   app/{executor,cell,sqlite,cloudflare}/*.ts   the executor's sources (no tests), executor/ws.cjs and template-fork.c
+#   app/loader/bun/loader.js                 the process a loaded Worker runs in, as one file
 #   app/bun, app/cloudflared                 the runtimes
 #   app/images/                              the node's image helper and its modules (libvips, libheif)
 #
@@ -39,11 +41,12 @@ mkdir -p "$STAGE/app/target/lab"
 # a day older than the checkout, which crash-looped on nodes the old one
 # ran on).
 if [ -z "${CELLD_TARGET:-}" ]; then
-  (cd "$ROOT" && PATH=$HOME/.cargo/bin:$PATH cargo build --profile lab --locked \
-    -p celld -p cellpolicy -p inkibra-cell-sqlite -p inkibra-cell-loader) >&2
+  # (embed/native-env.sh: where the embeddings helper's build finds OpenSSL's headers.)
+  (cd "$ROOT" && . embed/native-env.sh && PATH=$HOME/.cargo/bin:$PATH cargo build --profile lab --locked \
+    -p celld -p cellpolicy -p inkibra-cell-sqlite -p inkibra-cell-loader -p inkibra-cell-embed) >&2
 fi
 CELLD_TARGET=${CELLD_TARGET:-$ROOT/target/lab}
-cp "$CELLD_TARGET/celld" "$CELLD_TARGET/libcellguard.so" "$CELLD_TARGET/libcellpager.so" "$CELLD_TARGET/libcellpolicy.so" "$CELLD_TARGET/libcellvec.so" "$CELLD_TARGET/cell-loaderd" "$STAGE/app/target/lab/"
+cp "$CELLD_TARGET/celld" "$CELLD_TARGET/libcellguard.so" "$CELLD_TARGET/libcellpager.so" "$CELLD_TARGET/libcellpolicy.so" "$CELLD_TARGET/libcellvec.so" "$CELLD_TARGET/cell-loaderd" "$CELLD_TARGET/cell-embedd" "$STAGE/app/target/lab/"
 for dir in executor cell sqlite cloudflare images; do
   (cd "$ROOT" && find "$dir" -path '*/node_modules' -prune -o -path '*/__tests__' -prune -o -name '*.ts' ! -name '*.test.ts' -print) | while read -r f; do
     mkdir -p "$STAGE/app/$(dirname "$f")"
@@ -52,6 +55,10 @@ for dir in executor cell sqlite cloudflare images; do
 done
 # What application code gets for `ws` (executor/ws-imports.ts).
 cp "$ROOT/executor/ws.cjs" "$STAGE/app/executor/"
+# The template's fork loop (executor/template.ts compiles it as it starts).
+cp "$ROOT/executor/template-fork.c" "$STAGE/app/executor/"
+# The Worker Loader's process (executor/src/loader.rs), with all it imports.
+"$BUN" build "$ROOT/loader/bun/entry.ts" --target bun --outfile "$STAGE/app/loader/bun/loader.js" >&2
 # celld's services the Cloudflare adapter hosts (KV, Queues, Cron Triggers, Workflows).
 mkdir -p "$STAGE/app/crates/celld/js/services"
 cp "$ROOT"/crates/celld/js/services/*.js "$STAGE/app/crates/celld/js/services/"

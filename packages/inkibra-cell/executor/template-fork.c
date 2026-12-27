@@ -7,13 +7,16 @@
  * Reads `fork <slot>` lines on stdin. In each child it returns the slot;
  * in the template it reports `{"t":"forked","slot":"N","pid":P}` on stdout
  * and waits for the next line. It returns -1 at EOF (the host is gone).
+ *
+ * It includes and links nothing: a node has no C headers and no libc.so to
+ * link, so template.ts passes the three functions it calls.
  */
 
 typedef long ssize_t;
 typedef unsigned long size_t;
-extern ssize_t read(int fd, void *buf, size_t n);
-extern ssize_t write(int fd, const void *buf, size_t n);
-extern int fork(void);
+typedef ssize_t (*read_fn)(int fd, void *buf, size_t n);
+typedef ssize_t (*write_fn)(int fd, const void *buf, size_t n);
+typedef int (*fork_fn)(void);
 
 static char buf[512];
 static int len = 0;
@@ -42,7 +45,7 @@ static int put_str(char *out, const char *text) {
   return i;
 }
 
-long serve_forks(void) {
+long serve_forks(read_fn read, write_fn write, fork_fn fork) {
   for (;;) {
     int nl = -1;
     int i;

@@ -78,6 +78,8 @@ export type ArtifactsSettings = {
    * "Differences", row 10).
    */
   maxRepositoryBytes?: number;
+  /** Per-push size limit in bytes (default Cloudflare's 64 MiB). */
+  maxPushBytes?: number;
 };
 
 export type ArtifactsCellOptions = Omit<CellOptions, 'id' | 'container'> & {
@@ -274,9 +276,19 @@ export function artifactsRepoCell(
           ? { attached: attachedPacks(state.container, own.objectStore) }
           : {}),
         waitUntil: (promise) => state.waitUntil(promise),
-        ...(own.maxRepositoryBytes === undefined
+        ...(own.maxRepositoryBytes === undefined &&
+        own.maxPushBytes === undefined
           ? {}
-          : { limits: { repositoryBytes: own.maxRepositoryBytes } }),
+          : {
+              limits: {
+                ...(own.maxRepositoryBytes === undefined
+                  ? {}
+                  : { repositoryBytes: own.maxRepositoryBytes }),
+                ...(own.maxPushBytes === undefined
+                  ? {}
+                  : { pushBytes: own.maxPushBytes }),
+              },
+            }),
         setAlarm: (at) => state.storage.setAlarm(at),
         packs: packStore(own),
         packPrefix: own.prefix ?? 'artifacts/',
@@ -430,20 +442,31 @@ export function artifactsIndexCell(
   );
 }
 
-/** The app process's git route for the namespaces this deployment hosts; undefined for any other request. */
-export function artifactsGitRoute(namespaces: ReadonlySet<string>) {
+/**
+ * The app process's git route for the namespaces this deployment hosts, each
+ * with its per-push limit (`ArtifactsSettings.maxPushBytes`); undefined for
+ * any other request.
+ */
+export function artifactsGitRoute(
+  namespaces: ReadonlyMap<string, { maxPushBytes?: number }>,
+) {
   // A push or a clone may run for minutes: git's own timeouts govern it.
   const repos = durableObjectNamespace({
     cell: ARTIFACTS_REPO_CELL,
     prefix: '',
     deadlineMs: LONG_CALL_MS,
   });
+  const names = new Set(namespaces.keys());
   return (request: Request): Promise<Response> | undefined => {
-    if (namespaces.size === 0) return undefined;
-    const route = gitRoute(new URL(request.url), namespaces);
+    if (names.size === 0) return undefined;
+    const route = gitRoute(new URL(request.url), names);
     if (route === null) return undefined;
-    return serveGit(request, route, (namespace, name) =>
-      repos.getByName(`${namespace}:${name}`),
+    const limit = namespaces.get(route.namespace)?.maxPushBytes;
+    return serveGit(
+      request,
+      route,
+      (namespace, name) => repos.getByName(`${namespace}:${name}`),
+      limit === undefined ? {} : { maxPushBytes: limit },
     );
   };
 }

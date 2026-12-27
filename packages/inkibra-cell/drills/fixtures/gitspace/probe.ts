@@ -16,7 +16,9 @@ import { createDocumentMarkdown } from 'gitspace-account/document-markdown';
 // @ts-expect-error: GitSpace's module.
 import { workersAiImage } from 'gitspace-account/workers-ai-images';
 // @ts-expect-error: GitSpace's module.
-import { workersAiDecisions } from 'gitspace-account/workers-ai-decisions';
+import * as decisions from 'gitspace-account/workers-ai-decisions';
+// @ts-expect-error: GitSpace's module.
+import { DEFAULT_IMAGES_SELECTOR } from 'gitspace-account/@gitspace/protocol/inference';
 // @ts-expect-error: GitSpace's module.
 import { runProfileDecision } from 'gitspace-account/@gitspace/runtime-core/inference';
 // @ts-expect-error: GitSpace's dependency.
@@ -169,12 +171,14 @@ export default {
             ),
           ),
           image: await attempt(async () => {
-            const image = await workersAiImage(env.AI, 'flux-2-klein-9b', {
+            // (The model as this GitSpace names it.)
+            const model = DEFAULT_IMAGES_SELECTOR.replace(/^cloudflare\//u, '');
+            const image = await workersAiImage(env.AI, model, {
               prompt: 'A single cell, drawn in ink',
             });
             return { mimeType: image.mimeType, bytes: image.data.length };
           }),
-          decision: await attempt(() =>
+          decision: await attempt(async () =>
             runProfileDecision(
               null,
               {
@@ -186,7 +190,13 @@ export default {
                   },
                 },
               },
-              { settings: {}, cloudflare: workersAiDecisions(env.AI) },
+              // (GitSpace since December 3 chooses among the models the binding lists.)
+              'workersAiDecisionService' in decisions
+                ? await decisions.workersAiDecisionService(env.AI, {})
+                : {
+                    settings: {},
+                    cloudflare: decisions.workersAiDecisions(env.AI),
+                  },
             ),
           ),
           search: await attempt(() =>

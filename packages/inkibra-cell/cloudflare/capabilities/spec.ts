@@ -13,6 +13,7 @@
 // the document; a node reads it again when it changes.
 
 import type { AiSpec } from '../ai/types';
+import { ENCODERS_PREFIX } from '../ai/providers/encoders';
 import { AI_TASKS } from '../ai/tasks';
 import type { MailSpec } from '../mail/providers';
 
@@ -52,6 +53,7 @@ const AI_KINDS: Record<string, Fields> = {
   deepgram: { optionalText: ['baseUrl'], secrets: ['key'] },
   exa: { optionalText: ['baseUrl'], secrets: ['key'] },
   typesafe: { optionalText: ['baseUrl'], secrets: ['key'] },
+  encoders: {},
 };
 const MAIL_KINDS: Record<string, Fields> = {
   bridge: { text: ['url'], secrets: ['secret'] },
@@ -141,6 +143,25 @@ export function capabilitiesProblems(capabilities: NodeCapabilities): string[] {
     for (const [model, row] of Object.entries(ai.models ?? {})) {
       if (ai.providers[row.provider] === undefined)
         problems.push(`ai.models.${model}: no provider ${row.provider}`);
+      // (Vectors of different models do not compare: an index built with one cannot be searched with another.)
+      const local = ai.providers[row.provider]?.kind === 'encoders';
+      if (local && !model.startsWith(ENCODERS_PREFIX))
+        problems.push(
+          `ai.models.${model}: the node's embedding models are served under ${ENCODERS_PREFIX}… only, never under another model's id (their vectors are not interchangeable)`,
+        );
+      // An id of the node's is that model and no other, on that provider and no other.
+      if (local && row.model !== undefined && row.model !== model)
+        problems.push(
+          `ai.models.${model}: an ${ENCODERS_PREFIX}… id is its own model; it cannot name ${row.model}`,
+        );
+      if (
+        !local &&
+        ai.providers[row.provider] !== undefined &&
+        model.startsWith(ENCODERS_PREFIX)
+      )
+        problems.push(
+          `ai.models.${model}: ${ENCODERS_PREFIX}… ids are the node's embedding models; another provider cannot serve one`,
+        );
       if (!(row.task in AI_TASKS))
         problems.push(
           `ai.models.${model}: no task ${JSON.stringify(row.task)}`,

@@ -15,7 +15,7 @@
 //   durable_object_namespace   a hosted class (a cell type, `cellTypeOf`), or another script's (`script_name`)
 //   r2_bucket                  an object store the profile declares per bucket
 //   artifacts                  the deployment's Artifacts namespace (profile.artifacts)
-//   worker_loader              the node's loader helper
+//   worker_loader              the node's Worker Loader
 //   browser                    Browser Run (profile.browser)
 //   ai                         the fleet's AI (the node's)
 //   images                     the node's Images
@@ -39,6 +39,8 @@ import {
 } from '../cell/index';
 import type { BindingSpec } from './bindings';
 import type { BrowserOptions } from './browser';
+import type { BridgeOptions } from './bridge/fleet';
+import type { InboundMailOptions } from './mail/inbound';
 import type { ArtifactsCellOptions } from './artifacts';
 import { worker, type WorkerModule } from './worker';
 import { cellTypeOf } from './wrangler';
@@ -91,6 +93,8 @@ export type UploadProfile = {
     instanceType?: string;
     /** The environment's bound on a repository's size, in bytes; unset, none (ArtifactsSettings.maxRepositoryBytes). */
     maxRepositoryBytes?: number;
+    /** The environment's per-push size limit in bytes; unset, 64 MiB (ArtifactsSettings.maxPushBytes). */
+    maxPushBytes?: number;
   };
   /** Browser Run: the session image. */
   browser?: Omit<BrowserOptions, 'cell'>;
@@ -98,6 +102,10 @@ export type UploadProfile = {
   services?: Readonly<Record<string, string>>;
   /** The fleet's mail provider each send_email binding sends with, by the binding's name. Unlisted: the fleet's default. */
   sendEmail?: Readonly<Record<string, string>>;
+  /** Mail in (and queue batches) from a bridge, Cloudflare's or AWS SES's: the Worker's secret the bridge holds too. */
+  bridge?: BridgeOptions;
+  /** Mail in from a provider's webhook (Resend): the Worker's secrets that check and fetch it. */
+  inbound?: InboundMailOptions;
   /** Where the Worker and its objects may send (default `any`, as on Workers). */
   outbound?: NamespacePolicy['outbound'];
   /** Each container class's image and instance type (wrangler's `containers[].image`, built or pulled at deploy). */
@@ -302,6 +310,9 @@ export function workerFromUpload(
           ...(settings.maxRepositoryBytes === undefined
             ? {}
             : { maxRepositoryBytes: settings.maxRepositoryBytes }),
+          ...(settings.maxPushBytes === undefined
+            ? {}
+            : { maxPushBytes: settings.maxPushBytes }),
         };
         artifacts = {
           image: settings.image,
@@ -314,13 +325,9 @@ export function workerFromUpload(
         break;
       }
       case 'worker_loader':
-        // An uploaded Worker is Cloudflare's: its loads run on workerd, in
-        // the node's sandbox (docs/environments.md, "Worker Loader").
-        bindings[name] = {
-          $binding: 'worker-loader',
-          isolation: 'node',
-          engine: 'workerd',
-        };
+        // Its loads run on the node, each in a sandboxed process of its own
+        // (docs/environments.md, "Worker Loader").
+        bindings[name] = { $binding: 'worker-loader', isolation: 'node' };
         break;
       case 'browser':
         if (profile.browser === undefined)
@@ -397,5 +404,7 @@ export function workerFromUpload(
     durableObjectIds: { namespace: objects },
     ...(artifacts === undefined ? {} : { artifacts }),
     ...(browser === undefined ? {} : { browser }),
+    ...(profile.bridge === undefined ? {} : { bridge: profile.bridge }),
+    ...(profile.inbound === undefined ? {} : { inbound: profile.inbound }),
   });
 }

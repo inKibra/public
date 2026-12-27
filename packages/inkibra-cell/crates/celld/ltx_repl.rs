@@ -1164,6 +1164,9 @@ pub(crate) async fn read_retired_mark(
 /// with thousands of them spends one listing per epoch, so a pass takes the
 /// oldest few and the next pass continues.
 const EPOCH_GC_EPOCHS_PER_PASS: usize = 64;
+/// Where a boot moves the epochs a crashed process left live, under the watch
+/// directory: a dot name, so no cell's (`local_cells` passes over it).
+const SET_ASIDE_DIR: &str = ".pruned";
 
 /// A read-only view of one stream's epochs for epoch GC.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1322,6 +1325,8 @@ pub struct LtxRepl {
     hydrations: Arc<Semaphore>,
     /// inKibra Cell (warm handoff): two copies are built at a time.
     prewarms: Arc<Semaphore>,
+    /// Deletions of superseded epochs, one cell at a time.
+    prunes: Arc<Semaphore>,
     /// inKibra Cell: cells that closed with a chain due a base image the
     /// close did not make, each with the epoch that closed
     /// (`run_pending_rebases`); and the largest chain one is made for
@@ -1331,7 +1336,7 @@ pub struct LtxRepl {
     /// Preserved eviction snapshots, tracked in memory so the local-cache
     /// prune answers without walking the data directory. See
     /// [`crate::replication::PreservedCache`].
-    preserved: Mutex<crate::replication::PreservedCache>,
+    preserved: Arc<Mutex<crate::replication::PreservedCache>>,
     /// Woken when a gate ticket arrives, so the ship loop group-commits
     /// without polling.
     dirty_ship: Arc<Notify>,
@@ -1589,9 +1594,9 @@ impl LtxRepl {
         let tasks = TaskGroup::new(stop.clone());
         let replica_close_stop = StopToken::new();
         let replica_close_tasks = TaskGroup::new(replica_close_stop.clone());
-        let preserved = Mutex::new(crate::replication::PreservedCache::new(
+        let preserved = Arc::new(Mutex::new(crate::replication::PreservedCache::new(
             ltx_host.filesystem(),
-        ));
+        )));
         // Retain every root until the unique durability owner claims them.
         // Dropping a task handle detaches the task, so a cloneable replicator
         // cannot be the final lifecycle capability.
@@ -1664,6 +1669,7 @@ impl LtxRepl {
             hydrate_bytes_per_s: config.hydrate_bytes_per_s,
             hydrations: Arc::new(Semaphore::new(1)),
             prewarms: Arc::new(Semaphore::new(2)),
+            prunes: Arc::new(Semaphore::new(1)),
             pending_rebases: Mutex::new(std::collections::BTreeSet::new()),
             rebase_max_bytes: std::env::var("CELLD_LTX_REBASE_MAX_MB")
                 .ok()
@@ -3396,6 +3402,7 @@ impl LtxRepl {
         if let (Some(name), Some(hydration)) = (&paged_vfs_name, hydration) {
             self.spawn_hydration(cell, epoch, name.clone(), dst.clone(), hydration);
         }
+        self.spawn_prune_older_epochs(cell, epoch);
 
         Ok(ActivationResult {
             path: dst,
@@ -4921,17 +4928,43 @@ impl LtxRepl {
     pub fn local_cells(&self) -> Vec<celld_logic::LocalCell> {
         let mut cells = Vec::new();
         let filesystem = self.ltx_host.filesystem();
-        let Ok(cell_dirs) = filesystem.read_dir(&self.watch) else {
-            return cells;
-        };
-        for cell_dir in cell_dirs {
-            if !cell_dir.is_dir {
-                continue;
-            }
-            let Some(cell) = cell_dir.file_name.to_str().map(str::to_owned) else {
+        // A cell's directory is `<watch>/<id>`, and a facet's id has a `/`
+        // in it (`root/facet` at `<watch>/root/facet`, beside `root/ltx`):
+        // every directory under the watch with an `ltx` in it is a cell.
+        let mut found: Vec<(String, std::path::PathBuf)> = Vec::new();
+        let mut pending: Vec<(String, std::path::PathBuf)> =
+            vec![(String::new(), self.watch.clone())];
+        while let Some((prefix, dir)) = pending.pop() {
+            let Ok(entries) = filesystem.read_dir(&dir) else {
                 continue;
             };
-            let Ok(epochs) = filesystem.read_dir(&cell_dir.path.join("ltx")) else {
+            for entry in entries {
+                if !entry.is_dir {
+                    continue;
+                }
+                let Some(name) = entry.file_name.to_str() else {
+                    continue;
+                };
+                // (`ltx` holds a cell's epochs; a dot directory is a replica's own.)
+                if name == "ltx" || name.starts_with('.') {
+                    continue;
+                }
+                let id = if prefix.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{prefix}/{name}")
+                };
+                if filesystem
+                    .metadata(&entry.path.join("ltx"))
+                    .is_ok_and(|metadata| metadata.is_dir)
+                {
+                    found.push((id.clone(), entry.path.clone()));
+                }
+                pending.push((id, entry.path));
+            }
+        }
+        for (cell, cell_path) in found {
+            let Ok(epochs) = filesystem.read_dir(&cell_path.join("ltx")) else {
                 continue;
             };
             for epoch_dir in epochs {
@@ -4999,10 +5032,174 @@ impl LtxRepl {
         Ok(stale.len())
     }
 
+    /// The local epoch directories of `cell` older than `active_epoch` that
+    /// no activation or close holds.
+    fn superseded_epochs(&self, cell: &str, active_epoch: u64) -> Vec<PathBuf> {
+        let ltx_dir = self.watch.join(cell).join("ltx");
+        let Ok(entries) = self.ltx_host.read_dir(&ltx_dir) else {
+            return Vec::new();
+        };
+        let mut doomed = Vec::new();
+        for entry in entries {
+            if !entry.is_dir {
+                continue;
+            }
+            let Some(epoch) = entry
+                .file_name
+                .to_str()
+                .and_then(|name| name.strip_prefix('e'))
+                .and_then(|raw| raw.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            if epoch >= active_epoch {
+                continue;
+            }
+            let key = (cell.to_string(), epoch);
+            if self.cells.lock().unwrap().contains_key(&key)
+                || self.stopped_cells.lock().unwrap().contains_key(&key)
+            {
+                continue;
+            }
+            doomed.push(entry.path);
+        }
+        doomed
+    }
+
+    /// Move an epoch directory out of its cell's way, to be deleted there. A
+    /// cell whose bucket state was removed starts over at a low epoch, so
+    /// deleting `e<K>` in place could take the live database of an activation
+    /// that has just made it again.
+    fn set_aside(&self, epoch_dir: &Path) -> std::io::Result<PathBuf> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let aside = self.watch.join(SET_ASIDE_DIR);
+        self.ltx_host.create_dir_all(&aside)?;
+        let to = aside.join(format!(
+            "{}-{}",
+            self.ltx_host.now_unix_millis(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        self.ltx_host.rename(epoch_dir, &to)?;
+        forget_preserved(&self.preserved, epoch_dir);
+        Ok(to)
+    }
+
+    /// Remove superseded local `ltx/e<K>` directories (`K < active_epoch`) for
+    /// `cell` once `active_epoch` is admitted, skipping any epoch still active
+    /// or closing. S3 and the replicated node log hold the authoritative state.
+    ///
+    /// They are set aside here (one directory listing, a rename each). The
+    /// recursive removals can take seconds on a busy disk, so the activation
+    /// does not wait for them. They run one cell at a time per node: a fleet
+    /// move that activates thousands of cells must not fill the blocking pool,
+    /// which the writes' captures need too, with deletions.
+    fn spawn_prune_older_epochs(&self, cell: &str, active_epoch: u64) {
+        let mut doomed = Vec::new();
+        for epoch_dir in self.superseded_epochs(cell, active_epoch) {
+            match self.set_aside(&epoch_dir) {
+                Ok(aside) => doomed.push(aside),
+                // It stays where it was: the cell's next activation prunes it.
+                Err(error) => {
+                    warn!(%error, cell, dir = %epoch_dir.display(), "a superseded epoch directory could not be set aside");
+                }
+            }
+        }
+        if doomed.is_empty() {
+            return;
+        }
+        let host = self.ltx_host.clone();
+        let lane = self.prunes.clone();
+        let cell = cell.to_string();
+        asyncrt::spawn(async move {
+            let Ok(_lane) = lane.acquire().await else {
+                return;
+            };
+            let pruned = remove_dirs(&host, doomed).await;
+            if pruned > 0 {
+                info!(
+                    cell,
+                    epoch = active_epoch,
+                    pruned,
+                    "pruned superseded local epoch directories"
+                );
+            }
+        })
+        .detach();
+    }
+
+    /// Set aside the live-named (`db.sqlite`) epoch directories an ungraceful
+    /// exit (crash / reboot) left behind, once predecessor recovery has
+    /// completed. Preserved `.evicted` / `.hibernated` copies stay under the
+    /// `CELLD_LOCAL_CACHE_MAX_BYTES` LRU cap. A rename each, before the node
+    /// serves; `drop_set_aside` deletes them while it serves.
+    pub fn set_aside_orphaned_live(&self) -> usize {
+        let mut moved = 0usize;
+        for cell in self.local_cells() {
+            if !cell.live {
+                continue;
+            }
+            let key = (cell.id.clone(), cell.epoch);
+            if self.cells.lock().unwrap().contains_key(&key)
+                || self.stopped_cells.lock().unwrap().contains_key(&key)
+            {
+                continue;
+            }
+            let db = self.db_path(&cell.id, cell.epoch);
+            let Some(epoch_dir) = db.parent() else {
+                continue;
+            };
+            match self.set_aside(epoch_dir) {
+                Ok(_) => moved += 1,
+                // It stays where it was: the cell's next activation prunes it.
+                Err(error) => {
+                    warn!(%error, cell = cell.id, epoch = cell.epoch, "an orphaned epoch directory could not be set aside");
+                }
+            }
+        }
+        moved
+    }
+
+    /// Delete what was set aside before the node serves, by this process or by
+    /// one that ended before it had deleted it.
+    pub async fn drop_set_aside(&self) {
+        let Ok(entries) = self.ltx_host.read_dir(&self.watch.join(SET_ASIDE_DIR)) else {
+            return;
+        };
+        let left: Vec<PathBuf> = entries.into_iter().map(|entry| entry.path).collect();
+        if left.is_empty() {
+            return;
+        }
+        let found = left.len();
+        let deleted = remove_dirs(&self.ltx_host, left).await;
+        info!(
+            found,
+            deleted, "deleted the epoch directories a previous process left"
+        );
+    }
+
     /// There is no external process, so the in-process replicator is healthy while celld runs.
     pub fn process_status(&self) -> std::io::Result<Option<std::process::ExitStatus>> {
         Ok(None)
     }
+}
+
+/// The preserved cache no longer counts the copies an epoch directory held.
+fn forget_preserved(preserved: &Mutex<crate::replication::PreservedCache>, epoch_dir: &Path) {
+    let mut preserved = preserved.lock().expect("preserved cache poisoned");
+    preserved.forget(&epoch_dir.join("db.evicted"));
+    preserved.forget(&epoch_dir.join("db.hibernated"));
+}
+
+/// Remove directories on the host's blocking pool: how many went.
+async fn remove_dirs(host: &LtxHost, dirs: Vec<PathBuf>) -> usize {
+    let remover = host.clone();
+    host.run_blocking(move || {
+        dirs.iter()
+            .filter(|dir| remover.remove_dir_all(dir).is_ok())
+            .count()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// One capture+upload for a cell: advance its durable position on success and
@@ -6706,5 +6903,147 @@ mod retry_window_tests {
             !round_admits(40 << 20, budget),
             "a 40 MB round takes nothing more"
         );
+    }
+}
+
+#[cfg(test)]
+mod epoch_prune_tests {
+    use super::*;
+
+    static TEST_RT: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        crate::asyncrt::set_host_handle(rt.handle().clone());
+        rt
+    });
+
+    fn test_repl(watch: &Path, store_dir: &Path) -> LtxRepl {
+        let _ = &*TEST_RT;
+        LtxRepl::start(
+            watch,
+            crate::bucket::StorageBackend::Local,
+            store_dir
+                .join("store.sqlite")
+                .to_string_lossy()
+                .into_owned(),
+            String::new(),
+            None,
+            String::new(),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn set_aside_is_empty(watch: &Path) -> bool {
+        std::fs::read_dir(watch.join(SET_ASIDE_DIR))
+            .unwrap()
+            .next()
+            .is_none()
+    }
+
+    #[test]
+    fn prune_older_epochs_removes_superseded_epochs_and_keeps_active() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let repl = test_repl(dir.path(), store.path());
+        let cell = "space-authority-do:test$ws1";
+        for (ep, file) in [
+            (1, "db.sqlite"),
+            (2, "db.sqlite"),
+            (3, "db.evicted"),
+            (6, "db.sqlite"),
+        ] {
+            let ep_dir = dir.path().join(cell).join("ltx").join(format!("e{ep}"));
+            std::fs::create_dir_all(ep_dir.join(".db.sqlite-litestream/ltx/0")).unwrap();
+            std::fs::write(ep_dir.join(file), b"sqlite").unwrap();
+            std::fs::write(ep_dir.join(".db.sqlite-litestream/ltx/0/seg.ltx"), b"ltx").unwrap();
+        }
+        repl.spawn_prune_older_epochs(cell, 6);
+        let ltx = dir.path().join(cell).join("ltx");
+        for ep in [1, 2, 3] {
+            assert!(!ltx.join(format!("e{ep}")).exists());
+        }
+        // The cell is deleted, and starts over at the same epoch before the
+        // deletion has run: its new database is not the prune's.
+        std::fs::create_dir_all(ltx.join("e1")).unwrap();
+        std::fs::write(ltx.join("e1/db.sqlite"), b"new").unwrap();
+        // The activation does not wait for the deletion; this test does.
+        for _ in 0..500 {
+            if set_aside_is_empty(dir.path()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(set_aside_is_empty(dir.path()));
+        assert_eq!(std::fs::read(ltx.join("e1/db.sqlite")).unwrap(), b"new");
+        assert!(ltx.join("e6/db.sqlite").exists());
+    }
+
+    #[test]
+    fn orphaned_live_epochs_are_set_aside_then_deleted_and_evicted_copies_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let repl = test_repl(dir.path(), store.path());
+        let crashed = dir.path().join("cell-a/ltx/e1");
+        let evicted = dir.path().join("cell-b/ltx/e2");
+        std::fs::create_dir_all(&crashed).unwrap();
+        std::fs::create_dir_all(&evicted).unwrap();
+        std::fs::write(crashed.join("db.sqlite"), b"crashed").unwrap();
+        std::fs::write(evicted.join("db.evicted"), b"cached").unwrap();
+
+        assert_eq!(repl.set_aside_orphaned_live(), 1);
+        assert!(!crashed.exists(), "no activation finds the orphan");
+        // While it is being deleted, a cell that starts over at the same
+        // epoch has a directory of its own.
+        std::fs::create_dir_all(&crashed).unwrap();
+        std::fs::write(crashed.join("db.sqlite"), b"new").unwrap();
+        TEST_RT.block_on(repl.drop_set_aside());
+        assert_eq!(std::fs::read(crashed.join("db.sqlite")).unwrap(), b"new");
+        assert!(set_aside_is_empty(dir.path()));
+        assert!(
+            evicted.join("db.evicted").exists(),
+            "evicted snapshot must remain for LRU cache"
+        );
+    }
+
+    #[test]
+    fn what_an_ended_process_set_aside_is_deleted_by_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let crashed = dir.path().join("cell-a/ltx/e1");
+        std::fs::create_dir_all(&crashed).unwrap();
+        std::fs::write(crashed.join("db.sqlite"), b"crashed").unwrap();
+        assert_eq!(
+            test_repl(dir.path(), store.path()).set_aside_orphaned_live(),
+            1
+        );
+
+        let next = test_repl(dir.path(), store.path());
+        assert!(next.local_cells().is_empty());
+        assert_eq!(next.set_aside_orphaned_live(), 0);
+        TEST_RT.block_on(next.drop_set_aside());
+        assert!(set_aside_is_empty(dir.path()));
+    }
+
+    #[test]
+    fn set_aside_reaches_a_facets_nested_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = tempfile::tempdir().unwrap();
+        let repl = test_repl(dir.path(), store.path());
+        // `root` and its facet `root/facet`, each crashed with a live db.
+        let root = dir.path().join("root/ltx/e1");
+        let facet = dir.path().join("root/facet/ltx/e3");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&facet).unwrap();
+        std::fs::write(root.join("db.sqlite"), b"root").unwrap();
+        std::fs::write(facet.join("db.sqlite"), b"facet").unwrap();
+
+        let ids: Vec<String> = repl.local_cells().into_iter().map(|c| c.id).collect();
+        assert!(ids.contains(&"root/facet".to_string()), "{ids:?}");
+        assert_eq!(repl.set_aside_orphaned_live(), 2);
+        assert!(!facet.exists(), "the facet's orphaned live db goes too");
     }
 }

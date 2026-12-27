@@ -288,6 +288,10 @@ impl S3<'_> {
             request = request.header("accept-encoding", "identity");
         }
         request = request.header("authorization", format!("AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={names}, Signature={signature}", self.key));
+        // AWS S3 rejects empty PUTs and POSTs (e.g. 0-byte Artifacts pack markers and POST ?uploads= multipart init) with 411 MissingContentLength unless Content-Length is explicit.
+        if matches!(method, "PUT" | "POST") {
+            request = request.header(reqwest::header::CONTENT_LENGTH, body.len());
+        }
         let response = request
             .body(body)
             .send()
@@ -441,6 +445,18 @@ async fn gcs(
     use object_store::{
         Attribute, Attributes, GetOptions, GetRange, PutMode, PutOptions, PutPayload, UpdateVersion,
     };
+    // S3 tells a part from an object, and an abort from a deletion, by the
+    // query alone: carried out without it, a part would replace the whole
+    // object and an abort would delete it.
+    let multipart = query.split('&').any(|pair| {
+        matches!(
+            pair.split('=').next(),
+            Some("uploads" | "uploadId" | "partNumber")
+        )
+    });
+    if multipart {
+        bail!("a gs:// store takes no multipart uploads: put the object whole");
+    }
     let store = gcs_store(bucket)?;
     let raw = percent_decode(key);
     let path = Path::from(raw.as_str());
@@ -650,6 +666,20 @@ async fn gcs(
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_cloud_storage_store_refuses_multipart_requests() {
+        for (method, query) in [
+            ("POST", "uploads="),
+            ("PUT", "partNumber=1&uploadId=u"),
+            ("POST", "uploadId=u"),
+            ("DELETE", "uploadId=u"),
+        ] {
+            let refused = gcs("b", method, "k", query, &[], Bytes::new()).await;
+            let error = refused.unwrap_err().to_string();
+            assert!(error.contains("multipart"), "{method} {query}: {error}");
+        }
+    }
+
     #[test]
     fn a_dot_segment_is_refused() {
         assert!(split_path("/a/../b").is_err());
@@ -715,6 +745,48 @@ mod tests {
             request
                 .to_ascii_lowercase()
                 .contains(&format!("host: store.invalid:{}", at.port())),
+            "{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn empty_post_multipart_init_sends_content_length_and_uploads_query() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let served = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut seen = vec![0u8; 4096];
+            let n = socket.read(&mut seen).await.unwrap();
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+                .await
+                .unwrap();
+            String::from_utf8_lossy(&seen[..n]).into_owned()
+        });
+        let endpoint = format!("http://store.invalid:{}", at.port());
+        let s3 = S3 {
+            endpoint: &endpoint,
+            bucket: "b",
+            region: "us-west-2",
+            key: "AKID",
+            secret: "SECRET",
+            connect_to: Some(at),
+        };
+        let answer = s3
+            .send("POST", "space%3A1/obj", "uploads=", &[], Bytes::new())
+            .await
+            .unwrap();
+        assert_eq!(answer.0, 200);
+        let request = served.await.unwrap();
+        assert!(
+            request.starts_with("POST /b/space%3A1/obj?uploads= "),
+            "{request}"
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("content-length: 0\r\n"),
             "{request}"
         );
     }

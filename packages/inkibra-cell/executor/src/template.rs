@@ -49,17 +49,19 @@ pub struct Template {
 }
 
 impl Template {
-    /// Starts the template's sandbox and waits until it serves forks.
+    /// Starts the template's sandbox and waits until it serves forks. The
+    /// slots' tmpfs holds at most `slots_mib` MiB.
     pub async fn start(
         root: &Path,
         mut spec: Spec,
         within: Duration,
+        slots_mib: u32,
     ) -> Result<std::sync::Arc<Self>> {
         let slots = root.join("slots");
         let logs = root.join("logs");
         std::fs::create_dir_all(&logs)?;
         if !slots.exists() || std::fs::read_dir(&slots)?.next().is_none() {
-            ns::shared_tmpfs(&slots)?;
+            ns::shared_tmpfs(&slots, slots_mib)?;
         }
         spec.slots = Some((slots.clone(), logs.clone()));
         spec.sock_dir = None;

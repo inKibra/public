@@ -4,6 +4,20 @@
 
 export const MAX_PUSH_BYTES = 64 * 1024 * 1024;
 /**
+ * The per-push limit in bytes: Cloudflare's 64 MiB unless a self-hosted
+ * fleet raises it (`INKIBRA_ARTIFACTS_MAX_PUSH_BYTES`, or a namespace's
+ * `maxPushBytes`), for a repository whose single commit is larger. A push
+ * still has to fit a Worker's largest request (500 MB, cloudflare/worker.ts).
+ */
+export function maxPushBytes(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env.INKIBRA_ARTIFACTS_MAX_PUSH_BYTES?.trim();
+  if (raw === undefined || raw === '') return MAX_PUSH_BYTES;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : MAX_PUSH_BYTES;
+}
+/**
  * On a push the front door (`git-http.ts`) found over the limit: the bytes it
  * sent. Its body is then its commands alone (`pushHead`): the repository
  * authorises the push as any other and refuses it, without the data. The
@@ -53,6 +67,24 @@ export function tooManyEntries(
     errors: [
       `artifacts_git_receive_pack_too_many_entries: a pushed folder has ${entries.toLocaleString('en-US')} entries; the per-folder limit is ${limit.toLocaleString('en-US')} entries.`,
       'split the folder into subfolders; retrying the same push will fail again.',
+    ],
+  };
+}
+
+/**
+ * A push whose shallow boundary came without its whole tree: refused before
+ * any ref moves (git itself would refuse the ref after the repository had
+ * recorded it).
+ */
+export function incompleteShallow(oids: readonly string[]): {
+  unpack: string;
+  errors: string[];
+} {
+  return {
+    unpack: `missing objects below shallow commit ${oids[0] ?? ''}`,
+    errors: [
+      `the push marks ${oids.join(', ')} shallow but does not send all of ${oids.length === 1 ? 'its' : 'their'} tree, and the repository does not hold the rest.`,
+      'push again from a clone that has the whole commit (a shallow clone has it), or deepen first.',
     ],
   };
 }
@@ -162,11 +194,12 @@ const mib = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
 export function tooLargePush(
   body: Uint8Array,
   bytes: number = body.length,
+  limit: number = MAX_PUSH_BYTES,
 ): Uint8Array<ArrayBuffer> {
   const { refs, capabilities } = pushCommands(body);
-  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(bytes)}, limit is ${mib(MAX_PUSH_BYTES)}`;
+  const reason = `artifacts_git_receive_pack_request_too_large: push is ${mib(bytes)}, limit is ${mib(limit)}`;
   const progress = [
-    `error: artifacts_git_receive_pack_request_too_large: this push sent ${bytes.toLocaleString('en-US')} bytes (${mib(bytes)}); the per-push limit is ${MAX_PUSH_BYTES.toLocaleString('en-US')} bytes (${mib(MAX_PUSH_BYTES)}).\n`,
+    `error: artifacts_git_receive_pack_request_too_large: this push sent ${bytes.toLocaleString('en-US')} bytes (${mib(bytes)}); the per-push limit is ${limit.toLocaleString('en-US')} bytes (${mib(limit)}).\n`,
     'error: the limit applies to the data sent in one push, not to repository storage; retrying the same push will fail again.\n',
     'error: push in smaller steps, for example older commits first with git push <remote> <commit>:<branch>, or split large changes across commits.\n',
   ];

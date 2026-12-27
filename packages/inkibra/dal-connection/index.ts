@@ -20,6 +20,7 @@ export * from './error-codes';
 export * from './model-upgrade';
 export * from './read-only-source';
 export * from './storage-maintenance';
+export * from './storage-clock';
 export * from './transaction-cycle';
 
 export * from './transaction-runtime';

@@ -26,7 +26,10 @@ export type ProviderConfig =
     }
   | { kind: 'deepgram'; key: SecretName; baseUrl?: string }
   | { kind: 'exa'; key: SecretName; baseUrl?: string }
-  | { kind: 'typesafe'; key: SecretName; baseUrl?: string };
+  | { kind: 'firecrawl'; key: SecretName; baseUrl?: string }
+  | { kind: 'typesafe'; key: SecretName; baseUrl?: string }
+  /** The node's own embedding models (`@inkibra/encoders/…`); it has no settings and no credential. */
+  | { kind: 'encoders' };
 
 /** A model the catalog offers under its own id: which provider runs it, for which task. */
 export type CatalogModel = {
@@ -123,6 +126,19 @@ export type AiProvider = {
     inputs: Record<string, unknown>,
     options: RunOptions,
   ): Promise<Response>;
+  /**
+   * The models a provider serves under ids of its own with no row in the
+   * fleet's catalog (the node's embedding models); the catalog lists them
+   * beside its rows.
+   */
+  catalog?(): Promise<
+    {
+      name: string;
+      task: AiTask;
+      description: string;
+      properties: { property_id: string; value: unknown }[];
+    }[]
+  >;
   /** The provider's own catalog (Cloudflare's), searched as `models()` searches. */
   models?(params: AiModelsSearchParams): Promise<AiModelsSearchObject[]>;
   toMarkdown?(

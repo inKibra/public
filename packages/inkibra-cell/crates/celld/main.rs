@@ -4826,6 +4826,24 @@ async fn async_main(telemetry_config: Option<celld::telemetry::Config>) -> anyho
                 })
             })
             .await?;
+            // What a crashed predecessor left live is moved aside before this
+            // node serves (a rename each) and deleted while it serves: the
+            // directories can hold many gigabytes.
+            if !clean_reload_candidate {
+                let repl = replication.clone();
+                let set_aside = celld::asyncrt::blocking(move || repl.set_aside_orphaned_live())
+                    .await
+                    .unwrap_or(0);
+                if set_aside > 0 {
+                    tracing::info!(
+                        event = "orphaned_live_set_aside",
+                        set_aside,
+                        "a previous process's live epoch directories will be deleted"
+                    );
+                }
+            }
+            let repl = replication.clone();
+            celld::asyncrt::spawn(async move { repl.drop_set_aside().await }).detach();
             let mut owner = celld::node_log::DurabilityOwner::new(manager, durability == "fleet");
             owner.start_background(follower.clone());
             durability_owner.install_runtime(owner);

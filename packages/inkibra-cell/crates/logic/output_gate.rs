@@ -309,6 +309,10 @@ impl State {
             return;
         };
         let proven = matches!(result, Ok(durable) if durable >= gate.position);
+        // The store took this node's write, whoever owns the cell by now.
+        if proven {
+            self.durability_stall.restart(self.now_mono_ms);
+        }
         // A bucket proof reveals nothing until an ownership read confirms the
         // record still names this node at this epoch: "durable in `e<epoch>/`" is not
         // durable if the prefix was orphaned, and the bucket cannot refuse a
@@ -320,7 +324,11 @@ impl State {
             effects.push(Effect::VerifyOwnership { op, cell, epoch });
             return;
         }
+        let cell = gate.cell.clone();
         self.settle_gate(op, proven, effects);
+        if !proven {
+            self.note_unproven(&cell, effects);
+        }
     }
 
     /// Ownership verification for a bucket-proof gate. A record that no longer

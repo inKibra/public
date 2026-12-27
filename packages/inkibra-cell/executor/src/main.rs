@@ -6,6 +6,7 @@
 //! usage: executor-spike [--bun PATH] [--dir DIR] [--out results.json] [--smoke]
 //!                       [--only isolation,ordering,shutdown,serve,cycles] [--kills N] [--ops N]
 //!        executor-spike replicator <db> <replica>   (internal)
+//!        executor-spike loader <socket> <dir> [cpu ms] [memory MiB]   (the Worker Loader's processes, for its tests)
 
 // The harness is a test driver outside celld's execution boundary: it uses
 // real clocks, the real filesystem and stdout directly.
@@ -18,7 +19,9 @@
 use anyhow::{bail, Context, Result};
 use inkibra_cell_executor::host::{Config, Host};
 use inkibra_cell_executor::scenarios::{self, Mode, World};
-use inkibra_cell_executor::{bundle, command_output, launch, ns, os_release, replicator, sink};
+use inkibra_cell_executor::{
+    bundle, command_output, launch, loader, ns, os_release, replicator, sink,
+};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -94,6 +97,25 @@ fn main() -> Result<()> {
         let db = PathBuf::from(raw.next().context("replicator <db> <replica>")?);
         let replica = PathBuf::from(raw.next().context("replicator <db> <replica>")?);
         return replicator::replicator_main(&db, &replica);
+    }
+    if first.as_deref() == Some("loader") {
+        let mut next = |what: &'static str| raw.next().context(what);
+        let socket = PathBuf::from(next("loader <socket> <dir>")?);
+        let run = PathBuf::from(next("loader <socket> <dir>")?);
+        let cpu = next("cpu").map_or(Ok(30_000), |ms| ms.parse())?;
+        let memory: u64 = next("memory").map_or(Ok(128), |mib| mib.parse())?;
+        let config = loader::Config {
+            run,
+            bun: which("bun").context("bun")?.canonicalize()?,
+            app_dir: Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .canonicalize()?,
+            launcher: std::env::current_exe()?,
+            cpu: Duration::from_millis(cpu),
+            memory: memory << 20,
+        };
+        ns::enter_host_namespace()?;
+        return tokio::runtime::Runtime::new()?.block_on(loader::serve(&socket, config));
     }
     let args = parse_args()?;
     let exe = std::env::current_exe()?;

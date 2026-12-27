@@ -766,6 +766,51 @@ being disposed.`) unless the callee `dup()`ed it; the target's disposer
 - Also known, not in the drill: `jurisdiction()` is the namespace itself;
   `aiGatewayLogId` and tracing spans are absent.
 
+**Mail in without Cloudflare** (`cloudflare/bridge/ses.ts`,
+`cloudflare/mail/inbound.ts`, `aws/ses-inbound.ts`; `bun test
+cloudflare/mail`). Two more ways for a message to reach the Worker's own
+`email()` handler, which stays as it is written for Cloudflare:
+
+| From       | How                                                                                                                              | Turned on by                                                                                                                                  |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Amazon SES | a receipt rule stores the message in S3 and calls a Lambda, which posts it to the Worker, signed as the Cloudflare bridge signs  | `bridge: { secret: 'BRIDGE_SECRET' }`, and `sesInboundBridge` (Pulumi) or `cell bridge ses init` and `deploy`                                 |
+| Resend     | its `email.received` webhook reaches the Worker itself (`/__cell/inbound/resend`), which fetches the message from Resend's API    | `inbound: { resend: { webhookSecret: 'RESEND_WEBHOOK_SECRET', apiKey: 'RESEND_API_KEY', domain: 'inbox.example.com' } }`, names of its secrets |
+
+`bridge` and `inbound` are `worker()`'s options, and an uploaded Worker's
+profile's. The secrets are the Worker's own (`secret_text`).
+
+- **What the Worker is not given.** SES and Resend accept a message and
+  report what they found. As Email Routing does, the adapters refuse one
+  with neither SPF nor DKIM, or one that fails DMARC where its From domain's
+  policy is `quarantine` or `reject` (SES names the policy; for Resend's it is
+  looked up in DNS), and through SES one with a virus or spam. The sender is not
+  told, nor when `setReject()` is called: the provider has taken the message.
+  It is logged with its id, and stays in the bucket (7 days) or in Resend.
+- **Who a message is from.** The first `Authentication-Results` line is the
+  receiving server's (`amazonses.com`, or `resend.com`, which the adapter
+  writes from Resend's results); any below it came with the message, and its
+  sender can write anything there. The receipt rule needs scanning on
+  (`scanEnabled`): without it there are no results, and the Lambda fails.
+- **Who it is for.** SES names the envelope's recipients. Resend names the
+  message's headers', so only addresses at `domain` count, and a message
+  sent to one in Bcc may name none.
+- **At least once.** A message can come again: Resend repeats a webhook that
+  was not answered with a 2xx, Lambda tries three times, and a signed request
+  is good for five minutes. A handler that must act once keeps the
+  `Message-ID`s it has seen.
+- **What the fleet did not take.** A message SES has accepted is tried for a
+  few minutes, then its event goes to the `undelivered` queue, for as long as
+  its MIME is kept. To deliver one again:
+  `aws lambda invoke --function-name F --invocation-type Event --payload "$(jq -c .requestPayload record.json)" --cli-binary-format raw-in-base64-out /dev/null`,
+  `record.json` being the message's body.
+- **`forward()`** through SES sends from `forwardFrom`, with the author in
+  Reply-To: SES sends only from identities of the account's. A failure is
+  logged. Through Resend it throws.
+- **Limits.** A webhook of 1 MiB, a message of 40 MiB (SES's own): more is
+  not read. `manageRuleSet: true` replaces the account's active receipt rule
+  set; an account that already receives mail gives `false`.
+- Not verified here against SES, Lambda or Resend: the tests have stand-ins.
+
 **Mail out** (`cloudflare/email.ts`, `mail/`; `bun test cloudflare/mail`;
 `bun drills/mail-record.ts`). The `send_email` binding checks a message as
 Cloudflare's Email Service does, in its order and with its words, then
@@ -893,6 +938,12 @@ alias rows, verifying) is in [ai-providers.md](ai-providers.md).
   (Nova-3 batch and streaming, Aura-2), Exa (websearch), TypeSafe (Jev,
   wrapped as Workers AI wraps it). AWS signing and the event-stream codec
   are `ai/aws.ts` (SigV4 checked against AWS's test suite).
+- **Text embeddings** ([embeddings.md](embeddings.md)). The node's own
+  models (`@inkibra/encoders/…`, provider `encoders`) are embedded on the
+  node by `cell-embedd`, in Workers AI's input and answer; Cloudflare's
+  embedding models go to its REST API unchanged; Bedrock's Titan and
+  Cohere Embed answer the same shape. `ai/catalog.embeddings.test.ts` holds them to
+  Cloudflare's published schemas for bge: 14 tests.
 - **Recorded shapes.** `drills/ai-record.ts` deploys `cell-conf-ai` with an
   `ai` binding, runs each task GitSpace uses (Aura-2 raw and plain,
   Whisper, FLUX.1 and FLUX.2 multipart, Clef, Clef-flash, Jev, text
@@ -1715,9 +1766,10 @@ started on the first load and ended when the environment stops. The node
 starts it under bubblewrap with every namespace unshared (so no network),
 a read-only `/usr`, no environment variables, no capabilities, and one
 writable directory, which holds its socket. It runs the loaded code on
-dquickts (QuickJS with TypeScript support, vendored in `loader/dquickts`,
-MIT), one runtime per load with a memory limit (64 MiB by default) and a
-time limit per step. Cells and the app process reach it as they reach the
+[djs](https://github.com/earendil-works/djs), a small JavaScript engine in
+Rust (pinned by commit in `loader/Cargo.toml`), one VM per load with a
+memory limit (64 MiB by default) and a time limit per step; code that
+reaches either ends, and no `catch` of its own sees it. Cells and the app process reach it as they reach the
 image helper (`nodeFetch('loader', …)`). A helper keeps at most 512 loads;
 past that, the load longest unused goes, unless every one is in the middle
 of a call. A load unused for ten minutes is dropped, and a helper with no
@@ -1743,15 +1795,23 @@ functions only when it sees the flag.
 
 **Writing a waiting load out.** While loaded code waits on a capability,
 nothing of it runs, and the helper can write its whole state out: about
-50 KB for a small script. The caller asks for it from inside the function
+20 KB for a small script. The caller asks for it from inside the function
 being waited on (`loaded.snapshot()`), stores the bytes where it stores
 anything else, and later reads them back (`env.LOADER.restore(snapshot,
 env)`, then `resume()`), on any node. The loaded code goes on from the same
 wait with everything it held in memory. The call it was waiting on is
 asked again, so a capability must tolerate being called twice for the step
-in flight when the node died. A snapshot loads only into the loader build
-that wrote it; a restore into another build is refused, and the caller
-runs the code again from its start.
+in flight when the node died. A snapshot is what the load's memory has
+beyond the memory every load starts from. It loads only into the loader
+build that wrote it; a restore into another build is refused, and the
+caller runs the code again from its start. A load that was handed
+functions in an answer (a file's `read`) is not written out: only `env`'s
+functions are given again.
+
+**What a call may do once.** Code that has asked its caller for anything is
+never run again by the loader: if its helper is lost, the call fails.
+Answers to calls made together reach the code in the order the caller gave
+them.
 
 **The web application's code mode.** The application's sandbox executor
 (`recordless.web-cells`, `celld-sandbox-script-executor.ts`) runs a script
@@ -1761,7 +1821,7 @@ every host call, each time with one more answer. When the binding says
 `hostCalls`, the executor passes the script one function and runs it once.
 The web deployments on a fleet (`construct` and `social`) declare the
 binding as `{ isolation: 'node', hostCalls: true }`, so scripts run in the
-helper and not beside construct's secrets. `recordless.web-workers/__tests__/cell-loader-sandbox.test.ts` runs the application's executor both ways against a real
+helper and not beside construct's secrets. `recordless.web-workers/__tests__/cell/loader-sandbox.test.ts` runs the application's executor both ways against a real
 helper: the same host calls in the same order, the same notes and the same
 errors (handled, unhandled, and never awaited); a script with ten tool
 calls takes 14 loads and 52 ms run again, 1 load and 9 ms waiting in
@@ -1779,12 +1839,12 @@ Not built: `globalOutbound` other than `null` (pass a function that makes
 the request instead), and a limit on how much processor time one environment's helper
 may use in total.
 
-`drills/loader.ts`, three nodes, 11 of 11 checks:
+`drills/loader.ts` 1–8, three nodes, every check passing:
 
 - A Worker's fetch handler loads code and calls it, on every node; a
   `Date`, bytes and a `Map` come back as themselves. The first load on a
-  node takes 65 ms (it starts the helper); after that, loading a module
-  and calling it takes 3 ms.
+  node takes 131 ms (it starts the helper); after that, loading a module
+  and calling it takes 4 ms (on a busy machine).
 - Loaded code calls functions the Worker passed: one after another, two at
   once, and one synchronously.
 - Loaded code sees no `fetch`, `process`, `Bun`, `require` or `WebSocket`,
@@ -1802,63 +1862,91 @@ may use in total.
   node; stopping that environment ends it.
 - A Durable Object's loaded code runs six steps and the object writes it
   out at each. The node is killed while the code waits on step 3. On
-  another node the object reads it back (57 KB) and the code finishes with
+  another node the object reads it back (25 KB) and the code finishes with
   the values it held: steps 0 to 2 ran once on the first node, step 3 was
-  asked again, and 4 and 5 ran on the second. 10 s from the kill to the
+  asked again, and 4 and 5 ran on the second. 8 s from the kill to the
   answer, nearly all of it the fleet noticing the dead node.
 
-**Cloudflare's Worker Loader, on workerd.** A Worker's loads run on
-workerd, Cloudflare's own runtime (pinned: `@cloudflare/workerd-linux-64`
-1.20261125.1 in `cloudflare/package.json`, shipped beside celld in the
-runtime artifact by `ops/artifact.sh`), so a load gets exactly what it gets
-on Cloudflare: the compatibility date and flags it asks for, nodejs_compat
-(`node:fs`, `node:async_hooks` with `AsyncLocalStorage`, `buffer`, `crypto`,
-`net`, `tls`, `http(s)`, `stream`, `zlib`…), `limits`, and no global
-outbound with `globalOutbound: null`.
+**Cloudflare's Worker Loader, in processes.** Every other load on the node
+(`isolation: 'node'` without `hostCalls`, every app process's, and so an
+uploaded Worker's `worker_loader`: GitSpace's `CODEMODE_LOADER`) runs in a
+Bun process of its own, for code nobody has vouched for. It has what a
+Worker has (`cloudflare:workers`, WebSockets, `nodejs_compat` when its
+flags ask), and under that all of Bun.
 
-- **Where.** One workerd per environment per node, started on first use,
-  in the loader helper's sandbox: bubblewrap with every namespace unshared
-  (no network), a read-only `/usr` and system CA certificates (workerd
-  reads them as it starts), no environment, no capabilities, and one
-  directory holding its config, its module (`loader/workerd/bridge.js`) and
-  its socket. Cells and the app process reach it through the node
-  (`nodeFetch('workerd', …)`), as they reach the QuickJS helper; it reaches
-  them only by their asking. Stopping the environment ends it.
-- **How.** The bridge runs loads in workerd's own Worker Loader. What a
-  caller passes crosses as data (bytes, dates, maps, sets, bigints, errors,
+- **Where.** One sandbox per environment per node, started with its first
+  load: bubblewrap with every namespace unshared (no network), Landlock, a
+  read-only `/usr` and the loader, no environment of the node's, no
+  capabilities (`executor/src/sandbox.rs`, `launch.rs`). A template in it
+  has the loader's modules loaded, and is forked for each load
+  (`template.rs`), one ahead of need. A node needs no compiler or C headers
+  for it: `template-fork.c` includes and links nothing. A runtime ships the loader as one
+  file (`ops/artifact.sh`).
+- **What a load reaches.** Its own slot: a directory for its files and the
+  socket the node asks through. The template's forks are kept from each
+  other by a Landlock domain each and by a system call filter
+  (`loader/bun/confine.ts`), which goes up once the fork's socket listens
+  and before any request is served. No process is started; no socket of
+  any kind is made, connected, bound or listened on; no other process is
+  signalled, scheduled, limited or shared memory with; no namespace, mount,
+  ptrace, bpf, io_uring or perf. The node's requests carry a key the fork
+  read once and deleted.
+- **What a load may use.** 30 s of processor time without a word from its
+  caller and 128 MiB of its own memory, read four times a second
+  (`executor/src/loader.rs`); past either, or idle for five minutes, it is
+  ended. An environment's loads share 256 MiB for files and number at most
+  256 on a node.
+- **How.** The caller has a client per load (`cloudflare/bun-loader.ts`)
+  and reaches its process through the node (`nodeFetch('loaded-workers',
+  …)`); the process reaches the caller only by its asking. What a caller
+  passes crosses as data (bytes, dates, maps, sets, bigints, errors,
   Requests, Responses and streams keep their types), except what has
   methods (an `RpcTarget`, a service binding, `ctx.exports.Name({ props })`,
   a plain object with functions): that stays with the caller as a
-  capability, and the loaded code gets a Fetcher (`ctx.exports.Cap` in the
-  bridge) whose `fetch` and methods come back to the caller, run there as
-  the caller, and answer. A capability's `fetch` that answers 101 with a
-  WebSocket gives the loaded code a live socket; its frames cross both ways.
-  The caller asks for what the bridge holds for it by long poll.
+  capability, and the loaded code gets an object whose `fetch` and methods
+  come back to the caller, run there as the caller, and answer. The caller
+  answers for what it passed that load, by the methods it had. A
+  capability's `fetch` that answers 101 with a WebSocket gives the loaded
+  code a live socket; its frames cross both ways. A stream either side
+  cancels is cancelled at its source. Work given to `ctx.waitUntil` still
+  reaches the caller for 30 s after the answer.
+- **A call that is lost** (its process ended, or the node no longer has the
+  load) runs again, once, in another process, when nothing it did can have
+  left the sandbox: no capability of the caller's ran since it was sent, and
+  no socket or stream of the caller's was written to, closed or cancelled. One
+  that called out fails instead, and so does one carrying a stream or a
+  body, which is sent once. The rule is the workerd loader's
+  (`cloudflare/workerd-loader-lifecycle.qnt`), and `cloudflare/loader.ts`
+  holds scripts to it too. A load over its limits fails with that, and is
+  not run again.
+- **Not as on Cloudflare.** Compatibility dates are not read, nor any flag
+  but `nodejs_compat`; the engine is Bun's, not workerd's.
+- **On a developer's machine** that is not Linux, `loader/bun/local.ts`
+  gives each load a plain process, with nothing between it and the machine.
 - **Outbound.** `globalOutbound: null`: none. Left out, as on Cloudflare,
   the network: here the caller's own `fetch`, so the Worker's (or the
   object's namespace's) outbound policy decides where loaded code may go. A
   binding as `globalOutbound` is that binding's `fetch`. WebAssembly
-  modules (`{ wasm }`), data and text modules load as workerd loads them.
+  modules (`{ wasm }`), data, JSON and text modules load as their values.
 - **For the caller's own objects**: a Durable Object's fetch to itself (a
   capability calling back into the object that loaded the code, as
   GitSpace's `BrowserSessionCdp` does) is answered in place, and a
   `WebSocketPair` made answering it, or answering a loopback entrypoint's
   `fetch`, is _local_: the caller holds the client's end in this process.
 
-**Decision: which engine a load runs on.** A binding in the node's sandbox
-(`isolation: 'node'`, and every app process's) runs its loads on workerd,
-unless it asks for Cell's own host calls (`hostCalls: true`: a function the
-loaded code waits on, `fn.sync`, and `snapshot()`/`restore()`, which only the
-QuickJS helper has) or names `engine: 'quickjs'`. So an uploaded Worker
-(`worker_loader` in its metadata: GitSpace's `CODEMODE_LOADER`) runs on
-workerd, as on Cloudflare, and inKibra's own code mode
-(`worker_loaders` in a wrangler file, `hostCalls: true`, written out while
-it waits) keeps the QuickJS helper. QuickJS stays for that: workerd has no
-way to write a waiting load out.
+**Decision: two loaders.** Scripts that wait on the caller's functions and
+are written out while they wait need an engine whose whole state is a
+value: djs. Whole Workers need a whole runtime, and the kernel between them
+and the node: Bun, sandboxed as the executors are. workerd did the second
+until runtimes built before this; a release carries the caller's side of
+the loader it was built with, so nodes still answer `nodeFetch('workerd',
+…)` with one (`loader/workerd/`), until every environment has a release
+that does not ask for it.
 
 Not carried across (refused, saying so): a bare function (pass an
 `RpcTarget` or a binding), and a function or `RpcTarget` the loaded code
-returns (Cell holds no stub of loaded code).
+returns (Cell holds no stub of loaded code). Nor is a WebSocket in a loaded
+Worker's answer: the Worker that loads it has to accept the socket.
 
 `drills/loader.ts` 9–10 (12 of 12 routes), the same probe (`fixtures/loader/probe.ts`) on
 real Cloudflare (`drills/loader-record.ts`, recorded in
@@ -1870,9 +1958,11 @@ out, a binding as `globalOutbound`, a wasm module; an `RpcTarget` argument
 and a `ctx.exports` binding with props called back; a binding's WebSocket
 live in loaded code (welcome, echo, close 4001 with its reason); a stream
 loaded code returns; a `TypeError` with its message; values with their
-types: all as Cloudflare answered. `cloudflare/workerd-loader.test.ts`
-runs the same kinds against a real workerd. GitSpace's own consumers pass
-unmodified (`drills/gitspace.ts`): its browser-runner (`@cloudflare/playwright`
+types: all as Cloudflare answered. `cloudflare/bun-loader.test.ts` runs
+the same kinds against real sandboxed processes, and tries what a load must
+not reach. GitSpace's own consumers pass unmodified (`drills/gitspace.ts`,
+41 of 41 checks on December 26, 2026 with GitSpace `779fcbbe`; no workerd
+process ran): its browser-runner (`@cloudflare/playwright`
 connected through `ctx.exports.BrowserSessionCdp`, persistent, its state
 kept across runs: check 3b) and its code mode (`runtime-codemode.ts`: a
 tool call, a model call and `images.read` through its `RpcTarget` and
@@ -2062,6 +2152,11 @@ A native cell asks the same way (`cell(build, { id, sqliteVec: true })`).
   checkout's build).
 - **Turning it off** while a type's cells hold vec0 tables leaves those
   tables unreadable (`no such module: vec0`) until it is on again.
+- **The vectors can come from the node.** `env.AI.run('@inkibra/encoders/…',
+  { text })` embeds on the node in Workers AI's shape, with no network
+  ([embeddings.md](embeddings.md) has a Worker that indexes and searches
+  this way, and `drills/embeddings.ts` runs it through a checkpoint, an
+  export and a fork).
 - **Cloudflare cannot run it.** A Durable Object on Cloudflare cannot load
   an extension, so code that uses vec0 is Cell-only, or needs a fallback
   there ([`web-compatibility.md`](web-compatibility.md)).

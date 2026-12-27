@@ -1,0 +1,10 @@
+{
+  "name": "inkibra-cell-embeddings-eval-reference",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs transformer embedding models (Cloudflare's bge family, from their ONNX weights) over the evaluation's texts, for docs/embeddings.md. Its own install, outside the repository's workspaces: bun install here, then bun embed.mjs.",
+  "dependencies": {
+    "@huggingface/transformers": "3.7.5"
+  }
+}

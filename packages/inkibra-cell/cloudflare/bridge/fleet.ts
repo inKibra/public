@@ -1,9 +1,10 @@
-// The fleet's side of the Cloudflare bridge (bridge/worker.ts): a Worker
-// on Cell takes inbound mail and queue batches as it does on Cloudflare,
-// in its `email()` and `queue()` handlers. The bridge posts them, signed,
-// to the Worker's app process; `bridgeRoutes` checks the signature, runs
-// the handler, and answers what it decided.
+// The fleet's side of the bridges (bridge/worker.ts, Cloudflare's, and
+// bridge/ses.ts, AWS SES's): a Worker on Cell takes inbound mail and queue
+// batches as it does on Cloudflare, in its `email()` and `queue()` handlers.
+// The bridge posts them, signed, to the Worker's app process; `bridgeRoutes`
+// checks the signature, runs the handler, and answers what it decided.
 
+import { boundedBytes, MAX_BATCH_BYTES, MAX_MESSAGE_BYTES } from './body';
 import type { EmailAnswer, QueueAnswer } from './worker';
 import { EMAIL_PATH, QUEUE_PATH, SIGNATURE_HEADER, verify } from './signature';
 
@@ -59,6 +60,45 @@ function headersOf(raw: Uint8Array): Headers {
   return headers;
 }
 
+/** Build a Cloudflare-compatible InboundEmail from raw RFC-5322 bytes and run a Worker's `email()` handler. */
+export async function deliverInboundEmail<Env, Context>(
+  email: NonNullable<BridgeHandlers<Env, Context>['email']>,
+  input: {
+    from: string;
+    to: string;
+    raw: Uint8Array<ArrayBuffer>;
+    /** Whether what delivers the message carries out `forward()`: the handler is told when it does not. */
+    forwards: boolean;
+  },
+  env: Env,
+  ctx: Context,
+): Promise<EmailAnswer> {
+  const answer: EmailAnswer = { reject: null, forward: [] };
+  const message: InboundEmail = {
+    from: input.from,
+    to: input.to,
+    headers: headersOf(input.raw),
+    raw: new Response(input.raw).body as ReadableStream<Uint8Array>,
+    rawSize: input.raw.byteLength,
+    setReject: (reason) => void (answer.reject = reason),
+    forward: async (rcptTo) => {
+      if (!input.forwards)
+        throw new Error(
+          'forward() is not available for this message: send it with the send_email binding',
+        );
+      answer.forward.push(rcptTo);
+    },
+    reply: () =>
+      Promise.reject(
+        new Error(
+          'reply() is not available through the bridge: send a message with the send_email binding',
+        ),
+      ),
+  };
+  await email(message as never, env, ctx);
+  return answer;
+}
+
 type Wire = {
   queue: string;
   messages: {
@@ -102,16 +142,22 @@ export function bridgeRoutes<
         },
         { status: 503 },
       );
-    const body = new Uint8Array(await request.arrayBuffer());
-    if (
-      !(await verify(
-        secret,
-        request.headers.get(SIGNATURE_HEADER),
-        'POST',
-        url.pathname + url.search,
-        body,
-      ))
-    )
+    const signature = request.headers.get(SIGNATURE_HEADER);
+    const target = url.pathname + url.search;
+    // (A request without a signature is not read at all.)
+    const body =
+      signature === null
+        ? new Uint8Array()
+        : await boundedBytes(
+            request,
+            url.pathname === QUEUE_PATH ? MAX_BATCH_BYTES : MAX_MESSAGE_BYTES,
+          );
+    if (body === null)
+      return Response.json(
+        { error: 'larger than anything a bridge carries' },
+        { status: 413 },
+      );
+    if (!(await verify(secret, signature, 'POST', target, body)))
       return Response.json(
         { error: "the request is not signed by this fleet's bridge" },
         { status: 401 },
@@ -124,23 +170,17 @@ export function bridgeRoutes<
           { error: 'this Worker has no email() handler' },
           { status: 501 },
         );
-      const answer: EmailAnswer = { reject: null, forward: [] };
-      const message: InboundEmail = {
-        from: url.searchParams.get('from') ?? '',
-        to: url.searchParams.get('to') ?? '',
-        headers: headersOf(body),
-        raw: new Response(body).body as ReadableStream<Uint8Array>,
-        rawSize: body.byteLength,
-        setReject: (reason) => void (answer.reject = reason),
-        forward: async (rcptTo) => void answer.forward.push(rcptTo),
-        reply: () =>
-          Promise.reject(
-            new Error(
-              'reply() is not available through the bridge: send a message with the send_email binding',
-            ),
-          ),
-      };
-      await email(message as never, env, ctx);
+      const answer = await deliverInboundEmail(
+        email,
+        {
+          from: url.searchParams.get('from') ?? '',
+          to: url.searchParams.get('to') ?? '',
+          raw: body,
+          forwards: true,
+        },
+        env,
+        ctx,
+      );
       return Response.json(answer);
     }
 

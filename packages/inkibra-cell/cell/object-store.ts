@@ -60,6 +60,22 @@ export type ObjectStoreClient = {
     limit?: number;
     cursor?: string;
   }): Promise<{ objects: ObjectInfo[]; truncated: boolean; cursor?: string }>;
+  createMultipartUpload(
+    key: string,
+    options?: { contentType?: string; metadata?: Record<string, string> },
+  ): Promise<{ uploadId: string }>;
+  uploadPart(
+    key: string,
+    uploadId: string,
+    partNumber: number,
+    body: Uint8Array<ArrayBuffer>,
+  ): Promise<{ partNumber: number; etag: string }>;
+  completeMultipartUpload(
+    key: string,
+    uploadId: string,
+    parts: ReadonlyArray<{ partNumber: number; etag: string }>,
+  ): Promise<ObjectInfo>;
+  abortMultipartUpload(key: string, uploadId: string): Promise<void>;
 };
 
 const hex = (bytes: ArrayBuffer | Uint8Array) =>
@@ -74,13 +90,13 @@ const hmac = (key: string | Uint8Array, data: string) =>
   );
 
 /** RFC 3986 encoding, as SigV4 canonicalizes paths and queries. */
-const encode = (value: string, slash = true) =>
-  encodeURIComponent(value)
-    .replace(
-      /[!'()*]/g,
-      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-    )
-    .replace(slash ? /%2F/g : /$^/, '/');
+const encode = (value: string, slash = true) => {
+  const encoded = encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return slash ? encoded.replace(/%2F/g, '/') : encoded;
+};
 
 async function s3(
   config: ResolvedObjectStore,
@@ -111,6 +127,13 @@ async function s3(
     // can name.
     ...(method === 'GET' || method === 'HEAD'
       ? { 'accept-encoding': 'identity' }
+      : {}),
+    ...(method === 'PUT' || method === 'POST'
+      ? {
+          'content-length': String(
+            (options.body ?? new Uint8Array()).byteLength,
+          ),
+        }
       : {}),
     ...options.headers,
     host: url.host,
@@ -391,6 +414,89 @@ function clientOver(send: Send): ObjectStoreClient {
         truncated,
         ...(cursor === undefined ? {} : { cursor }),
       };
+    },
+    async createMultipartUpload(key, options) {
+      const headers: Record<string, string> = {};
+      if (options?.contentType !== undefined)
+        headers['content-type'] = options.contentType;
+      for (const [name, value] of Object.entries(options?.metadata ?? {}))
+        headers[`x-amz-meta-${name}`] = value;
+      const response = await send('POST', key, {
+        query: { uploads: '' },
+        headers,
+        body: new Uint8Array(),
+      });
+      if (!response.ok) return failed('createMultipartUpload', response);
+      const xml = await response.text();
+      const uploadId = /<UploadId>([^<]+)<\/UploadId>/.exec(xml)?.[1];
+      if (!uploadId) {
+        throw new Error(
+          `object store createMultipartUpload: missing UploadId in response: ${xml.slice(0, 300)}`,
+        );
+      }
+      return { uploadId };
+    },
+    async uploadPart(key, uploadId, partNumber, body) {
+      const response = await send('PUT', key, {
+        query: { partNumber: String(partNumber), uploadId },
+        body,
+      });
+      if (!response.ok) return failed('uploadPart', response);
+      await response.arrayBuffer();
+      const etag = etagOf(response.headers.get('etag'));
+      if (!etag) {
+        throw new Error(
+          `object store uploadPart: missing ETag for ${key} part ${partNumber}`,
+        );
+      }
+      return { partNumber, etag };
+    },
+    async completeMultipartUpload(key, uploadId, parts) {
+      const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
+      const escapeXml = (value: string) =>
+        value
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;');
+      const bodyXml =
+        '<CompleteMultipartUpload>' +
+        sorted
+          .map((part) => {
+            const cleanEtag = part.etag.replace(/^W\//, '').replaceAll('"', '');
+            return `<Part><PartNumber>${part.partNumber}</PartNumber><ETag>&quot;${escapeXml(cleanEtag)}&quot;</ETag></Part>`;
+          })
+          .join('') +
+        '</CompleteMultipartUpload>';
+      const response = await send('POST', key, {
+        query: { uploadId },
+        headers: { 'content-type': 'application/xml' },
+        body: new TextEncoder().encode(bodyXml),
+      });
+      if (!response.ok) return failed('completeMultipartUpload', response);
+      const xml = await response.text();
+      if (/<Error>[\s\S]*?<\/Error>/.test(xml)) {
+        throw new Error(
+          `object store completeMultipartUpload: ${xml.slice(0, 300)}`,
+        );
+      }
+      // The object is there from here on: a failure to read it back says so,
+      // or the caller would complete an upload that is no longer open.
+      let why = 'it was deleted since';
+      try {
+        const head = await client.head(key);
+        if (head !== null) return head;
+      } catch (error) {
+        why = `it could not be read back: ${String(error)}`;
+      }
+      throw new Error(
+        `object store completeMultipartUpload: ${key} is complete, but ${why}`,
+      );
+    },
+    async abortMultipartUpload(key, uploadId) {
+      const response = await send('DELETE', key, { query: { uploadId } });
+      if (!response.ok && response.status !== 404)
+        await failed('abortMultipartUpload', response);
     },
   };
   return client;

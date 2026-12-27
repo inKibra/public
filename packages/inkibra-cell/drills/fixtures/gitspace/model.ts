@@ -11,7 +11,7 @@ export type ModelCall = {
   tools: string[];
   /** The tool results the request carried, by tool call id. */
   results: Record<string, string>;
-  /** The last user message. */
+  /** What the user's side said last: GitSpace may follow a prompt with messages of its own. */
   prompt: string;
 };
 
@@ -67,10 +67,17 @@ export function serveModel(options: {
       for (const message of body.messages.slice(lastUser + 1))
         if (message.role === 'tool' && message.tool_call_id !== undefined)
           results[message.tool_call_id] = text(message.content);
+      // Every user message since the model last spoke.
+      const spoke = body.messages
+        .slice(0, lastUser)
+        .findLastIndex((message) => message.role === 'assistant');
+      const said = body.messages
+        .slice(spoke + 1, lastUser + 1)
+        .filter((message) => message.role === 'user');
       const call: ModelCall = {
         tools: (body.tools ?? []).map((tool) => tool.function.name),
         results,
-        prompt: text(body.messages[lastUser]?.content),
+        prompt: said.map((message) => text(message.content)).join('\n'),
       };
       calls.push(call);
       const offered = options.script.filter((step) =>
@@ -105,11 +112,11 @@ export function serveModel(options: {
         );
         chunk({}, 'tool_calls');
       } else {
-        const said =
+        const answer =
           Object.keys(results).length > 0
             ? `The tools answered (${Object.keys(results).join(', ')}).`
             : 'Hello from the drill model.';
-        chunk({ role: 'assistant', content: said });
+        chunk({ role: 'assistant', content: answer });
         chunk({}, 'stop');
       }
       chunks.push({

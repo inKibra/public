@@ -166,7 +166,10 @@ async function retrying<T>(work: () => Promise<T>): Promise<T> {
 /** An S3-compatible bucket (R2, MinIO): conditional writes are `If-None-Match: *` and `If-Match` (spike 12). */
 export function bucketStore(settings: ResolvedObjectStore): Store {
   const raw = objectStoreClient(settings);
-  const client: typeof raw = {
+  const client: Pick<
+    typeof raw,
+    'head' | 'get' | 'put' | 'putIf' | 'delete' | 'list'
+  > = {
     head: (key) => retrying(() => raw.head(key)),
     get: (key, options) => retrying(() => raw.get(key, options)),
     put: (key, body, options) => retrying(() => raw.put(key, body, options)),

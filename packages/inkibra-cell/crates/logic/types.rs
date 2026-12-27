@@ -321,6 +321,10 @@ pub enum HaltReason {
     /// that carries a stale folded log stamp; the readback cannot tell them
     /// apart, so the reason names the observation, not an author.
     NodeLeaseMismatch,
+    /// Consecutive durability proofs failed across the node without any proof
+    /// landing, so continuing to renew the node lease would keep cells pinned
+    /// on a degraded node instead of letting healthy peers adopt them.
+    DurabilityStalled,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -899,7 +903,9 @@ pub enum Event {
     /// releases, whatever `ownership_on_evict` is set to. Complete handoffs
     /// run at most `max_releases` at a time, and a cell that is active when
     /// the drain begins is picked up once its activity finishes.
-    ReleaseAll,
+    ReleaseAll {
+        now_mono_ms: u64,
+    },
     /// Give up to `cells` idle cells to the fleet through the shutdown
     /// handoff pipeline without draining. The core picks dormant cells
     /// first, then hibernatable residents, and skips any cell with work.

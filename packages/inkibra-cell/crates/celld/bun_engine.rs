@@ -492,6 +492,8 @@ pub struct BunEngine {
     /// The loader helpers (`loader/`), by the environment they serve (its
     /// key prefix): each with its socket.
     loaders: tokio::sync::Mutex<HashMap<String, (std::process::Child, PathBuf)>>,
+    /// The Worker Loader's processes, by the environment they serve.
+    loaded_workers: Mutex<HashMap<String, Arc<inkibra_cell_executor::loader::Loader>>>,
     /// What each environment's processes printed (docs/environments.md,
     /// "Logs"), by the environment's key prefix.
     logs: Mutex<HashMap<String, EnvLogs>>,
@@ -617,8 +619,10 @@ impl HostBase {
             bundle_dir,
             guard_in_sandbox: self.guard_in_sandbox.clone(),
             launcher_in_sandbox: self.launcher_in_sandbox.clone(),
-            // Every release host appends to the node's one release log.
-            release_log: Some(self.run.join("releases.jsonl")),
+            // Opt-in audit log for verification harnesses (`celld-node`); off in production
+            // so long-running nodes do not accumulate multi-gigabyte unrotated JSONL files.
+            release_log: (std::env::var("INKIBRA_CELL_RELEASE_LOG").as_deref() == Ok("1"))
+                .then(|| self.run.join("releases.jsonl")),
             run,
             // Bounds an executor's wait for celld's verdict; celld's own
             // durability timeout decides first.
@@ -1294,6 +1298,7 @@ impl BunEngine {
             images: tokio::sync::Mutex::new(None),
             capabilities: tokio::sync::Mutex::new(CapabilitiesHelper::default()),
             loaders: tokio::sync::Mutex::new(HashMap::new()),
+            loaded_workers: Mutex::new(HashMap::new()),
             held: Mutex::new(HashMap::new()),
             logs: Mutex::new(HashMap::new()),
             position_bases: Mutex::new(HashMap::new()),
@@ -6389,9 +6394,24 @@ impl inkibra_cell_executor::host::NodeServices for EngineNode {
                         )
                     });
             }
+            if service == "loaded-workers" {
+                // The Worker Loader's processes: one attempt, as above.
+                return engine
+                    .loaded_workers(&self.prefix)
+                    .request(method, path, &headers, body)
+                    .await
+                    .map_err(|error| {
+                        err(
+                            ErrorCode::Unavailable,
+                            format!("the node's Worker Loader: {error:#}"),
+                        )
+                    });
+            }
             if service == "workerd" {
-                // The Worker Loader's workerd (loader/workerd): one attempt,
-                // as for the helper above.
+                // The Worker Loader as releases built before the one above
+                // ask for it: each carries the caller's side of its own. It
+                // goes, with `loader/workerd` and the runtime's workerd, once
+                // every environment has a release that does not.
                 let socket = engine.workerd_helper(&self.prefix).await.map_err(|error| {
                     err(
                         ErrorCode::Unavailable,
@@ -7151,6 +7171,15 @@ impl BunEngine {
         let mut child = std::process::Command::new(&self.base.bun)
             .arg(self.base.app_dir.join("cloudflare/capabilities/helper.ts"))
             .env("CELL_CAPABILITIES_SOCKET", &socket)
+            // The node's embeddings helper (embed/), which the AI catalog's
+            // `encoders` provider starts with its first embedding.
+            .env(
+                "CELL_EMBED_BIN",
+                std::env::current_exe()?
+                    .parent()
+                    .context("exe dir")?
+                    .join("cell-embedd"),
+            )
             .stdin(std::process::Stdio::piped())
             .stdout(log.try_clone()?)
             .stderr(log)
@@ -7209,6 +7238,35 @@ impl BunEngine {
     }
 }
 
+/// A loader's directory name: short, since a socket's path has 108 bytes.
+fn loader_name(key: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(key.as_bytes())[..6]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The log of a loader helper, kept over its restarts (why the last one
+/// ended is in it): appended to, and set aside as `.log.prev` past 10 MiB.
+fn loader_log(loaders: &Path, name: &str) -> std::io::Result<std::fs::File> {
+    const MAX_BYTES: u64 = 10 * 1024 * 1024;
+    let path = loaders.join(format!("{name}.log"));
+    if std::fs::metadata(&path).is_ok_and(|log| log.len() > MAX_BYTES) {
+        let _ = std::fs::rename(&path, loaders.join(format!("{name}.log.prev")));
+    }
+    let mut log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)?;
+    let at = crate::asyncrt::wall_ms() / 1000;
+    std::io::Write::write_all(
+        &mut log,
+        format!("\n--- loader spawn ({at}) ---\n").as_bytes(),
+    )?;
+    Ok(log)
+}
+
 impl BunEngine {
     /// The socket of an environment's loader helper (`loader/`), started if
     /// it is not running. The helper runs what Workers load at runtime, so
@@ -7234,19 +7292,12 @@ impl BunEngine {
             "{} is missing (cargo build -p inkibra-cell-loader)",
             binary.display()
         );
-        // A short name: a socket's path has 108 bytes.
-        let name = {
-            use sha2::Digest;
-            let digest = sha2::Sha256::digest(prefix.as_bytes());
-            digest[..6]
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        };
-        let dir = self.base.run.join("loaders").join(&name);
+        let name = loader_name(prefix);
+        let loaders = self.base.run.join("loaders");
+        let dir = loaders.join(&name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
-        let log = std::fs::File::create(self.base.run.join("loaders").join(format!("{name}.log")))?;
+        let log = loader_log(&loaders, &name)?;
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let child = std::process::Command::new("bwrap")
             .args([
@@ -7305,6 +7356,31 @@ impl BunEngine {
         )
     }
 
+    /// An environment's Worker Loader: its sandbox starts with its first load.
+    fn loaded_workers(&self, prefix: &str) -> Arc<inkibra_cell_executor::loader::Loader> {
+        use inkibra_cell_executor::loader::{Config, Loader};
+        self.loaded_workers
+            .lock()
+            .unwrap()
+            .entry(prefix.to_string())
+            .or_insert_with(|| {
+                Loader::new(Config {
+                    run: self
+                        .base
+                        .run
+                        .join("loaders")
+                        .join(loader_name(&format!("{prefix}\u{0}workers"))),
+                    bun: self.base.bun.clone(),
+                    app_dir: self.base.app_dir.clone(),
+                    launcher: self.base.exe.clone(),
+                    // Cloudflare's own limits for a Worker.
+                    cpu: Duration::from_secs(30),
+                    memory: 128 << 20,
+                })
+            })
+            .clone()
+    }
+
     /// The socket of an environment's workerd (the Worker Loader's engine,
     /// `loader/workerd/`), started if it is not running. It runs in the
     /// helper's sandbox: no network, a read-only `/usr` (and the system's
@@ -7316,8 +7392,23 @@ impl BunEngine {
         let key = format!("{prefix}\u{0}workerd");
         let mut helpers = self.loaders.lock().await;
         if let Some((child, socket)) = helpers.get_mut(&key) {
-            if child.try_wait()?.is_none() && socket.exists() {
-                return Ok(socket.clone());
+            match child.try_wait()? {
+                None if socket.exists() => return Ok(socket.clone()),
+                Some(status) => {
+                    tracing::warn!(
+                        event = "workerd_exited",
+                        prefix = %prefix,
+                        status = %status,
+                        "the Worker Loader's workerd exited; restarting",
+                    );
+                }
+                None => {
+                    tracing::warn!(
+                        event = "workerd_socket_missing",
+                        prefix = %prefix,
+                        "the Worker Loader's workerd socket disappeared; restarting",
+                    );
+                }
             }
         }
         if let Some((mut gone, _)) = helpers.remove(&key) {
@@ -7337,20 +7428,14 @@ impl BunEngine {
             "{} is missing (the runtime ships workerd beside celld; CELLD_WORKERD names another)",
             binary.display()
         );
-        let name = {
-            use sha2::Digest;
-            let digest = sha2::Sha256::digest(key.as_bytes());
-            digest[..6]
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        };
-        let dir = self.base.run.join("loaders").join(&name);
+        let name = loader_name(&key);
+        let loaders = self.base.run.join("loaders");
+        let dir = loaders.join(&name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         std::fs::write(dir.join("config.capnp"), CONFIG)?;
         std::fs::write(dir.join("bridge.js"), BRIDGE)?;
-        let log = std::fs::File::create(self.base.run.join("loaders").join(format!("{name}.log")))?;
+        let log = loader_log(&loaders, &name)?;
         let path = |p: &Path| p.to_string_lossy().into_owned();
         let child = std::process::Command::new("bwrap")
             .args([
@@ -7430,9 +7515,12 @@ impl BunEngine {
         )
     }
 
-    /// Ends an environment's loader helpers (QuickJS and workerd), and with
-    /// them what they had loaded.
+    /// Ends an environment's loader helpers and its loaded Workers.
     async fn stop_loader(&self, prefix: &str) {
+        let workers = self.loaded_workers.lock().unwrap().remove(prefix);
+        if let Some(workers) = workers {
+            workers.stop().await;
+        }
         let mut helpers = self.loaders.lock().await;
         for key in [prefix.to_string(), format!("{prefix}\u{0}workerd")] {
             if let Some((mut child, socket)) = helpers.remove(&key) {

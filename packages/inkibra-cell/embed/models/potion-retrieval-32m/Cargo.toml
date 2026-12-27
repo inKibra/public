@@ -1,0 +1,18 @@
+# One compiled-in embedding model: potion-retrieval-32M (English, tuned for retrieval) at its native 512 dimensions, int8.
+# The model and its revision are pinned in build.rs; a change to either, to
+# the width or to the quantization changes every vector, so it is a new
+# model id, never an edit to this one.
+[package]
+name = "cell-embed-potion-retrieval-32m"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-MIT"
+publish = false
+build = "build.rs"
+
+[dependencies]
+ese.workspace = true
+
+[build-dependencies]
+ese-build.workspace = true

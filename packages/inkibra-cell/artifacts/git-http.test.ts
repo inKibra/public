@@ -5,6 +5,7 @@ import { expect, test } from 'bun:test';
 import { serveGit } from './git-http';
 import {
   MAX_PUSH_BYTES,
+  maxPushBytes,
   PUSH_BYTES_HEADER,
   pushCommands,
   pushHead,
@@ -176,4 +177,73 @@ test('a push over the limit in many small parts is read in one pass', async () =
   expect(pushCommands(seen[0]?.body as Uint8Array).refs).toEqual([
     'refs/heads/main',
   ]);
+});
+
+test('a shallow push over the limit keeps its boundaries and its commands', async () => {
+  const { seen, repo } = repository();
+  // A shallow clone's push: its boundaries come first, then the commands.
+  const shallow = encoder.encode(pkt(`shallow ${'2'.repeat(40)}\n`));
+  const head = new Uint8Array(shallow.length + COMMANDS.length);
+  head.set(shallow);
+  head.set(COMMANDS, shallow.length);
+  const part = new Uint8Array(1024 * 1024).fill(7);
+  let left = MAX_PUSH_BYTES + 1024 * 1024;
+  await serveGit(
+    new Request('https://host/git/ns/Repo.git/git-receive-pack', {
+      method: 'POST',
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(head);
+        },
+        pull(controller) {
+          if (left <= 0) return controller.close();
+          left -= part.length;
+          controller.enqueue(part);
+        },
+      }),
+      duplex: 'half',
+    } as RequestInit),
+    route,
+    repo,
+  );
+  const body = seen[0]?.body as Uint8Array;
+  expect(body).toEqual(head);
+  expect(pushCommands(body).refs).toEqual([
+    'refs/heads/main',
+    'refs/heads/next',
+  ]);
+});
+
+test('a namespace that raises the limit gets a larger push whole, and a refusal at its own limit', async () => {
+  const raised = MAX_PUSH_BYTES * 2;
+  const within = repository();
+  await serveGit(push(MAX_PUSH_BYTES + 5 * 1024 * 1024), route, within.repo, {
+    maxPushBytes: raised,
+  });
+  expect(within.seen[0]?.body.length).toBe(MAX_PUSH_BYTES + 5 * 1024 * 1024);
+  expect(within.seen[0]?.request.headers.get(PUSH_BYTES_HEADER)).toBeNull();
+  const over = repository();
+  const bytes = raised + 1024 * 1024;
+  await serveGit(push(bytes), route, over.repo, { maxPushBytes: raised });
+  expect(over.seen[0]?.body).toEqual(COMMANDS);
+  expect(over.seen[0]?.request.headers.get(PUSH_BYTES_HEADER)).toBe(
+    String(bytes),
+  );
+  const refusal = new TextDecoder().decode(
+    tooLargePush(COMMANDS, bytes, raised),
+  );
+  expect(refusal).toContain(
+    'the per-push limit is 134,217,728 bytes (128.0 MiB)',
+  );
+});
+
+test('INKIBRA_ARTIFACTS_MAX_PUSH_BYTES raises the default; nonsense keeps 64 MiB', () => {
+  expect(maxPushBytes({})).toBe(MAX_PUSH_BYTES);
+  expect(maxPushBytes({ INKIBRA_ARTIFACTS_MAX_PUSH_BYTES: '268435456' })).toBe(
+    268435456,
+  );
+  for (const value of ['', ' ', '0', '-5', '1.5', 'lots'])
+    expect(maxPushBytes({ INKIBRA_ARTIFACTS_MAX_PUSH_BYTES: value })).toBe(
+      MAX_PUSH_BYTES,
+    );
 });

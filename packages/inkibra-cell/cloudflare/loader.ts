@@ -88,6 +88,14 @@ const snapshotting = (loaded: LoadedCode): loaded is Snapshotting =>
 const forgotten = new FinalizationRegistry<Promise<LoadedCode>>(
   (loaded) => void loaded.then((code) => code.dispose()).catch(() => {}),
 );
+/** The stubs with a call running: held here, since the call itself does not keep one from being collected. */
+const calling = new Map<object, number>();
+const hold = (stub: object) => calling.set(stub, (calling.get(stub) ?? 0) + 1);
+const release = (stub: object) => {
+  const left = (calling.get(stub) ?? 1) - 1;
+  if (left === 0) calling.delete(stub);
+  else calling.set(stub, left);
+};
 
 export function workerLoaderBinding(
   loader: CellLoader | NodeLoader,
@@ -119,13 +127,16 @@ export function workerLoaderBinding(
             get: (_target, method) => {
               if (typeof method !== 'string' || method === 'then')
                 return undefined;
-              // (The stub is held by the call, so the loaded Worker outlives it.)
-              return async (...args: unknown[]) =>
-                (await made.loaded()).call('call', [
-                  name ?? null,
-                  method,
-                  args,
-                ]);
+              return async (...args: unknown[]) => {
+                hold(made);
+                try {
+                  return await (
+                    await made.loaded()
+                  ).call('call', [name ?? null, method, args]);
+                } finally {
+                  release(made);
+                }
+              };
             },
           },
         ),

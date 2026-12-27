@@ -26,8 +26,9 @@ import { packKey, type PackStore } from './packs';
 import {
   MAX_FOLDER_ENTRIES,
   MAX_OBJECT_BYTES,
-  MAX_PUSH_BYTES,
+  maxPushBytes,
   PUSH_BYTES_HEADER,
+  incompleteShallow,
   objectTooLarge,
   repositoryTooLarge,
   tooLargePush,
@@ -107,7 +108,12 @@ export type RepoHost = {
    * set, smaller for a test), and the operator's bound on a repository's
    * size (none unless set).
    */
-  limits?: { folderEntries?: number; repositoryBytes?: number };
+  limits?: {
+    folderEntries?: number;
+    repositoryBytes?: number;
+    /** The per-push limit (`ArtifactsSettings.maxPushBytes`); unset, `maxPushBytes()`. */
+    pushBytes?: number;
+  };
   /** Live packs past this many start a compaction (default 16). */
   compactAfter?: number;
   /** The cell's alarm: `alarm()` runs at `at` (a registration retried). */
@@ -188,6 +194,8 @@ type Proposal = {
   /** Entries of the push's largest folder, when it has 1,000 or more (the agent counts those only). */
   largestFolder?: number;
   shallow?: string[];
+  /** Shallow boundaries sent without their whole tree (the agent checks): the push is refused. */
+  incompleteShallow?: string[];
   atomic?: boolean;
   branch?: string;
 };
@@ -242,8 +250,8 @@ const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
 export class RepoCell {
   readonly #host: RepoHost;
   readonly #sql: SqlStorage;
-  /** An import or a fork this process is running. */
-  #running: 'creating' | 'importing' | 'forking' | null = null;
+  /** An exclusive create or import this process is running. */
+  #running: 'creating' | 'importing' | null = null;
   /** Registrations retried in a row (the alarm's backoff). */
   #registerAttempts = 0;
 
@@ -853,37 +861,29 @@ export class RepoCell {
       const repo = this.#require(name, expectedId);
       validateRepoName(target);
       const resolved = repoOptions(options);
-      if (this.#running === 'forking')
-        throw new ArtifactsError(
-          'FORK_IN_PROGRESS',
-          `A fork of ${name} is already running.`,
-        );
-      this.#running = 'forking';
-      try {
-        const head = `refs/heads/${repo.default_branch}`;
-        const refs = this.#refs();
-        const taken = resolved.defaultBranchOnly
-          ? Object.fromEntries(
-              Object.entries(refs).filter(([ref]) => ref === head),
-            )
-          : refs;
-        const answer = await this.#host.peers
-          .repo(repo.namespace, target)
-          .adoptFork({
-            namespace: repo.namespace,
-            name: target,
-            options: { ...resolved, defaultBranch: repo.default_branch },
-            source: `artifacts:${repo.namespace}/${repo.name}`,
-            refs: taken,
-            shallow: this.#shallow(),
-            packs: this.#livePacks(),
-          });
-        if ('ok' in answer) return answer.value;
-        const failure = answer.$artifactsError;
-        throw new ArtifactsError(failure.code, failure.message);
-      } finally {
-        this.#running = null;
-      }
+      // (Read here and handed over: any number of forks may run at once, and
+      // a pack they name stays named by this repository, deleted or not.)
+      const head = `refs/heads/${repo.default_branch}`;
+      const refs = this.#refs();
+      const taken = resolved.defaultBranchOnly
+        ? Object.fromEntries(
+            Object.entries(refs).filter(([ref]) => ref === head),
+          )
+        : refs;
+      const answer = await this.#host.peers
+        .repo(repo.namespace, target)
+        .adoptFork({
+          namespace: repo.namespace,
+          name: target,
+          options: { ...resolved, defaultBranch: repo.default_branch },
+          source: `artifacts:${repo.namespace}/${repo.name}`,
+          refs: taken,
+          shallow: this.#shallow(),
+          packs: this.#livePacks(),
+        });
+      if ('ok' in answer) return answer.value;
+      const failure = answer.$artifactsError;
+      throw new ArtifactsError(failure.code, failure.message);
     });
   }
 
@@ -1202,19 +1202,26 @@ export class RepoCell {
   }
 
   /** A request to the agent at this repository's state: synced first when the agent holds another. */
-  async #agentCall(path: string, init: RequestInit): Promise<Response> {
-    const body = init.body;
+  async #agentCall(
+    path: string,
+    init: RequestInit,
+    stage?: { headers: Headers; body: Uint8Array<ArrayBuffer> },
+  ): Promise<Response> {
     for (let attempt = 0; ; attempt++) {
       const repo = this.#repo();
       if (repo === null)
         throw new ArtifactsError('NOT_FOUND', 'Repository not found.');
       if (this.#syncedGeneration !== repo.generation) await this.#sync();
-      const headers = new Headers(init.headers);
+      const prepared =
+        stage === undefined
+          ? { headers: new Headers(init.headers), body: init.body }
+          : await this.#staged(stage.headers, stage.body);
+      const headers = new Headers(prepared.headers);
       headers.set('x-artifacts-generation', String(repo.generation));
       const response = await this.#host.agent.fetch(path, {
         ...init,
         headers,
-        body,
+        body: prepared.body,
       });
       if (response.status !== 409 || attempt > 1) return response;
       await response.arrayBuffer();
@@ -1526,10 +1533,11 @@ export class RepoCell {
     }
     const body = new Uint8Array(await request.arrayBuffer());
     if (path === '/git-upload-pack') {
-      const answer = await this.#agentCall('/upload-pack', {
-        method: 'POST',
-        ...(await this.#staged(forwarded, body)),
-      });
+      const answer = await this.#agentCall(
+        '/upload-pack',
+        { method: 'POST' },
+        { headers: forwarded, body },
+      );
       return new Response(answer.body, {
         status: answer.status,
         headers: answer.headers,
@@ -1543,8 +1551,9 @@ export class RepoCell {
       Number.isSafeInteger(declared) && declared > body.length
         ? declared
         : body.length;
-    if (sent > MAX_PUSH_BYTES)
-      return new Response(tooLargePush(body, sent), {
+    const limit = this.#host.limits?.pushBytes ?? maxPushBytes();
+    if (sent > limit)
+      return new Response(tooLargePush(body, sent, limit), {
         headers: {
           'content-type': 'application/x-git-receive-pack-result',
           'cache-control': 'no-cache',
@@ -1559,10 +1568,11 @@ export class RepoCell {
     headers: Headers,
   ): Promise<Response> {
     const txn = crypto.randomUUID();
-    const answer = await this.#agentCall(`/receive-pack?txn=${txn}`, {
-      method: 'POST',
-      ...(await this.#staged(headers, body)),
-    });
+    const answer = await this.#agentCall(
+      `/receive-pack?txn=${txn}`,
+      { method: 'POST' },
+      { headers, body },
+    );
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     // The client may go away mid-push: what it no longer reads is dropped,
     // and the transaction (its commit, the verdict the container waits for)
@@ -1619,19 +1629,21 @@ export class RepoCell {
         // The operator's bound, when set (none by default: row 10).
         const repositoryBytes = this.#host.limits?.repositoryBytes;
         const refused =
-          (proposal.largestObject ?? 0) > MAX_OBJECT_BYTES
-            ? objectTooLarge(proposal.largestObject ?? 0)
-            : (proposal.largestFolder ?? 0) >
-                (this.#host.limits?.folderEntries ?? MAX_FOLDER_ENTRIES)
-              ? tooManyEntries(
-                  proposal.largestFolder ?? 0,
-                  this.#host.limits?.folderEntries,
-                )
-              : repositoryBytes !== undefined &&
-                  incoming > 0 &&
-                  stored + incoming > repositoryBytes
-                ? repositoryTooLarge(stored + incoming, repositoryBytes)
-                : null;
+          (proposal.incompleteShallow?.length ?? 0) > 0
+            ? incompleteShallow(proposal.incompleteShallow ?? [])
+            : (proposal.largestObject ?? 0) > MAX_OBJECT_BYTES
+              ? objectTooLarge(proposal.largestObject ?? 0)
+              : (proposal.largestFolder ?? 0) >
+                  (this.#host.limits?.folderEntries ?? MAX_FOLDER_ENTRIES)
+                ? tooManyEntries(
+                    proposal.largestFolder ?? 0,
+                    this.#host.limits?.folderEntries,
+                  )
+                : repositoryBytes !== undefined &&
+                    incoming > 0 &&
+                    stored + incoming > repositoryBytes
+                  ? repositoryTooLarge(stored + incoming, repositoryBytes)
+                  : null;
         if (refused !== null) {
           return {
             ...Object.fromEntries(
@@ -1669,6 +1681,13 @@ export class RepoCell {
               pack,
               keys[pack.name] as string,
               (this.#repo() as RepoRow).id,
+            );
+          // The history the push cut off below its commits (a shallow clone's,
+          // or a tip sent alone): reads and clones stop there.
+          for (const oid of proposal.shallow ?? [])
+            this.#sql.exec(
+              'INSERT OR IGNORE INTO shallow (oid) VALUES (?)',
+              oid,
             );
           const at = now();
           this.#sql.exec(

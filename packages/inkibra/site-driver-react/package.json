@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/site-driver-react",
-  "version": "0.2.20",
+  "version": "0.3.0",
   "engines": {
     "bun": "v1.4.4"
   },

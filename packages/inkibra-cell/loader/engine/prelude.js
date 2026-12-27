@@ -47,8 +47,8 @@ globalThis.crypto ??= {
   },
 };
 
-const started = __now();
-globalThis.performance ??= { now: () => __now() - started, timeOrigin: Date.now() };
+// (The engine's own cannot be given other functions, as code mode does. `__now` counts from the load's start.)
+globalThis.performance = { now: () => __now(), get timeOrigin() { return Date.now() - __now(); } };
 
 globalThis.TextEncoder ??= class TextEncoder {
   get encoding() {
@@ -113,7 +113,7 @@ globalThis.structuredClone ??= (value) => codec.decode(JSON.parse(JSON.stringify
 const answered = (text) => {
   const answer = JSON.parse(text);
   if ('error' in answer) throw codec.decode(answer.error);
-  return codec.decode(answer.ok);
+  return codec.decode(answer.ok, capability);
 };
 /** A capability of the caller's: a function whose calls the caller carries out. */
 const capability = (id) => {

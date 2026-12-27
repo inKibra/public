@@ -155,7 +155,7 @@ while :; do
   if [ -n "${KEEP_LOGS:-}" ]; then
     mkdir -p "$KEEP_LOGS"
     key=roll-logs/celld-$old-$(date -u +%Y%m%dT%H%M%SZ).log.gz
-    if ssm "$old" "systemctl stop celld; grep -v log_ship_loop /var/lib/cell/celld.log | gzip -c | aws s3 cp - s3://$BUCKET/$key" >/dev/null &&
+    if ssm "$old" "systemctl stop celld; { for f in \$(ls -1 /var/lib/cell/celld.log.*.gz 2>/dev/null | sort -t. -k3,3nr); do zcat \$f; done; [ -f /var/lib/cell/celld.log.1 ] && cat /var/lib/cell/celld.log.1; cat /var/lib/cell/celld.log; } | grep -v log_ship_loop | gzip -c | aws s3 cp - s3://$BUCKET/$key" >/dev/null &&
       aws s3 cp "s3://$BUCKET/$key" "$KEEP_LOGS/celld-$old.log.gz" >/dev/null; then
       aws s3 rm "s3://$BUCKET/$key" >/dev/null || true
     else

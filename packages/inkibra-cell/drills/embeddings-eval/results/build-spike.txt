@@ -1,0 +1,7 @@
+Darktop (x86_64, 20 cores), rustc 1.98.1, release (fat LTO, opt 3, strip), int8 tables, ese 0.5.0
+model                         dims  binary_bytes  query_ns  doc_ns(270B)  build_s
+bekko-static-v1-slim-32k      256   9032184       484       1461          17
+bekko-static-v1-slim-32k      512   17309416      643       1842          5
+bekko-static-v1-slim-100k     512   53162648      477       1565          44
+potion-retrieval-32m          512   33704976      598       2321          27
+bekko32k@256 + potion-ret32m  -     42333968      480/584   1430/2322     8 (incremental)

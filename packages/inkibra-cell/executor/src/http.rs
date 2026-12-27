@@ -243,6 +243,42 @@ async fn open_to(
     Ok((status, headers, response.into_body()))
 }
 
+/// One request to a server of the node's own, on a Unix socket: its status,
+/// headers and whole body.
+pub async fn over_unix(
+    socket: &std::path::Path,
+    method: &str,
+    path: &str,
+    headers: &[(String, String)],
+    body: Bytes,
+) -> Result<(u16, Vec<(String, String)>, Bytes)> {
+    let stream = tokio::net::UnixStream::connect(socket).await?;
+    let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
+    let connection = tokio::spawn(connection);
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", "node.internal");
+    for (name, value) in headers {
+        if !matches!(
+            name.to_ascii_lowercase().as_str(),
+            "host" | "connection" | "transfer-encoding" | "content-length"
+        ) {
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+    }
+    let response = sender.send_request(builder.body(Full::new(body))?).await?;
+    let status = response.status().as_u16();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(k, v)| Some((k.to_string(), v.to_str().ok()?.to_string())))
+        .collect();
+    let body = response.into_body().collect().await?.to_bytes();
+    connection.abort();
+    Ok((status, headers, body))
+}
+
 #[cfg(test)]
 mod declared_length_tests {
     use super::*;

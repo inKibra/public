@@ -11,7 +11,9 @@
 // - `run(model, inputs, options)`: a model the catalog names runs on its
 //   provider; any other id goes to the Cloudflare provider when the fleet
 //   has one (`@cf/…`, `typesafe/jev`), which Cloudflare checks; with none,
-//   it is Workers AI's `5007: No such model … or task`. It answers the
+//   it is Workers AI's `5007: No such model … or task`. An
+//   `@inkibra/encoders/…` id is the node's own embedding model
+//   (providers/encoders.ts) and never goes to Cloudflare. It answers the
 //   provider's raw response (binding.ts makes it what Workers AI answers).
 // - `models(params)`: what the catalog offers (its own rows and the
 //   Cloudflare provider's catalog), in Workers AI's shapes and task names.
@@ -25,9 +27,11 @@ import { AI_ERROR } from './errors';
 import { cloudflareProvider } from './providers/cloudflare';
 import { awsProvider } from './providers/aws';
 import { deepgramProvider } from './providers/deepgram';
+import { ENCODERS_PREFIX, encodersProvider } from './providers/encoders';
 import { exaProvider } from './providers/exa';
+import { firecrawlProvider } from './providers/firecrawl';
 import { typesafeProvider } from './providers/typesafe';
-import { AI_TASKS } from './tasks';
+import { AI_TASKS, type AiTask } from './tasks';
 import type {
   AiModelsSearchObject,
   AiModelsSearchParams,
@@ -72,8 +76,12 @@ function provider(
       return deepgramProvider(config, context);
     case 'exa':
       return exaProvider(config, context);
+    case 'firecrawl':
+      return firecrawlProvider(config, context);
     case 'typesafe':
       return typesafeProvider(config, context);
+    case 'encoders':
+      return encodersProvider(config, context);
   }
 }
 
@@ -108,11 +116,23 @@ export class AiCatalog implements AiBackend {
     return made;
   }
 
+  /** The name of the fleet's provider of a kind, if it has one. */
+  #ofKind(kind: ProviderConfig['kind']): string | undefined {
+    return Object.entries(this.#spec.providers).find(
+      ([, config]) => config.kind === kind,
+    )?.[0];
+  }
+
   /** The Cloudflare provider's name, if the fleet has one. */
   #cloudflare(): string | undefined {
-    return Object.entries(this.#spec.providers).find(
-      ([, config]) => config.kind === 'cloudflare',
-    )?.[0];
+    return this.#ofKind('cloudflare');
+  }
+
+  /** The provider of an id with no row: the node's own for its ids, Cloudflare's for any other. */
+  #unlisted(model: string): string | undefined {
+    return model.startsWith(ENCODERS_PREFIX)
+      ? this.#ofKind('encoders')
+      : this.#cloudflare();
   }
 
   async run(
@@ -122,7 +142,7 @@ export class AiCatalog implements AiBackend {
   ): Promise<Response> {
     options.signal?.throwIfAborted();
     const row = this.#spec.models?.[model];
-    const name = row?.provider ?? this.#cloudflare();
+    const name = row?.provider ?? this.#unlisted(model);
     if (name === undefined) throw AI_ERROR.noSuchModel(model);
     const voices = row?.voices;
     const given = inputs ?? {};
@@ -147,9 +167,16 @@ export class AiCatalog implements AiBackend {
   async models(
     params: AiModelsSearchParams = {},
   ): Promise<AiModelsSearchObject[]> {
-    const own: AiModelsSearchObject[] = Object.entries(
-      this.#spec.models ?? {},
-    ).map(([name, row]) => {
+    const kindOf = (name: string) => this.#spec.providers[name]?.kind ?? name;
+    const listed = (
+      name: string,
+      row: {
+        task: AiTask;
+        description?: string;
+        properties?: AiModelsSearchObject['properties'];
+      },
+      provider: string,
+    ): AiModelsSearchObject => {
       const task = AI_TASKS[row.task];
       return {
         id: rowId(name),
@@ -163,13 +190,25 @@ export class AiCatalog implements AiBackend {
         },
         tags: [],
         properties: [
-          {
-            property_id: 'provider',
-            value: this.#spec.providers[row.provider]?.kind ?? row.provider,
-          },
+          { property_id: 'provider', value: kindOf(provider) },
+          ...(row.properties ?? []),
         ],
       };
-    });
+    };
+    const rows = this.#spec.models ?? {};
+    const own = Object.entries(rows).map(([name, row]) =>
+      listed(name, row, row.provider),
+    );
+    // What a provider serves under ids of its own (the node's embedding models), unless a row has the id.
+    for (const name of Object.keys(this.#spec.providers)) {
+      // A provider that cannot list (a node without the embeddings helper)
+      // lists nothing; the others' models are still there to find.
+      const served = await Promise.resolve(this.#provider(name).catalog?.())
+        .then((rows) => rows ?? [])
+        .catch(() => []);
+      for (const row of served)
+        if (rows[row.name] === undefined) own.push(listed(row.name, row, name));
+    }
     const search = params.search?.toLowerCase();
     const matching = own.filter(
       (row) =>
@@ -187,8 +226,11 @@ export class AiCatalog implements AiBackend {
       cloudflare === undefined
         ? []
         : ((await this.#provider(cloudflare).models?.(params)) ?? []);
-    const all = [...matching, ...theirs];
-    if (cloudflare !== undefined) return all;
+    // With Cloudflare's catalog after them, the fleet's own rows come once,
+    // before its first page: Cloudflare pages only what is its own.
+    if (cloudflare !== undefined)
+      return (params.page ?? 1) <= 1 ? [...matching, ...theirs] : theirs;
+    const all = matching;
     // (Cloudflare pages its own catalog; Cell pages the rows it adds the same way.)
     const perPage = params.per_page ?? all.length;
     const page = Math.max(1, params.page ?? 1);

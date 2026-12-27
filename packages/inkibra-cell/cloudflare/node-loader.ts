@@ -128,6 +128,9 @@ class Capabilities {
     }
     return id;
   };
+  get size(): number {
+    return this.#functions.length;
+  }
   /** Carries a host call out; its answer as the helper takes it. */
   async answer(
     payload: HostCall['payload'],
@@ -140,7 +143,8 @@ class Capabilities {
         );
       // What the loaded code passes is data: a function of its own does not cross back.
       const args = codec.decode(payload.args) as unknown[];
-      return { ok: codec.encode(await fn(...args)) };
+      // (An answer may hold functions of the caller's too: a reader's methods.)
+      return { ok: codec.encode(await fn(...args), this.number) };
     } catch (error) {
       return {
         error: codec.encode(
@@ -156,6 +160,12 @@ class NodeLoaded implements NodeLoadedCode {
   readonly #capabilities = new Capabilities();
   /** Host calls the loaded code waits on now, for `snapshot`. */
   readonly #waiting = new Map<number, HostCall>();
+  /** How many host calls the loaded code has made: each may have had an effect. */
+  #asked = 0;
+  /** Answers sent so far: each is numbered, and the helper gives them to the code in that order, whichever arrives first. */
+  #answers = 0;
+  /** Answers on their way to the helper, for `snapshot`. */
+  readonly #sending = new Set<Promise<unknown>>();
   #disposed = false;
 
   constructor(
@@ -165,12 +175,15 @@ class NodeLoaded implements NodeLoadedCode {
   ) {
     // The env's functions take their numbers now, in the order the helper will see them.
     this.env = codec.encode(options.env ?? {}, this.#capabilities.number);
+    this.#ofEnv = this.#capabilities.size;
     if (restored !== undefined) {
       this.#id = Promise.resolve(restored.id);
       for (const call of restored.waiting) this.#waiting.set(call.call, call);
     }
   }
   private readonly env: Encoded;
+  /** How many capabilities `env` holds: `restore` is given those again, and no others. */
+  readonly #ofEnv: number;
 
   #load(): Promise<string> {
     this.#id ??= (async () => {
@@ -204,17 +217,26 @@ class NodeLoaded implements NodeLoadedCode {
             return;
           case 'wait':
             for (const call of step.calls) {
+              this.#asked += 1;
               this.#waiting.set(call.call, call);
               void this.#capabilities
                 .answer(call.payload)
                 .then((answer) => {
                   this.#waiting.delete(call.call);
-                  return settle({ call: call.call, answer });
+                  const sent = settle({
+                    call: call.call,
+                    answer,
+                    order: this.#answers++,
+                  });
+                  this.#sending.add(sent);
+                  return sent.finally(() => this.#sending.delete(sent));
                 })
                 .then(handle, reject);
             }
             return;
           case 'sync':
+            // (Not after the answers above: the code is blocked until this one comes.)
+            this.#asked += 1;
             void this.#capabilities
               .answer(step.payload)
               .then((answer) => settle({ sync: true, answer }))
@@ -236,6 +258,7 @@ class NodeLoaded implements NodeLoadedCode {
     if (this.#disposed)
       throw new CapabilityError('loader: the loaded code was disposed of');
     const encoded = codec.encode(args, this.#capabilities.number);
+    const asked = this.#asked;
     for (let attempt = 0; ; attempt++) {
       const id = await this.#load();
       try {
@@ -250,14 +273,12 @@ class NodeLoaded implements NodeLoadedCode {
         );
       } catch (error) {
         // A helper that left took the load with it. Before the loaded code
-        // has asked for anything, loading it again loses nothing.
-        if (
-          !(error instanceof LoadGone) ||
-          attempt > 0 ||
-          this.#waiting.size > 0
-        )
+        // has asked for anything, loading it again loses nothing. After, it
+        // would do again what the code already did.
+        if (!(error instanceof LoadGone) || attempt > 0 || this.#asked > asked)
           throw error;
         this.#id = undefined;
+        this.#answers = 0;
       }
     }
   }
@@ -285,6 +306,12 @@ class NodeLoaded implements NodeLoadedCode {
   }
 
   async snapshot(): Promise<LoadSnapshot> {
+    // An answer on its way is no longer among the waits: it must be in the load.
+    await Promise.allSettled(this.#sending);
+    if (this.#capabilities.size > this.#ofEnv)
+      throw new Error(
+        'loader: the loaded code was given functions in an answer, which no other process has: it cannot be written out',
+      );
     const response = await this.post('/snapshot', { id: await this.#load() });
     if (response.status !== 200)
       throw new Error(

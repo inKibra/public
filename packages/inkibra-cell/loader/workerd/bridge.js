@@ -40,6 +40,7 @@ class Client {
     this.waiter = undefined;
     this.answers = new Map(); // cap call id -> {resolve, reject}
     this.streams = new Map(); // inbound stream id -> controller
+    this.readers = new Set(); // of the outbound streams
     this.early = new Map(); // inbound stream id -> messages that came before it was read
     this.earlyWs = new Map(); // ws id -> frames that came before its socket was made
     this.sockets = new Map(); // ws id -> WebSocket (the hub's end)
@@ -55,8 +56,13 @@ class Client {
   }
 }
 
+/** How long a client may be silent before its state goes (cloudflare/workerd-loader.ts asks first after one minute), and how often that is looked for. */
+const IDLE_CLIENT_MS = 5 * 60 * 1000;
+const IDLE_SWEEP_INTERVAL_MS = 60 * 1000;
+
 export class Hub extends DurableObject {
   clients = new Map();
+  lastSweep = 0;
 
   client(id) {
     let client = this.clients.get(id);
@@ -66,6 +72,29 @@ export class Hub extends DurableObject {
     }
     client.seen = Date.now();
     return client;
+  }
+
+  /**
+   * Drops the clients that went away without a `/drop` (their process ended)
+   * or have nothing to do here. Never one with a call running, a capability
+   * to answer, an open stream or socket, or a poll waiting. Events nobody has
+   * fetched do not keep a client, nor a stream it was reading: one that still
+   * reads them polls.
+   */
+  sweepIdle() {
+    const now = Date.now();
+    if (now - this.lastSweep < IDLE_SWEEP_INTERVAL_MS) return;
+    this.lastSweep = now;
+    for (const client of this.clients.values())
+      if (
+        client.calls === 0 &&
+        client.answers.size === 0 &&
+        client.streams.size === 0 &&
+        client.sockets.size === 0 &&
+        client.waiter === undefined &&
+        now - client.seen > IDLE_CLIENT_MS
+      )
+        this.drop(client);
   }
 
   // ---- values ---------------------------------------------------------------------
@@ -183,6 +212,7 @@ export class Hub extends DurableObject {
   outbound(client, stream) {
     const id = `h${client.next++}`;
     const reader = stream.getReader();
+    client.readers.add(reader);
     const pump = async () => {
       try {
         for (;;) {
@@ -194,6 +224,8 @@ export class Hub extends DurableObject {
         client.push({ kind: 'end', stream: id });
       } catch (error) {
         client.push({ kind: 'end', stream: id, error: String(error?.message ?? error) });
+      } finally {
+        client.readers.delete(reader);
       }
     };
     this.ctx.waitUntil(pump());
@@ -207,14 +239,32 @@ export class Hub extends DurableObject {
     if (cap !== null) return this.capFetch(JSON.parse(cap), request);
     const url = new URL(request.url);
     const body = await request.json();
-    const client = this.client(body.client);
+    // (The client that asks has been heard from: it is not the one swept.)
+    const asking = this.clients.get(body.client);
+    if (asking !== undefined) asking.seen = Date.now();
+    this.sweepIdle();
+    if (url.pathname === '/load') {
+      // Only a client's first load makes it. One this Hub does not know
+      // otherwise was lost (a restart, an eviction): made again under the
+      // same id its call ids would start over, so it is refused, and the
+      // caller opens a client with a new id.
+      if (body.open !== true && !this.clients.has(body.client))
+        return new Response('unknown client', { status: 410 });
+      const client = this.client(body.client);
+      // Kept by name: `get(id)` reuses it, as Cloudflare's does.
+      client.code ??= new Map();
+      client.code.set(body.name, body.code);
+      return Response.json({});
+    }
+    if (url.pathname === '/drop') {
+      const client = this.clients.get(body.client);
+      if (client !== undefined) this.drop(client);
+      return Response.json({});
+    }
+    const client = this.clients.get(body.client);
+    if (client === undefined)
+      return new Response('unknown client', { status: 410 });
     switch (url.pathname) {
-      case '/load': {
-        // Kept by name: `get(id)` reuses it, as Cloudflare's does.
-        client.code ??= new Map();
-        client.code.set(body.name, body.code);
-        return Response.json({});
-      }
       case '/call': {
         const call = client.next++;
         client.calls++;
@@ -233,21 +283,30 @@ export class Hub extends DurableObject {
               done();
             };
           });
+        client.waiter = undefined;
         client.seen = Date.now();
         return Response.json({ events: client.events.splice(0) });
       }
-      case '/drop':
-        this.drop(client);
-        return Response.json({});
       default:
         return new Response('not found', { status: 404 });
     }
   }
 
   drop(client) {
+    const wake = client.waiter;
+    client.waiter = undefined;
+    wake?.();
     for (const socket of client.sockets.values()) socket.close(1001, 'the caller went away');
     for (const { reject } of client.answers.values()) reject(new Error('the caller went away'));
     for (const controller of client.streams.values()) controller.error(new Error('the caller went away'));
+    for (const reader of client.readers) reader.cancel().catch(() => {});
+    client.sockets.clear();
+    client.answers.clear();
+    client.streams.clear();
+    client.early.clear();
+    client.earlyWs.clear();
+    client.events.length = 0;
+    client.code?.clear();
     this.clients.delete(client.id);
   }
 
@@ -273,6 +332,13 @@ export class Hub extends DurableObject {
   }
 
   async run(client, call, { name, entrypoint, method, args }) {
+    // Nothing by that name: the call never runs, and the caller is told so
+    // apart from anything the Worker itself might throw.
+    if (client.code?.get(name) === undefined) {
+      client.push({ kind: 'result', call, notLoaded: true, error: await this.encode(client, new Error(`nothing is loaded as ${name}`)) });
+      client.calls--;
+      return;
+    }
     try {
       const target = this.worker(client, name).getEntrypoint(entrypoint ?? undefined);
       const decoded = this.decode(client, args ?? []);

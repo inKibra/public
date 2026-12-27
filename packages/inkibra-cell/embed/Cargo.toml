@@ -1,0 +1,22 @@
+# The node's embeddings helper (docs/embeddings.md): static embedding models
+# compiled into one binary (models/*, each one model at one width), answered
+# in Workers AI's text-embedding shape for the AI catalog's `encoders`
+# provider (cloudflare/ai/providers/encoders.ts). It is its own binary so
+# that the model tables are in no node's `celld` and no cell's memory.
+[package]
+name = "inkibra-cell-embed"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.94.1"
+license = "FSL-1.1-MIT"
+publish = false
+
+[[bin]]
+name = "cell-embedd"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+cell-embed-bekko-static-v1-slim-32k-256 = { path = "models/bekko-static-v1-slim-32k-256" }
+cell-embed-potion-retrieval-32m = { path = "models/potion-retrieval-32m" }

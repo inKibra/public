@@ -572,6 +572,93 @@ describe('git', () => {
     ).toBe('true');
   });
 
+  // A boundary must come with its whole tree. git would refuse the ref in its
+  // connectivity check after the repository had recorded it; Cell refuses first.
+  test.skipIf(isCloudflare)(
+    'a shallow push whose boundary comes without its tree is refused, and nothing moves',
+    async () => {
+      const repo = name('shallow-hole');
+      const created = await value<Created>('create', [repo]);
+      const { dir: from } = await source();
+      const tip = (await git(['rev-parse', 'HEAD'], from)).stdout.trim();
+      // The pack holds the commit alone: no tree, no blobs.
+      const pack = Bun.spawnSync(['git', 'pack-objects', '--stdout'], {
+        cwd: from,
+        stdin: new TextEncoder().encode(`${tip}\n`),
+      }).stdout;
+      const enc = new TextEncoder();
+      const line = (text: string) =>
+        `${(text.length + 4).toString(16).padStart(4, '0')}${text}`;
+      const head = enc.encode(
+        `${line(`shallow ${tip}\n`)}${line(`${'0'.repeat(40)} ${tip} refs/heads/main\0report-status\n`)}0000`,
+      );
+      const body = new Uint8Array(head.length + pack.length);
+      body.set(head);
+      body.set(pack, head.length);
+      const answer = await fetch(`${created.remote}/git-receive-pack`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${created.token}`,
+          'content-type': 'application/x-git-receive-pack-request',
+        },
+        body,
+      });
+      const text = new TextDecoder().decode(await answer.arrayBuffer());
+      expect(text).toContain(`missing objects below shallow commit ${tip}`);
+      expect(
+        (await git([...bearer(created.token), 'ls-remote', created.remote]))
+          .stdout,
+      ).toBe('');
+    },
+  );
+
+  test('a push from a shallow clone: its boundary is kept, and reads and clones stop there', async () => {
+    const repo = name('shallow-push');
+    const created = await value<Created>('create', [repo]);
+    const { dir: from, commits: history } = await source();
+    const shallow = join(work, 'shallow-push');
+    expect(
+      (await git(['clone', '-q', '--depth', '1', `file://${from}`, shallow]))
+        .code,
+    ).toBe(0);
+    const pushed = await git(
+      [
+        ...bearer(created.token),
+        'push',
+        created.remote,
+        'HEAD:refs/heads/main',
+      ],
+      shallow,
+    );
+    expect(pushed.stderr).not.toContain('shallow update not allowed');
+    expect(pushed.code).toBe(0);
+    const log = await value<{ hash: string }[]>('repo.log', [
+      repo,
+      { ref: 'main', limit: 10 },
+    ]);
+    expect(log.map((commit) => commit.hash)).toEqual([history[0] as string]);
+    const cloned = join(work, 'shallow-push-clone');
+    expect(
+      (
+        await git([
+          ...bearer(created.token),
+          'clone',
+          '-q',
+          created.remote,
+          cloned,
+        ])
+      ).code,
+    ).toBe(0);
+    expect((await git(['rev-parse', 'HEAD'], cloned)).stdout.trim()).toBe(
+      history[0] as string,
+    );
+    expect(
+      (
+        await git(['rev-parse', '--is-shallow-repository'], cloned)
+      ).stdout.trim(),
+    ).toBe('true');
+  });
+
   test('partial clone: blob:none over protocol v2', async () => {
     const dir = join(work, 'blobless');
     expect(

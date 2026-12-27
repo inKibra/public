@@ -1,6 +1,6 @@
 # The node's loader helper (docs/environments.md, "Worker Loader"): code a
 # Worker loads at runtime runs here, in a process with no secrets, no
-# database and no network, on dquickts (dquickts/, vendored).
+# database and no network, on djs.
 [package]
 name = "inkibra-cell-loader"
 version = "0.0.0"
@@ -15,7 +15,10 @@ path = "src/main.rs"
 
 [dependencies]
 libc.workspace = true
+serde.workspace = true
 serde_json.workspace = true
-
-[build-dependencies]
-cc = "1"
+# The engine (github.com/earendil-works/djs, MIT or Apache-2.0), at 0.3.1. It
+# publishes no crates. A snapshot loads only into the build that wrote it, so
+# another commit here refuses the ones out there (src/engine.rs).
+djs-core = { git = "https://github.com/earendil-works/djs", rev = "21eda41a0258f8a9501971e0ecf0936f5e5fecdc", default-features = false, features = ["embed", "unicode"] }
+djs-prelude = { git = "https://github.com/earendil-works/djs", rev = "21eda41a0258f8a9501971e0ecf0936f5e5fecdc", default-features = false, features = ["raw", "embed", "unicode"] }

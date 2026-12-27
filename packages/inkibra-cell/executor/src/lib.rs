@@ -17,6 +17,7 @@ pub mod egress;
 pub mod host;
 pub mod http;
 pub mod launch;
+pub mod loader;
 pub mod manifest;
 pub mod ns;
 pub mod policy;

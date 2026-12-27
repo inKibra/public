@@ -17,13 +17,14 @@
 //      written it out; the node is killed. On another node the object reads
 //      it back and the code goes on from the same step, with what it held.
 //   8. An environment that is stopped takes its helper with it.
-//   9. Cloudflare's Worker Loader, on workerd: the conformance probe
+//   9. Cloudflare's Worker Loader, each load a sandboxed Bun process
+//      (executor/src/loader.rs): the conformance probe
 //      (fixtures/loader/probe.ts) gets what Cloudflare answered it
 //      (fixtures/loader/cloudflare.json, drills/loader-record.ts):
 //      nodejs_compat as the load asks, no global outbound, an RpcTarget
 //      and a service binding called back, a binding's WebSocket live in
 //      loaded code, streams, errors, values with their types.
-//  10. An environment that is stopped takes its workerd with it.
+//  10. An environment that is stopped takes its loaded Workers with it.
 //
 // usage: bun drills/loader.ts [--dir DIR] [--out FILE] [--base PORT]
 
@@ -158,11 +159,11 @@ async function web(
   }
 }
 
-/** The loader helpers running under node `n` (its bwrap children), by pid. */
-function helpers(n: number, comm = 'cell-loaderd'): number[] {
+/** The loader helpers running under node `n` (its bwrap children), by pid; or its processes of another program and arguments. */
+function helpers(n: number, comm = 'cell-loaderd', args = ''): number[] {
   const node = fleet.nodes[n]?.child?.pid;
   if (node === undefined) return [];
-  const listed = Bun.spawnSync(['ps', '-eo', 'pid=,ppid=,comm='])
+  const listed = Bun.spawnSync(['ps', '-eo', 'pid=,ppid=,comm=,args='])
     .stdout.toString()
     .trim()
     .split('\n')
@@ -180,11 +181,14 @@ function helpers(n: number, comm = 'cell-loaderd'): number[] {
     return false;
   };
   return listed
-    .filter(([pid, , name]) => name === comm && under(Number(pid)))
+    .filter(
+      ([pid, , name, ...rest]) =>
+        name === comm && rest.join(' ').includes(args) && under(Number(pid)),
+    )
     .map(([pid]) => Number(pid));
 }
-/** The node's workerd processes (the Worker Loader's engine). */
-const workerds = (n: number) => helpers(n, 'workerd');
+/** The node's Worker Loader processes: each sandbox's template, and its forks. */
+const loadedWorkers = (n: number) => helpers(n, 'bun', '/bundle/loader.js');
 
 const SUM = `
 import { env } from 'cloudflare:workers';
@@ -509,7 +513,7 @@ try {
     had === 2 && left === 1,
     { had, left },
   );
-  // ---- 9: Cloudflare's Worker Loader, on workerd ---------------------------------------------------------
+  // ---- 9: Cloudflare's Worker Loader, in processes ---------------------------------------------------------
   // (`cloudflare:workers` is the adapter's, as a Worker's bundle has it on Cell.)
   const probeBuilt = await Bun.build({
     entrypoints: [join(ROOT, 'drills/fixtures/loader/cell-worker.ts')],
@@ -567,11 +571,10 @@ try {
     readFileSync(join(ROOT, 'drills/fixtures/loader/cloudflare.json'), 'utf8'),
   ) as Record<string, { status: number; body: unknown }>;
   const probeHost = probeEnv.route.hostnames[0] as string;
-  const workerdStarted = Date.now();
+  const probeStarted = Date.now();
   for (const route of LOADER_ROUTES) {
     const got = await web(survivor, probeHost, `/${route}`);
-    if (route === 'node')
-      results.workerdFirstLoadMs = Date.now() - workerdStarted;
+    if (route === 'node') results.probeFirstLoadMs = Date.now() - probeStarted;
     const wanted = recorded[route];
     check(
       `9 ${route}: as Cloudflare's Worker Loader answered`,
@@ -580,14 +583,17 @@ try {
     );
   }
   // (On whichever node answered: an environment just arrived on one is asked on the next.)
-  const allWorkerds = () =>
-    alive.reduce((count, node) => count + workerds(node).length, 0);
-  const engines = allWorkerds();
-  check('9 the node runs the loads on workerd, in its sandbox', engines >= 1, {
-    engines,
-  });
+  const running = () =>
+    alive.reduce((count, node) => count + loadedWorkers(node).length, 0);
+  const had9 = running();
+  check(
+    '9 the node runs each load in a process of its own, in its sandbox',
+    had9 > LOADER_ROUTES.length &&
+      alive.every((n) => helpers(n, 'workerd').length === 0),
+    { had9 },
+  );
 
-  // ---- 10: a stopped environment takes its workerd ----------------------------------------------------------
+  // ---- 10: a stopped environment takes its loaded Workers ----------------------------------------------------------
   const probeStopped = await stopEnvironment(
     bucket.store,
     FLEET,
@@ -598,21 +604,21 @@ try {
     timeoutMs: 30_000,
     intervalMs: 100,
   });
-  let workerdLeft = engines;
+  let left10 = had9;
   for (
     const from = Date.now();
-    Date.now() - from < 90_000 && workerdLeft >= engines;
+    Date.now() - from < 90_000 && left10 > 0;
     await Bun.sleep(500)
   )
-    workerdLeft = allWorkerds();
+    left10 = running();
   check(
-    '10 an environment that is stopped takes its workerd with it',
-    workerdLeft === engines - 1,
-    { engines, workerdLeft },
+    '10 an environment that is stopped takes its loaded Workers with it',
+    left10 === 0,
+    { had9, left10 },
   );
 
   log(
-    `timings: ${JSON.stringify({ firstLoadMs: results.firstLoadMs, loadAndCallMs: results.loadAndCallMs, runawayMs: results.runawayMs, resumeAfterKillMs: results.resumeAfterKillMs, waitingSnapshotBytes: results.waitingSnapshotBytes })}`,
+    `timings: ${JSON.stringify({ firstLoadMs: results.firstLoadMs, probeFirstLoadMs: results.probeFirstLoadMs, loadAndCallMs: results.loadAndCallMs, runawayMs: results.runawayMs, resumeAfterKillMs: results.resumeAfterKillMs, waitingSnapshotBytes: results.waitingSnapshotBytes })}`,
   );
 } catch (error) {
   check(

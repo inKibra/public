@@ -124,6 +124,7 @@ file; the fleet's **profile** says what Cloudflare would have provided:
 | `secret_text`                  | a secret of the environment, set by the service                                                                                   |
 | `service`                      | the fleet deployment `profile.services` maps the script to; a script the fleet does not run is left out of the env                |
 | `send_email`                   | the fleet's mail provider `profile.sendEmail[name]` names (its default otherwise), with the binding's restrictions                 |
+| (mail in)                      | the Worker's `email()`: `profile.bridge` or `profile.inbound` name its secrets (docs/environments.md, "Mail in without Cloudflare") |
 | `containers: [{ class_name }]` | the class's container, its image `profile.containers[class_name]`                                                                 |
 | anything else                  | refused                                                                                                                           |
 
@@ -135,6 +136,12 @@ the node reads it. On GCP the `endpoint` is `gs://`: the node reaches
 Cloud Storage as its own service account, which needs access to the
 buckets, and the store names no key. Make the buckets beforehand: the
 deploy doesn't create them.
+
+An R2 binding's multipart uploads are S3's own. On a `gs://` store they are
+refused: an object goes up whole. An upload that is neither completed nor
+aborted stays in the bucket (R2 drops it after a week): give the bucket a
+lifecycle rule for incomplete uploads. A `ssecKey` is taken and not applied:
+the objects have the store's own encryption, and are read without the key.
 
 The profile carries no credential for a process: AI and mail are the
 fleet's capabilities (docs/environments.md, "The node's capabilities";
@@ -169,8 +176,9 @@ are not read: the adapter is one behaviour (docs/environments.md).
 ## The drill
 
 `bun drills/gitspace.ts` (one node, MinIO for the fleet and R2's stand-in,
-an R2 bucket for Artifacts packs, Docker for the browser, the git agent
-and the sandbox):
+an R2 bucket for Artifacts packs, or that MinIO with `--packs local`, which
+needs no Cloudflare token; Docker for the browser, the git agent and the
+sandbox):
 
 1. GitSpace's release (built by GitSpace's own `buildWorkerRelease`, its
    metadata by its own `scriptUploadMetadata`) uploaded with the deployer's

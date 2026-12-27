@@ -15,14 +15,17 @@
     "./modules/*": "./modules/*.ts",
     "./loader": "./loader.ts",
     "./node-loader": "./node-loader.ts",
-    "./upload": "./upload.ts"
+    "./upload": "./upload.ts",
+    "./bridge/ses": "./bridge/ses.ts",
+    "./mail/inbound": "./mail/inbound.ts"
   },
   "scripts": {
-    "test": "bun test --path-ignore-patterns 'cron.test.ts' --path-ignore-patterns 'queues.test.ts' --path-ignore-patterns 'node-loader.test.ts'",
+    "test": "bun test --path-ignore-patterns 'cron.test.ts' --path-ignore-patterns 'queues.test.ts' --path-ignore-patterns 'node-loader.test.ts' --path-ignore-patterns 'bun-loader.test.ts' --path-ignore-patterns 'ai/catalog.embeddings.test.ts'",
     "check:tsc": "tsrs -p tsconfig.json --noEmit --fast",
-    "test:native": "bun test cron.test.ts queues.test.ts node-loader.test.ts"
+    "test:native": "bun test cron.test.ts queues.test.ts node-loader.test.ts bun-loader.test.ts ai/catalog.embeddings.test.ts"
   },
   "devDependencies": {
+    "@cfworker/json-schema": "4.1.1",
     "@cloudflare/containers": "0.3.7",
     "@types/bun": "catalog:"
   },

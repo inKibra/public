@@ -1,4 +1,5 @@
 import { postgresIndexName } from './postgres-identifier';
+import { storageNow } from './storage-clock';
 import { postgresScalarPath } from './scalar-path';
 import { Operators } from '@inkibra/filters';
 import type { Logger } from '@inkibra/logger';
@@ -248,7 +249,7 @@ export type CollectionBindingOptions = {
   readonly now?: () => Date;
 };
 
-const systemNow = () => new Date();
+const systemNow = storageNow;
 
 // ============================================================================
 // Builder State Types (Internal)

@@ -43,6 +43,13 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+/// Says why a page could not be read. `eprintln!` would panic, and end the
+/// process, when stderr takes no write (a log on a full disk).
+fn log_read_error(why: std::fmt::Arguments<'_>) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "paged_vfs: {why}");
+}
+
 /// Type-erased page reader so one VFS registration can serve any client type.
 pub trait PageReader: Send + Sync {
     fn page_size(&self) -> u32;
@@ -179,7 +186,10 @@ unsafe fn x_read_inner(
                 // reads. The page is in the local file by then; read it there
                 // instead of failing the query.
                 Err(_) if state.hydrated.lock().unwrap().contains(&pgno) => continue,
-                Err(_) => return ffi::SQLITE_IOERR_READ,
+                Err(err) => {
+                    log_read_error(format_args!("read_run(pgno={pgno}) failed: {err}"));
+                    return ffi::SQLITE_IOERR_READ;
+                }
             };
             let mut hydrated = state.hydrated.lock().unwrap();
             if hydrated.contains(&pgno) {
@@ -193,6 +203,12 @@ unsafe fn x_read_inner(
             // the read instead.
             if run.is_empty() {
                 if pgno <= reader.commit() && pgno != lock_pgno(ps as u32) {
+                    // (Other readers go on, however long the write takes.)
+                    drop(hydrated);
+                    log_read_error(format_args!(
+                        "missing page pgno={pgno} inside commit={}",
+                        reader.commit()
+                    ));
                     return ffi::SQLITE_IOERR_READ;
                 }
                 hydrated.insert(pgno);

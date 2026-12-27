@@ -157,6 +157,20 @@ WantedBy=multi-user.target
 EOF
 fi
 systemctl daemon-reload
+# celld and the tunnel append to their logs for the node's whole life; rotate
+# them (copytruncate: the units keep their file open), as aws/startup.sh does.
+cat > /etc/logrotate.d/celld <<EOF
+/var/lib/cell/celld.log /var/lib/cell/tunnel.log {
+  daily
+  maxsize 256M
+  rotate 3
+  compress
+  delaycompress
+  missingok
+  notifempty
+  copytruncate
+}
+EOF
 systemctl enable --now celld
 if [ "$TUNNEL" = on ]; then systemctl enable --now cell-tunnel; fi
 echo "cell boot done (fleet): $(date -Is)"

@@ -35,6 +35,31 @@ function fixture(name: string): Uint8Array<ArrayBuffer> {
 const sha256 = (bytes: Uint8Array) =>
   new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 
+const LISTED = [
+  {
+    name: '@cf/deepgram/nova-3',
+    task: 'Automatic Speech Recognition',
+    properties: [{ property_id: 'realtime', value: 'true' }],
+  },
+  {
+    name: '@cf/openai/whisper-large-v3-turbo',
+    task: 'Automatic Speech Recognition',
+    properties: [],
+  },
+  {
+    name: '@cf/black-forest-labs/flux-2-klein-9b',
+    task: 'Text-to-Image',
+    properties: [],
+  },
+  // (Cloudflare lists its decision models as text generation.)
+  {
+    name: '@cf/cloudflare/clef-flash',
+    task: 'Text Generation',
+    properties: [],
+  },
+  { name: '@cf/cloudflare/clef', task: 'Text Generation', properties: [] },
+];
+
 export function serveWorkersAi(options: {
   port: number;
   account: string;
@@ -114,7 +139,20 @@ export function serveWorkersAi(options: {
           },
           { status: 400 },
         );
-      if (path === 'models/search') return envelope(recorded.modelsTts.value);
+      if (path === 'models/search')
+        return envelope([
+          ...recorded.modelsTts.value,
+          // The others it runs, as Cloudflare's catalog names them and their
+          // tasks: GitSpace offers a service only the models it finds here.
+          ...LISTED.map(({ name, task, properties }) => ({
+            ...recorded.modelsTts.value[0],
+            id: crypto.randomUUID(),
+            name,
+            description: name,
+            task: { ...recorded.modelsTts.value[0].task, name: task },
+            properties,
+          })),
+        ]);
       if (path === 'tomarkdown') return envelope(recorded.toMarkdownPdf.value);
       if (path === 'tomarkdown/supported')
         return envelope(recorded.toMarkdownSupported.value);

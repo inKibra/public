@@ -22,9 +22,12 @@
 //   7. an unhealthy release is rolled back and its upload fails
 //   8. a suspended tenant does not answer; resumed, it does
 //  20. GitSpace's code mode (runtime-codemode.ts, in a probe Worker uploaded the same way) runs a
-//      script in the Worker Loader (workerd): a tool call, a model call and images.read cross back
+//      script in the Worker Loader (a sandboxed process): a tool call, a model call and images.read cross back
 //
-// usage: bun drills/gitspace.ts [--release DIR] [--gitspace DIR] [--keep] [--base PORT] [--node NAME] [--dir DIR]
+// With `--packs local` the Artifacts packs are in the drill's MinIO, not in an R2 bucket made for the run: it then
+// needs no Cloudflare token.
+//
+// usage: bun drills/gitspace.ts [--release DIR] [--gitspace DIR] [--packs r2|local] [--keep] [--base PORT] [--node NAME] [--dir DIR]
 
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -41,6 +44,7 @@ import type { UploadMetadata, UploadProfile } from '../cloudflare/upload';
 import { OrgService } from '../platform/service';
 import { Fleet, log, ROOT } from './fleet';
 import { SPEECH_TEXT } from './fixtures/ai/speech';
+import { NODE_BUILTINS, wasmModules } from './fixtures/gitspace/build';
 import { relayHostname } from './fixtures/gitspace/domains';
 import { serveModel } from './fixtures/gitspace/model';
 import { serveWorkersAi } from './fixtures/gitspace/workers-ai';
@@ -58,6 +62,8 @@ const { values } = parseArgs({
     /** Ports from here (MinIO, the node, the org service), and the node's name: two runs side by side on one machine and one Docker. */
     base: { type: 'string', default: '22340' },
     node: { type: 'string', default: 'n0' },
+    /** Where the Artifacts packs are: an R2 bucket made for the run, or the drill's MinIO. */
+    packs: { type: 'string', default: 'r2' },
     // R2 takes a moment to let a deleted bucket's name be used again: a name per run.
     'packs-bucket': {
       type: 'string',
@@ -136,7 +142,13 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const)
       .catch(() => {})
       .finally(() => process.exit(130));
   });
-const bucket = await fleet.bucket('cell-gitspace', BASE);
+const LOCAL_PACKS = values.packs === 'local';
+const bucket = await fleet.bucket(
+  'cell-gitspace',
+  BASE,
+  undefined,
+  LOCAL_PACKS ? '0.0.0.0' : undefined,
+);
 await initFleet(bucket.store, FLEET, DOMAIN);
 const key = generateFleetKey();
 await putFleetKey(bucket.store, FLEET, key.publicKey);
@@ -151,6 +163,8 @@ await fleet.start({
   keyFile,
   env: {
     CELLD_CONTAINER_PUBLISH: '1',
+    // (The node signs requests to no pack store on a local address otherwise.)
+    ...(LOCAL_PACKS ? { CELLD_PACK_STORE_ALLOW_LOCAL: '1' } : {}),
   },
 });
 
@@ -231,12 +245,16 @@ const manifest = JSON.parse(
 ) as { modules: { name: string; type: 'esm' | 'wasm' }[] };
 
 // R2's S3 credentials for an API token: its id, and its value's SHA-256 (the Artifacts packs' bucket).
-const cfToken = readFileSync(values['cf-token-file'] as string, 'utf8').trim();
-const verified = (await (
-  await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
-    headers: { authorization: `Bearer ${cfToken}` },
-  })
-).json()) as { result: { id: string } };
+const cfToken = LOCAL_PACKS
+  ? ''
+  : readFileSync(values['cf-token-file'] as string, 'utf8').trim();
+const verified = LOCAL_PACKS
+  ? undefined
+  : ((await (
+      await fetch('https://api.cloudflare.com/client/v4/user/tokens/verify', {
+        headers: { authorization: `Bearer ${cfToken}` },
+      })
+    ).json()) as { result: { id: string } });
 
 // GitSpace's sandbox image, built from its own Dockerfile beforehand (`gitspace-sandbox:cell-trial`): the deploy builds this on it.
 const sandboxDockerfile = join(fleet.dir, 'sandbox', 'Dockerfile');
@@ -245,24 +263,35 @@ writeFileSync(sandboxDockerfile, 'FROM gitspace-sandbox:cell-trial\n');
 // The Artifacts packs' R2 bucket: made for the run, emptied and removed after it.
 const R2_API = `https://api.cloudflare.com/client/v4/accounts/${values['cf-account']}/r2/buckets`;
 const packsBucket = values['packs-bucket'] as string;
-await fetch(R2_API, {
-  method: 'POST',
-  headers: {
-    authorization: `Bearer ${cfToken}`,
-    'content-type': 'application/json',
-  },
-  body: JSON.stringify({ name: packsBucket }),
-});
-const packsClient = () =>
-  new Bun.S3Client({
-    endpoint: `https://${values['cf-account']}.r2.cloudflarestorage.com`,
-    bucket: packsBucket,
-    region: 'auto',
-    accessKeyId: verified.result.id,
-    secretAccessKey: new Bun.CryptoHasher('sha256')
-      .update(cfToken)
-      .digest('hex'),
+/** The packs' store, as the node reaches it. */
+const packsStore =
+  verified === undefined
+    ? {
+        endpoint: bucket.endpoint,
+        region: 'us-east-1',
+        accessKeyId: bucket.key,
+        secretAccessKey: bucket.secret,
+      }
+    : {
+        endpoint: `https://${values['cf-account']}.r2.cloudflarestorage.com`,
+        region: 'auto',
+        accessKeyId: verified.result.id,
+        secretAccessKey: new Bun.CryptoHasher('sha256')
+          .update(cfToken)
+          .digest('hex'),
+      };
+if (LOCAL_PACKS) makeBucket(packsBucket);
+else
+  await fetch(R2_API, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${cfToken}`,
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({ name: packsBucket }),
   });
+const packsClient = () =>
+  new Bun.S3Client({ ...packsStore, bucket: packsBucket });
 // (A new R2 bucket takes a moment to take writes.)
 for (let attempt = 0; attempt < 60; attempt++) {
   const probe = packsClient().file('cell-drill-ready');
@@ -278,15 +307,9 @@ for (let attempt = 0; attempt < 60; attempt++) {
   await Bun.sleep(1000);
 }
 const removePacks = async () => {
-  const packs = new Bun.S3Client({
-    endpoint: `https://${values['cf-account']}.r2.cloudflarestorage.com`,
-    bucket: packsBucket,
-    region: 'auto',
-    accessKeyId: verified.result.id,
-    secretAccessKey: new Bun.CryptoHasher('sha256')
-      .update(cfToken)
-      .digest('hex'),
-  });
+  // (The drill's MinIO goes with the drill.)
+  if (LOCAL_PACKS) return;
+  const packs = packsClient();
   // A stopping node may still be writing its last packs: empty it and delete it until R2 agrees it is empty.
   for (let attempt = 0; attempt < 10; attempt++) {
     for (;;) {
@@ -416,12 +439,18 @@ const profile: UploadProfile = {
   artifacts: {
     origin: 'https://{hostname}',
     packs: {
-      endpoint: `https://${values['cf-account']}.r2.cloudflarestorage.com`,
-      bucket: values['packs-bucket'] as string,
-      region: 'auto',
+      endpoint: packsStore.endpoint,
+      bucket: packsBucket,
+      region: packsStore.region,
       accessKeyId: 'PACKS_KEY',
       secretAccessKey: 'PACKS_SECRET',
     },
+    // The git agent's container reaches this machine by Docker's name for it.
+    ...(LOCAL_PACKS
+      ? {
+          containerEndpoint: `http://host.docker.internal:${new URL(bucket.endpoint).port}`,
+        }
+      : {}),
     image: join(ROOT, 'artifacts/agent/Dockerfile'),
   },
   browser: { image: join(ROOT, 'browser/Dockerfile') },
@@ -510,8 +539,8 @@ const org = new OrgService({
   profileSecrets: {
     R2_KEY: bucket.key,
     R2_SECRET: bucket.secret,
-    PACKS_KEY: verified.result.id,
-    PACKS_SECRET: new Bun.CryptoHasher('sha256').update(cfToken).digest('hex'),
+    PACKS_KEY: packsStore.accessKeyId,
+    PACKS_SECRET: packsStore.secretAccessKey,
   },
   hostname: (_namespace, script) =>
     script === SCRIPT
@@ -1153,10 +1182,14 @@ try {
   }
 
   // Speech: a voice sample through the AI binding (Aura-2 on the fleet's Cloudflare provider).
+  // (Named as this GitSpace names its models: its default selector, in Luna's voice.)
+  const { DEFAULT_SPEECH_SELECTOR } = (await import(
+    join(values.gitspace as string, 'packages/protocol/src/inference.ts')
+  )) as { DEFAULT_SPEECH_SELECTOR: string };
   const clip = await client.speech.clip({
     workspace: null,
     text: 'Hello from the Cell.',
-    voice: 'cloudflare/aura-2-en:luna',
+    voice: DEFAULT_SPEECH_SELECTOR.replace(/:[^:]*$/u, ':luna'),
   });
   // The clip is Aura-2's answer (the recorded speech.mp3, which must not be empty), whole.
   const spoken = readFileSync(join(ROOT, 'drills/fixtures/ai/speech.mp3'));
@@ -1523,7 +1556,11 @@ try {
       {
         configured,
         asked: asked.status === 'ok' ? asked.value : why(asked.error),
-        calls: model.calls.length,
+        calls: model.calls.map((call) => ({
+          prompt: call.prompt.slice(-300),
+          tools: call.tools.length,
+          results: Object.keys(call.results),
+        })),
       },
     );
     check(
@@ -1573,6 +1610,7 @@ try {
     format: 'esm',
     external: ['cloudflare:workers', 'node:*'],
     plugins: [
+      NODE_BUILTINS,
       {
         name: 'gitspace-artifacts',
         setup: (build) =>
@@ -1770,6 +1808,7 @@ try {
         [
           'Text Generation',
           'Text-to-Speech',
+          'Text-to-Image',
           'Automatic Speech Recognition',
         ].includes(model.task),
       ),
@@ -1779,8 +1818,9 @@ try {
   // ---- 20 ---------------------------------------------------------------------
   // GitSpace's code mode, its own code (runtime-codemode.ts, unchanged) in
   // a probe Worker's Durable Object: the script runs in the Worker Loader's
-  // sandbox (workerd), and its tools, model and images calls come back
+  // sandbox, and its tools, model and images calls come back
   // through the RpcTarget and the ImageReader entrypoint it was handed.
+  const codemodeWasm = wasmModules();
   const codemodeBuilt = await Bun.build({
     entrypoints: [join(ROOT, 'drills/fixtures/gitspace/codemode-probe.ts')],
     target: 'browser',
@@ -1788,6 +1828,8 @@ try {
     conditions: ['workerd', 'worker', 'browser'],
     external: ['cloudflare:*', 'node:*'],
     plugins: [
+      NODE_BUILTINS,
+      codemodeWasm.plugin,
       {
         name: 'gitspace-codemode',
         setup: (build) =>
@@ -1826,6 +1868,7 @@ try {
         type: 'esm',
         bytes: new Uint8Array(await codemodeBuilt.outputs[0]!.arrayBuffer()),
       },
+      ...codemodeWasm.modules.values(),
     ],
     CODEMODE,
   );

@@ -1677,7 +1677,8 @@ impl Host {
             log: root.join(format!("template-{generation}.log")),
             launcher: self.cfg.launcher_in_sandbox.clone(),
         };
-        Template::start(&root, spec, Duration::from_secs(120)).await
+        // (Its slots hold sockets and mountpoints.)
+        Template::start(&root, spec, Duration::from_secs(120), 4).await
     }
 
     /// Forks an executor from the template: its slot (host socket, cell

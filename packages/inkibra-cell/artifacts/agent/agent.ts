@@ -73,8 +73,23 @@ let generation = -1;
 
 // ---- git ------------------------------------------------------------------
 
+/**
+ * The agent's environment without configuration git would take as its
+ * command line's (`GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n`,
+ * `GIT_CONFIG_PARAMETERS`): it outranks the repository's own, so a host
+ * that sets `core.hooksPath` that way (a developer machine's git tooling)
+ * replaced the pre-receive hook, and pushes landed without the cell.
+ */
+const hostEnv = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([name]) =>
+      name !== 'GIT_CONFIG_PARAMETERS' &&
+      !/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/.test(name),
+  ),
+);
+
 const gitEnv = (extra: Record<string, string> = {}) => ({
-  ...process.env,
+  ...hostEnv,
   GIT_DIR: REPO,
   GIT_TERMINAL_PROMPT: '0',
   GIT_CONFIG_NOSYSTEM: '1',
@@ -131,6 +146,10 @@ const CONFIG: [string, string][] = [
   ['transfer.unpackLimit', '1'],
   ['receive.autogc', 'false'],
   ['receive.denyDeleteCurrent', 'false'],
+  // As Cloudflare's: a push may bring history cut off below its commits (a
+  // shallow clone's, or a tip sent alone); the boundaries it needs are kept
+  // with the push (`neededShallow`).
+  ['receive.shallowUpdate', 'true'],
   ['receive.denyCurrentBranch', 'ignore'],
   ['uploadpack.allowFilter', 'true'],
   ['uploadpack.allowAnySHA1InWant', 'true'],
@@ -407,23 +426,97 @@ async function* rewriteReport(
   yield flush();
 }
 
-/** The capabilities on a receive-pack request's first command. */
-async function pushCapabilities(body: Uint8Array): Promise<Set<string>> {
-  const length = Number.parseInt(
-    new TextDecoder().decode(body.subarray(0, 4)),
-    16,
-  );
-  if (!(length > 4) || body.length < length) return new Set();
-  const text = new TextDecoder().decode(body.subarray(4, length));
-  const nul = text.indexOf('\0');
-  return new Set(
-    nul < 0
-      ? []
-      : text
-          .slice(nul + 1)
-          .trim()
-          .split(' '),
-  );
+/**
+ * A receive-pack request's leading pkt-lines: the shallow boundaries it sends
+ * (they come first), then the capabilities on its first command.
+ */
+function pushHead(body: Uint8Array): {
+  shallow: string[];
+  capabilities: Set<string>;
+} {
+  const decoder = new TextDecoder();
+  const shallow: string[] = [];
+  let at = 0;
+  while (body.length - at >= 4) {
+    const length = Number.parseInt(
+      decoder.decode(body.subarray(at, at + 4)),
+      16,
+    );
+    // A flush, or a line cut short: no command.
+    if (!(length > 4) || body.length - at < length) break;
+    const text = decoder.decode(body.subarray(at + 4, at + length));
+    at += length;
+    const boundary = /^shallow ([0-9a-f]{40,64})\n?$/.exec(text);
+    if (boundary !== null) {
+      shallow.push(boundary[1] as string);
+      continue;
+    }
+    const nul = text.indexOf('\0');
+    return {
+      shallow,
+      capabilities: new Set(
+        nul < 0
+          ? []
+          : text
+              .slice(nul + 1)
+              .trim()
+              .split(' '),
+      ),
+    };
+  }
+  return { shallow, capabilities: new Set() };
+}
+
+/**
+ * Of the boundaries a push sends, those the repository needs: commits it
+ * holds once the push lands (in the push's quarantine, or already) whose
+ * parents it does not hold. git records the same in its shallow file.
+ */
+async function neededShallow(
+  quarantine: string,
+  offered: readonly string[],
+): Promise<{ needed: string[]; incomplete: string[] }> {
+  const env: Record<string, string> =
+    quarantine === ''
+      ? {}
+      : {
+          GIT_OBJECT_DIRECTORY: quarantine,
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: join(REPO, 'objects'),
+        };
+  const needed: string[] = [];
+  for (const oid of offered) {
+    const commit = await git(['cat-file', 'commit', oid], { env });
+    if (commit.code !== 0) continue;
+    const header =
+      new TextDecoder().decode(commit.stdout).split('\n\n')[0] ?? '';
+    const parents = [...header.matchAll(/^parent ([0-9a-f]{40,64})$/gm)].map(
+      (match) => match[1] as string,
+    );
+    if (parents.length === 0) continue;
+    const present = await git(['cat-file', '--batch-check=%(objectname)'], {
+      stdin: `${parents.join('\n')}\n`,
+      env,
+    });
+    if (new TextDecoder().decode(present.stdout).includes(' missing'))
+      needed.push(oid);
+  }
+  // A boundary stands for everything below it but its parents: its tree,
+  // whole. One whose tree (or any object in it) neither the push nor the
+  // repository holds would be recorded, and its ref written, before git's
+  // own connectivity check for shallow updates refused it. Refused here.
+  const incomplete: string[] = [];
+  for (const oid of needed) {
+    const walk = await git(
+      ['rev-list', '--objects', '--no-walk', '--missing=print', oid],
+      { env },
+    );
+    const missing = new TextDecoder()
+      .decode(walk.stdout)
+      .split('\n')
+      .some((line) => line.startsWith('?'));
+    if (walk.code !== 0 || missing) incomplete.push(oid);
+  }
+  return { needed, incomplete };
 }
 
 // ---- transactions: a push, an import, a repack --------------------------------
@@ -432,6 +525,8 @@ type Proposal = {
   updates: { ref: string; old: string; new: string }[];
   /** The largest object the push brings, uncompressed (a push's proposal only). */
   largestObject?: number;
+  /** Shallow boundaries the push sent without their whole tree: the cell refuses the push. */
+  incompleteShallow?: string[];
   largestFolder?: number;
   packs: {
     name: string;
@@ -451,6 +546,8 @@ type Txn = {
   decided: Promise<Record<string, string | null>>;
   decide: (results: Record<string, string | null>) => void;
   packs: Proposal['packs'];
+  /** The shallow boundaries a push sent. */
+  shallow: string[];
 };
 const txns = new Map<string, Txn>();
 
@@ -459,7 +556,13 @@ function newTxn(id: string, onProposal: (proposal: Proposal) => void): Txn {
   const decided = new Promise<Record<string, string | null>>((resolve) => {
     decide = resolve;
   });
-  const txn: Txn = { proposal: onProposal, decided, decide, packs: [] };
+  const txn: Txn = {
+    proposal: onProposal,
+    decided,
+    decide,
+    packs: [],
+    shallow: [],
+  };
   txns.set(id, txn);
   return txn;
 }
@@ -537,7 +640,7 @@ const stagePath = (id: string) => {
 
 async function receivePack(request: Request, txnId: string): Promise<Response> {
   const body = await requestBody(request);
-  const capabilities = await pushCapabilities(body);
+  const { shallow, capabilities } = pushHead(body);
   return framed(async (emit) => {
     const txn = newTxn(txnId, (proposal) =>
       emit(
@@ -549,6 +652,7 @@ async function receivePack(request: Request, txnId: string): Promise<Response> {
         }),
       ),
     );
+    txn.shallow = shallow;
     try {
       const child = Bun.spawn([GIT, 'receive-pack', '--stateless-rpc', REPO], {
         cwd: DIR,
@@ -596,10 +700,15 @@ async function hook(txnId: string, request: Request): Promise<Response> {
     quarantine: string;
   };
   txn.packs = await describePacks(join(quarantine, 'pack'));
+  const boundaries = await neededShallow(quarantine, txn.shallow);
   txn.proposal({
     updates,
     packs: txn.packs,
     ...(await pushedObjects(quarantine, txn.packs)),
+    shallow: boundaries.needed,
+    ...(boundaries.incomplete.length === 0
+      ? {}
+      : { incompleteShallow: boundaries.incomplete }),
   });
   const results = await txn.decided;
   decidedNow.set(txnId, results);

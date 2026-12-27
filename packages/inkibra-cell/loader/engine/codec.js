@@ -62,6 +62,8 @@ function loaderCodec() {
   /** `capability(fn)`: what stands for a function (a host capability), or undefined to refuse it. */
   function encode(value, capability) {
     const seen = new Set();
+    // (Defined, never assigned: a key may be `__proto__`.)
+    const properties = (v) => Object.fromEntries(Object.keys(v).map((key) => [key, walk(v[key])]));
     const walk = (v) => {
       if (v === undefined) return { $: 'undefined' };
       if (v === null || typeof v === 'boolean' || typeof v === 'string') return v;
@@ -102,8 +104,7 @@ function loaderCodec() {
           // A class instance crosses as its own enumerable data, as JSON would carry it.
           if (typeof v.toJSON === 'function') return walk(v.toJSON());
         }
-        const out = {};
-        for (const key of Object.keys(v)) out[key] = walk(v[key]);
+        const out = properties(v);
         return '$' in out ? { $: 'object', v: out } : out;
       } finally {
         seen.delete(v);
@@ -114,12 +115,12 @@ function loaderCodec() {
 
   /** `capability(stand)`: the function that stands for a capability here. */
   function decode(value, capability) {
+    const properties = (v) => Object.fromEntries(Object.keys(v).map((key) => [key, walk(v[key])]));
     const walk = (v) => {
       if (v === null || typeof v !== 'object') return v;
       if (Array.isArray(v)) return v.map(walk);
       if (!('$' in v)) {
-        const out = {};
-        for (const key of Object.keys(v)) out[key] = walk(v[key]);
+        const out = properties(v);
         return out;
       }
       switch (v.$) {
@@ -152,8 +153,7 @@ function loaderCodec() {
         case 'set':
           return new Set(v.v.map(walk));
         case 'object': {
-          const out = {};
-          for (const key of Object.keys(v.v)) out[key] = walk(v.v[key]);
+          const out = properties(v.v);
           return out;
         }
         case 'capability':

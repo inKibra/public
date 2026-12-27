@@ -2957,7 +2957,10 @@ impl Actor {
                 self.pending_workers.insert(request, reply);
                 self.drive(Event::WorkerRequest { request }, out);
             }
-            Message::ReleaseAll => self.drive(Event::ReleaseAll, out),
+            Message::ReleaseAll => {
+                let now_mono_ms = crate::asyncrt::mono_ms();
+                self.drive(Event::ReleaseAll { now_mono_ms }, out)
+            }
             Message::Rebalance { .. } if self.preserving => {}
             Message::Rebalance { cells, keep } => self.drive(Event::Rebalance { cells, keep }, out),
             Message::GenerationChanged {
@@ -4385,6 +4388,11 @@ impl Actor {
                         code,
                         "SELF-FENCE: node lease record no longer matches this process — halting"
                     ),
+                    celld_logic::HaltReason::DurabilityStalled => tracing::warn!(
+                        event = "durability_stalled_fence",
+                        code,
+                        "SELF-FENCE: consecutive durability proof failures exceeded threshold — halting"
+                    ),
                 }
                 let _ = self.fence.send(code);
             }
@@ -4589,3 +4597,445 @@ include!(env!("CELLD_INTERNAL_ACTOR_OBSERVERS"));
 /// (`State::authority_deadline_mono_ms`), for checks outside the actor.
 pub(crate) static AUTHORITY_UNTIL_MONO_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(u64::MAX);
+
+#[cfg(test)]
+mod durability_fencing_tests {
+    use celld_logic::durability::{
+        BundleCircuit, BUNDLE_CIRCUIT_COOLDOWN_MS, BUNDLE_CIRCUIT_FAILURE_THRESHOLD,
+        DRAIN_STALL_WINDOW_MS, STALL_FAILURES, STALL_WINDOW_MS,
+    };
+    use celld_logic::{
+        on_event, pressure::PressureConfig, CasOutcome, Channel, Config, Effect, Event, Failure,
+        HaltReason, LeaseCasOutcome, NodeLeaseSpec, OwnershipOnEvict, ProofSource, RestoreOutcome,
+        State, Timer,
+    };
+
+    fn test_config() -> Config {
+        Config {
+            max_resident: 16,
+            max_activations: 8,
+            max_evictions: 4,
+            max_releases: 4,
+            alarm_resident_ms: 0,
+            require_node_lease: true,
+            peer_protocol: 1,
+            operation_deadline_ms: None,
+            alarm_deadline_ms: None,
+            owner_log_recovery_backoff_ms: 100,
+            owner_log_recovery_attempts: 3,
+            idle_evict_ms: None,
+            pressure: PressureConfig::default(),
+            max_outbound_websockets: 8,
+            ownership_on_evict: OwnershipOnEvict::Release,
+        }
+    }
+
+    fn leased_state() -> State {
+        let mut state = State::new("node-1", test_config());
+        let effects = on_event(
+            &mut state,
+            Event::StartNodeLease {
+                now_ms: 1_000,
+                now_mono_ms: 1_000,
+                spec: NodeLeaseSpec {
+                    addr: "10.0.0.1:7001".to_string(),
+                    peer_protocol: 1,
+                    generation: "gen-1".to_string(),
+                    resume_generation: None,
+                    ttl_ms: 3_600_000,
+                },
+            },
+        );
+        let read_op = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::ReadSelfNodeLease { op } => Some(*op),
+                _ => None,
+            })
+            .expect("StartNodeLease must emit ReadSelfNodeLease");
+        let effects = on_event(
+            &mut state,
+            Event::SelfNodeLeaseRead {
+                op: read_op,
+                now_ms: 1_005,
+                now_mono_ms: 1_005,
+                result: Ok(None),
+            },
+        );
+        let cas_op = effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::CasNodeLease { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("SelfNodeLeaseRead(None) must emit CasNodeLease");
+        on_event(
+            &mut state,
+            Event::NodeLeaseCasCompleted {
+                op: cas_op,
+                now_mono_ms: 1_010,
+                result: Ok(LeaseCasOutcome::Applied {
+                    etag: "etag-1".to_string(),
+                }),
+                stamped_log_state: None,
+            },
+        );
+        assert!(state.node_authoritative());
+        state
+    }
+
+    fn activate_cell(state: &mut State, req_id: u64, cell: &str) -> u64 {
+        let mut effects = on_event(
+            state,
+            Event::Request {
+                request: req_id,
+                cell: cell.to_string(),
+            },
+        );
+        let read_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::ReadOwner { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("Request must emit ReadOwner");
+        effects = on_event(
+            state,
+            Event::OwnerRead {
+                op: read_op,
+                now_ms: 1_020,
+                result: Ok(None),
+            },
+        );
+        let cas_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::CasOwner { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("OwnerRead(None) must emit CasOwner");
+        effects = on_event(
+            state,
+            Event::OwnerCasCompleted {
+                op: cas_op,
+                result: Ok(CasOutcome::Applied),
+            },
+        );
+        let restore_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Restore { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("CasOwner(Applied) must emit Restore");
+        effects = on_event(
+            state,
+            Event::RestoreCompleted {
+                op: restore_op,
+                result: Ok(RestoreOutcome {
+                    restored: true,
+                    alarm: None,
+                }),
+            },
+        );
+        let start_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::StartRuntime { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("RestoreCompleted must emit StartRuntime");
+        effects = on_event(
+            state,
+            Event::RuntimeStarted {
+                op: start_op,
+                isolate: None,
+                generation: 0,
+                result: Ok(()),
+            },
+        );
+        let pub_op = effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::Publish { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("RuntimeStarted must emit Publish");
+        let _ = on_event(
+            state,
+            Event::Published {
+                op: pub_op,
+                result: Ok(()),
+            },
+        );
+        1
+    }
+
+    fn open_write_barrier(state: &mut State, req_id: u64, output_id: u64, pos: u64) -> u64 {
+        let effects = on_event(
+            state,
+            Event::Output {
+                request: req_id,
+                channel: Channel::Response,
+                output: output_id,
+                position: Some(pos),
+                observed: None,
+                epoch: None,
+            },
+        );
+        effects
+            .iter()
+            .find_map(|e| match e {
+                Effect::AwaitDurable { op, .. } => Some(*op),
+                _ => None,
+            })
+            .expect("write Output must open AwaitDurable barrier")
+    }
+
+    /// Moves the core's clock, and nothing else: a timer nothing waits for.
+    fn clock(state: &mut State, now_ms: u64) {
+        let timer = Timer::QueuedActivation {
+            cell: "nobody".to_string(),
+            generation: 0,
+        };
+        on_event(
+            state,
+            Event::TimerFired {
+                timer,
+                now_ms,
+                now_mono_ms: now_ms,
+            },
+        );
+    }
+
+    fn stalled(effects: &[Effect]) -> bool {
+        effects.iter().any(|effect| {
+            matches!(
+                effect,
+                Effect::Halt {
+                    code: 3,
+                    reason: HaltReason::DurabilityStalled
+                }
+            )
+        })
+    }
+
+    /// A write of `cell` whose proof ends as `result`; whether the node halts.
+    fn write(state: &mut State, request: u64, cell: &str, result: Result<u64, Failure>) -> bool {
+        activate_cell(state, request, cell);
+        let op = open_write_barrier(state, request, request, 1);
+        let source = ProofSource::Fleet;
+        stalled(&on_event(
+            state,
+            Event::DurableReached { op, result, source },
+        ))
+    }
+
+    const START: u64 = 10_000;
+
+    #[test]
+    fn a_node_that_proves_nothing_for_a_minute_gives_itself_up() {
+        let mut state = leased_state();
+        let last = u64::from(STALL_FAILURES) - 1;
+        for i in 0..=last {
+            clock(&mut state, START + STALL_WINDOW_MS * i / last);
+            let halted = write(
+                &mut state,
+                100 + i,
+                &format!("cell-{i}"),
+                Err(Failure::Ambiguous),
+            );
+            assert_eq!(halted, i == last, "failure {i}");
+            assert_eq!(state.is_fenced(), i == last);
+        }
+        assert!(!state.node_authoritative());
+    }
+
+    /// Every write that waits on the store fails when it stalls for one
+    /// budget: many failures, one stall, and the store may be back already.
+    #[test]
+    fn one_stall_of_the_store_fences_nobody() {
+        let mut state = leased_state();
+        clock(&mut state, START);
+        for i in 0..12 {
+            let cell = format!("cell-{i}");
+            assert!(!write(&mut state, 100 + i, &cell, Err(Failure::Ambiguous)));
+        }
+        assert!(!state.is_fenced());
+    }
+
+    /// An object that can never be proven moves with its owner: if it could
+    /// halt a node by itself, it would halt the fleet's nodes one by one.
+    #[test]
+    fn one_object_that_cannot_be_proven_fences_nobody() {
+        let mut state = leased_state();
+        for i in 0..12 {
+            clock(&mut state, START + STALL_WINDOW_MS * i);
+            let facet = format!("object/facet-{i}");
+            assert!(!write(&mut state, 100 + i, &facet, Err(Failure::Ambiguous)));
+        }
+        assert!(!state.is_fenced());
+    }
+
+    #[test]
+    fn a_proof_ends_the_run_of_failures() {
+        let mut state = leased_state();
+        for i in 0..12 {
+            clock(&mut state, START + STALL_WINDOW_MS / 4 * i);
+            let result = if i % 4 == 3 {
+                Ok(1)
+            } else {
+                Err(Failure::Ambiguous)
+            };
+            assert!(!write(&mut state, 100 + i, &format!("cell-{i}"), result));
+        }
+        assert!(!state.is_fenced());
+    }
+
+    #[test]
+    fn ownership_verification_loss_does_not_count_as_node_durability_stall() {
+        let mut state = leased_state();
+        for i in 0..u64::from(STALL_FAILURES + 2) {
+            let req = 500 + i;
+            clock(&mut state, START + STALL_WINDOW_MS * i);
+            activate_cell(&mut state, req, &format!("stolen-{i}"));
+            let op = open_write_barrier(&mut state, req, req, 1);
+            let effects = on_event(
+                &mut state,
+                Event::DurableReached {
+                    op,
+                    result: Ok(1),
+                    source: ProofSource::Bucket,
+                },
+            );
+            assert!(effects
+                .iter()
+                .any(|e| matches!(e, Effect::VerifyOwnership { op: vop, .. } if *vop == op)));
+            let effects = on_event(
+                &mut state,
+                Event::OwnershipVerified {
+                    op,
+                    result: Err(Failure::Definite),
+                },
+            );
+            assert!(!effects.iter().any(|e| matches!(e, Effect::Halt { .. })));
+            assert!(!state.is_fenced());
+        }
+    }
+
+    /// An idle cell may have nothing to upload: its eviction's proof does not
+    /// show that the node can still upload, and an outage has many of them.
+    #[test]
+    fn an_idle_cells_eviction_does_not_end_the_run_of_failures() {
+        let mut state = leased_state();
+        let last = u64::from(STALL_FAILURES) - 1;
+        for i in 0..=last {
+            clock(&mut state, START + STALL_WINDOW_MS * i / last);
+            let halted = write(
+                &mut state,
+                100 + i,
+                &format!("cell-{i}"),
+                Err(Failure::Ambiguous),
+            );
+            assert_eq!(halted, i == last, "failure {i}");
+            if i == last {
+                break;
+            }
+            let (request, cell) = (700 + i, format!("idle-{i}"));
+            activate_cell(&mut state, request, &cell);
+            on_event(&mut state, Event::ActivityFinished { request });
+            let op = on_event(&mut state, Event::Evict { cell })
+                .iter()
+                .find_map(|effect| match effect {
+                    Effect::EnsureDurable { op, .. } => Some(*op),
+                    _ => None,
+                })
+                .expect("an eviction proves its cell first");
+            let result = Ok(());
+            on_event(&mut state, Event::DurabilityChecked { op, result });
+        }
+        assert!(state.is_fenced());
+    }
+
+    /// Starts a handoff of `cells` and answers their proofs' operations.
+    fn hand_off(state: &mut State, cells: &[&str]) -> Vec<u64> {
+        for (request, cell) in (600..).zip(cells) {
+            activate_cell(state, request, cell);
+            on_event(state, Event::ActivityFinished { request });
+        }
+        // (The core's clock never goes back: this leaves it where it is.)
+        let effects = on_event(state, Event::ReleaseAll { now_mono_ms: 0 });
+        assert!(!stalled(&effects));
+        effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::EnsureDurable { op, .. } => Some(*op),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Failures from before a handoff do not end it untried: a quiet node's
+    /// can be hours old, and a node that halts hands nothing over.
+    #[test]
+    fn a_handoff_is_tried_and_ends_once_nothing_can_be_proven() {
+        let mut state = leased_state();
+        clock(&mut state, START);
+        for i in 0..3 {
+            write(
+                &mut state,
+                100 + i,
+                &format!("old-{i}"),
+                Err(Failure::Ambiguous),
+            );
+        }
+        let proofs = hand_off(&mut state, &["a", "b"]);
+        assert_eq!(proofs.len(), 2);
+        clock(&mut state, START + DRAIN_STALL_WINDOW_MS);
+        let result = Err(Failure::Ambiguous);
+        let checked = |op| Event::DurabilityChecked { op, result };
+        assert!(!stalled(&on_event(&mut state, checked(proofs[0]))));
+        assert!(stalled(&on_event(&mut state, checked(proofs[1]))));
+        assert!(state.is_fenced());
+    }
+
+    #[test]
+    fn a_handoff_that_still_proves_cells_goes_on_past_two_that_fail() {
+        let mut state = leased_state();
+        clock(&mut state, START);
+        let proofs = hand_off(&mut state, &["a", "b", "c"]);
+        assert_eq!(proofs.len(), 3);
+        clock(&mut state, START + 2 * DRAIN_STALL_WINDOW_MS);
+        for (op, result) in
+            proofs
+                .into_iter()
+                .zip([Ok(()), Err(Failure::Ambiguous), Err(Failure::Ambiguous)])
+        {
+            let effects = on_event(&mut state, Event::DurabilityChecked { op, result });
+            assert!(!stalled(&effects));
+        }
+        assert!(!state.is_fenced());
+    }
+
+    #[test]
+    fn bundle_circuit_breaker_opens_at_threshold_and_closes_after_cooldown_or_success() {
+        let mut circuit = BundleCircuit::new();
+        assert!(!circuit.is_open(1_000));
+        for i in 0..(BUNDLE_CIRCUIT_FAILURE_THRESHOLD - 1) {
+            let tripped = circuit.record_failure(1_000 + u64::from(i) * 100);
+            assert!(!tripped);
+            assert!(!circuit.is_open(1_000 + u64::from(i) * 100));
+        }
+        // Hitting threshold opens the circuit for BUNDLE_CIRCUIT_COOLDOWN_MS.
+        let tripped = circuit.record_failure(2_000);
+        assert!(tripped);
+        assert!(circuit.is_open(2_000));
+        assert!(circuit.is_open(2_000 + BUNDLE_CIRCUIT_COOLDOWN_MS - 1));
+        // Cooldown expiry closes it for probing.
+        assert!(!circuit.is_open(2_000 + BUNDLE_CIRCUIT_COOLDOWN_MS));
+        // A credited PUT resets failure counter completely.
+        circuit.record_success();
+        assert_eq!(circuit.consecutive_failures(), 0);
+        assert!(!circuit.is_open(2_000));
+    }
+}

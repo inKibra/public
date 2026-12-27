@@ -65,6 +65,7 @@
       "name": "@inkibra-cell/cloudflare",
       "version": "0.0.0",
       "devDependencies": {
+        "@cfworker/json-schema": "4.1.1",
         "@cloudflare/containers": "0.3.7",
         "@types/bun": "catalog:",
       },
@@ -86,6 +87,10 @@
         "@types/bun": "catalog:",
         "miniflare": "4.20260730.0",
       },
+    },
+    "packages/inkibra-cell/embed": {
+      "name": "@inkibra-cell/embed",
+      "version": "0.0.0",
     },
     "packages/inkibra-cell/executor": {
       "name": "@inkibra-cell/executor-spike",
@@ -184,7 +189,7 @@
     },
     "packages/inkibra/cell": {
       "name": "@inkibra/cell",
-      "version": "1.0.10",
+      "version": "1.0.11",
       "dependencies": {
         "@inkibra/dal-connection": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -201,7 +206,7 @@
     },
     "packages/inkibra/cell-runtime": {
       "name": "@inkibra/cell-runtime",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/api-base": "workspace:*",
@@ -238,7 +243,7 @@
     },
     "packages/inkibra/dal-connection": {
       "name": "@inkibra/dal-connection",
-      "version": "6.10.2",
+      "version": "6.11.0",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/error-base": "workspace:*",
@@ -263,7 +268,7 @@
     },
     "packages/inkibra/denzel-bun": {
       "name": "@inkibra/denzel-bun",
-      "version": "1.0.13",
+      "version": "1.0.15",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/build-pack": "workspace:*",
@@ -305,7 +310,7 @@
     },
     "packages/inkibra/denzel-cloudflare": {
       "name": "@inkibra/denzel-cloudflare",
-      "version": "1.1.11",
+      "version": "1.1.13",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/crypto-jwt-claim": "workspace:*",
@@ -354,7 +359,7 @@
     },
     "packages/inkibra/example-web-app": {
       "name": "@inkibra/example-web-app",
-      "version": "0.1.30",
+      "version": "0.1.32",
       "dependencies": {
         "@inkibra/build-pack": "workspace:*",
         "@inkibra/denzel-bun": "workspace:*",
@@ -438,7 +443,7 @@
     },
     "packages/inkibra/router": {
       "name": "@inkibra/router",
-      "version": "2.0.0",
+      "version": "2.0.1",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -468,7 +473,7 @@
     },
     "packages/inkibra/router-runtime": {
       "name": "@inkibra/router-runtime",
-      "version": "0.7.2",
+      "version": "0.8.0",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/crypto-jwt-claim": "workspace:*",
@@ -505,7 +510,7 @@
     },
     "packages/inkibra/site-driver-cli": {
       "name": "@inkibra/site-driver-cli",
-      "version": "0.3.11",
+      "version": "0.3.12",
       "bin": {
         "site-driver": "./cli.ts",
       },
@@ -519,7 +524,7 @@
     },
     "packages/inkibra/site-driver-core": {
       "name": "@inkibra/site-driver-core",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/build-pack": "workspace:*",
@@ -529,7 +534,7 @@
     },
     "packages/inkibra/site-driver-react": {
       "name": "@inkibra/site-driver-react",
-      "version": "0.2.20",
+      "version": "0.3.0",
       "dependencies": {
         "@inkibra/site-driver-core": "workspace:*",
       },
@@ -548,7 +553,7 @@
     },
     "packages/inkibra/site-driver-workers": {
       "name": "@inkibra/site-driver-workers",
-      "version": "0.3.21",
+      "version": "0.4.0",
       "dependencies": {
         "@cloudflare/workers-types": "catalog:",
         "@inkibra/api-base": "workspace:*",
@@ -591,7 +596,7 @@
     },
     "packages/inkibra/streams-api": {
       "name": "@inkibra/streams-api",
-      "version": "3.2.2",
+      "version": "3.2.4",
       "dependencies": {
         "@inkibra/cell": "workspace:*",
         "@inkibra/error-base": "workspace:*",
@@ -607,7 +612,7 @@
     },
     "packages/inkibra/streams-runtime": {
       "name": "@inkibra/streams-runtime",
-      "version": "0.4.2",
+      "version": "0.4.4",
       "dependencies": {
         "@inkibra/dal-connection": "workspace:*",
         "@inkibra/logger": "workspace:*",
@@ -774,7 +779,7 @@
     },
     "packages/inkibra/workflow-api": {
       "name": "@inkibra/workflow-api",
-      "version": "6.2.2",
+      "version": "6.2.4",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/cell": "workspace:*",
@@ -792,7 +797,7 @@
     },
     "packages/inkibra/workflow-runtime": {
       "name": "@inkibra/workflow-runtime",
-      "version": "2.6.6",
+      "version": "2.6.8",
       "dependencies": {
         "@inkibra/api-base": "workspace:*",
         "@inkibra/cell": "workspace:*",
@@ -1084,6 +1089,8 @@
     "@inkibra-cell/cloudflare": ["@inkibra-cell/cloudflare@workspace:packages/inkibra-cell/cloudflare"],
 
     "@inkibra-cell/drills": ["@inkibra-cell/drills@workspace:packages/inkibra-cell/drills"],
+
+    "@inkibra-cell/embed": ["@inkibra-cell/embed@workspace:packages/inkibra-cell/embed"],
 
     "@inkibra-cell/executor-spike": ["@inkibra-cell/executor-spike@workspace:packages/inkibra-cell/executor"],
 

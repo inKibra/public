@@ -173,11 +173,15 @@ export class CellWebSocket extends EventTarget {
   /** The Workers API without hibernation: this cell handles the socket's events itself, while it runs. */
   accept(): void {
     if (this.#local !== undefined) {
-      if (this.#local.accepted) return;
-      this.#local.accepted = true;
+      if (this.listening) return;
       this.listening = true;
-      for (const event of this.#local.waiting.splice(0))
-        this.dispatchEvent(event);
+      // What waited is heard once the code that accepts has run on: it adds
+      // its listeners after `accept()`, as Workers lets it.
+      const local = this.#local;
+      queueMicrotask(() => {
+        local.accepted = true;
+        for (const event of local.waiting.splice(0)) this.dispatchEvent(event);
+      });
       return;
     }
     const request = requests.getStore();

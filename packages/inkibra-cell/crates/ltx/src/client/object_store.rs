@@ -1310,6 +1310,13 @@ impl S3RangeReader {
                 .limit(8192)
                 .read_to_string()
                 .unwrap_or_default();
+            // AWS S3 returns HTTP 400 Bad Request with `<Code>ExpiredToken</Code>`
+            // (not 403 Forbidden) when an EC2 IMDSv2 / STS session token expires.
+            // Map it to Error::Forbidden so `read_range` refreshes ambient role
+            // credentials instead of permanently failing every subsequent page fault.
+            if is_expired_token_response(status, &detail) {
+                return Err(Error::Forbidden);
+            }
             // Not transient: the retry below is for transport errors only.
             return Err(Error::Other(
                 format!("paged get: {status} for range {offset}+{len} of {url}: {detail}").into(),
@@ -1359,8 +1366,14 @@ impl RangeReader for S3RangeReader {
                 // final.
                 Err(Error::Forbidden) if !refreshed && self.provider.is_some() => {
                     refreshed = true;
-                    match refresh_aws_credential(self.provider.as_ref().unwrap()) {
-                        Some(fresh) => *self.credential.write().unwrap() = fresh,
+                    let prev_token = self.credential.read().unwrap().token.clone();
+                    let from_provider = refresh_aws_credential(self.provider.as_ref().unwrap());
+                    let fresh = match from_provider {
+                        Some(cred) if cred.token != prev_token => Some(cred),
+                        _ => fetch_imds_v2_credential().or(from_provider),
+                    };
+                    match fresh {
+                        Some(cred) => *self.credential.write().unwrap() = cred,
                         None => return Err(Error::Forbidden),
                     }
                 }
@@ -1392,6 +1405,114 @@ pub fn refresh_aws_credential(
     .join()
     .ok()
     .flatten()
+}
+
+fn is_expired_token_response(status: http::StatusCode, body: &str) -> bool {
+    status == http::StatusCode::BAD_REQUEST
+        && (body.contains("<Code>ExpiredToken</Code>")
+            || body.contains("<Code>TokenRefreshRequired</Code>")
+            || body.contains("<Code>InvalidToken</Code>"))
+}
+
+/// One metadata request's budget. The service is on the node and answers in
+/// milliseconds, and the fault that waits for it holds every cell on the node
+/// (see the agent above).
+const IMDS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Synchronous IMDSv2 fallback when `object_store`'s `AwsCredentialProvider`
+/// either fails on the helper Tokio runtime or returns a stale cached token
+/// matching the one S3 just rejected.
+///
+/// Only where the instance's role is what the provider itself reads: a process
+/// given a role of its own (web identity, a container's or a pod's
+/// credentials) must not carry on as the machine's.
+fn fetch_imds_v2_credential() -> Option<Arc<AwsCredential>> {
+    let own_role = [
+        "AWS_WEB_IDENTITY_TOKEN_FILE",
+        "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+        "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some());
+    if own_role {
+        return None;
+    }
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(IMDS_TIMEOUT))
+        .http_status_as_error(false)
+        // Credentials: straight to the metadata service, through no proxy.
+        .proxy(None)
+        .build()
+        .new_agent();
+    let token = agent
+        .put("http://169.254.169.254/latest/api/token")
+        .header("X-aws-ec2-metadata-token-ttl-seconds", "60")
+        .send_empty()
+        .ok()
+        .filter(|r| r.status() == http::StatusCode::OK)?
+        .body_mut()
+        .with_config()
+        .limit(4096)
+        .read_to_string()
+        .ok()?;
+    let role = agent
+        .get("http://169.254.169.254/latest/meta-data/iam/security-credentials/")
+        .header("X-aws-ec2-metadata-token", token.trim())
+        .call()
+        .ok()
+        .filter(|r| r.status() == http::StatusCode::OK)?
+        .body_mut()
+        .with_config()
+        .limit(4096)
+        .read_to_string()
+        .ok()?;
+    let role = role.lines().next()?.trim();
+    if role.is_empty() {
+        return None;
+    }
+    let url = format!("http://169.254.169.254/latest/meta-data/iam/security-credentials/{role}");
+    let body = agent
+        .get(&url)
+        .header("X-aws-ec2-metadata-token", token.trim())
+        .call()
+        .ok()
+        .filter(|r| r.status() == http::StatusCode::OK)?
+        .body_mut()
+        .with_config()
+        .limit(16384)
+        .read_to_string()
+        .ok()?;
+    parse_imds_credential_json(&body)
+}
+
+fn extract_json_string(body: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after_key = body.split_once(&needle)?.1;
+    let after_colon = after_key.trim_start().strip_prefix(':')?.trim_start();
+    let mut chars = after_colon.strip_prefix('"')?.chars();
+    let mut out = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(out),
+            '\\' => out.push(chars.next()?),
+            other => out.push(other),
+        }
+    }
+    None
+}
+
+fn parse_imds_credential_json(body: &str) -> Option<Arc<AwsCredential>> {
+    let key_id = extract_json_string(body, "AccessKeyId")?;
+    let secret_key = extract_json_string(body, "SecretAccessKey")?;
+    let token = extract_json_string(body, "Token");
+    if key_id.is_empty() || secret_key.is_empty() {
+        return None;
+    }
+    Some(Arc::new(AwsCredential {
+        key_id,
+        secret_key,
+        token,
+    }))
 }
 
 #[cfg(test)]
@@ -1434,5 +1555,41 @@ mod store_range_reader_tests {
         });
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_millis(700), "eight reads of 150 ms took {took:?}");
+    }
+
+    #[test]
+    fn s3_400_expired_token_maps_to_credential_refresh() {
+        assert!(is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>ExpiredToken</Code><Message>The provided token has expired.</Message></Error>",
+        ));
+        assert!(is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>TokenRefreshRequired</Code></Error>",
+        ));
+        assert!(is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>InvalidToken</Code></Error>",
+        ));
+        assert!(!is_expired_token_response(
+            http::StatusCode::BAD_REQUEST,
+            "<Error><Code>InvalidArgument</Code></Error>",
+        ));
+        assert!(!is_expired_token_response(
+            http::StatusCode::NOT_FOUND,
+            "<Error><Code>NoSuchKey</Code></Error>",
+        ));
+    }
+
+    #[test]
+    fn parses_imds_v2_credential_json() {
+        let cred = parse_imds_credential_json(
+            r#"{"Code":"Success","AccessKeyId":"ASIA123","SecretAccessKey":"sec456","Token":"tok789"}"#,
+        )
+        .expect("must parse IMDSv2 credential payload");
+        assert_eq!(cred.key_id, "ASIA123");
+        assert_eq!(cred.secret_key, "sec456");
+        assert_eq!(cred.token.as_deref(), Some("tok789"));
+        assert!(parse_imds_credential_json("{}").is_none());
     }
 }

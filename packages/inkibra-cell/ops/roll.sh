@@ -93,7 +93,7 @@ for old in "${OLD[@]}"; do
   if [ -n "${KEEP_LOGS:-}" ]; then
     mkdir -p "$KEEP_LOGS"
     timeout 120 gcloud compute ssh "$old" --zone "$(zone_of "$old")" --tunnel-through-iap --quiet \
-      --strict-host-key-checking=no --command 'sudo systemctl stop celld; sudo grep -v log_ship_loop /var/lib/cell/celld.log | gzip -c' \
+      --strict-host-key-checking=no --command 'sudo systemctl stop celld; sudo sh -c "for f in \$(ls -1 /var/lib/cell/celld.log.*.gz 2>/dev/null | sort -t. -k3,3nr); do zcat \$f; done; [ -f /var/lib/cell/celld.log.1 ] && cat /var/lib/cell/celld.log.1; cat /var/lib/cell/celld.log" | grep -v log_ship_loop | gzip -c' \
       2>/dev/null > "$KEEP_LOGS/celld-$old.log.gz" || log "could not save $old's log"
   fi
   log "deleting $old (it drains to its peers)"

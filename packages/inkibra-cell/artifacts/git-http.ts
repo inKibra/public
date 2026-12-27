@@ -1,7 +1,7 @@
 // The git remote's front door: `/git/<namespace>/<repo>.git/...` goes to the
 // repository's cell, which authorises the token and runs git in its container.
 
-import { MAX_PUSH_BYTES, PUSH_BYTES_HEADER, pushHead } from './receive';
+import { maxPushBytes, PUSH_BYTES_HEADER, pushHead } from './receive';
 import { validateRepoName } from './validate';
 
 const ROUTE = /^\/git\/([^/]+)\/([^/]+)\.git(\/.*)?$/;
@@ -26,6 +26,7 @@ export function gitRoute(
  */
 async function readPush(
   stream: ReadableStream<Uint8Array>,
+  limit: number,
 ): Promise<{ body: Uint8Array<ArrayBuffer>; bytes: number }> {
   const reader = stream.getReader();
   /** One buffer of what was kept, each part copied once. */
@@ -47,7 +48,7 @@ async function readPush(
     bytes += value.length;
     if (kept === null) continue;
     kept.push(value);
-    if (bytes <= MAX_PUSH_BYTES) continue;
+    if (bytes <= limit) continue;
     // The commands come first: found in one pass over what was kept.
     head = pushHead(whole(kept, bytes)).head.slice();
     kept = null;
@@ -71,6 +72,8 @@ export async function serveGit(
     namespace: string,
     name: string,
   ) => { fetch(request: Request): Promise<Response> },
+  /** The namespace's per-push limit (`ArtifactsSettings.maxPushBytes`); unset, `maxPushBytes()`. */
+  options: { maxPushBytes?: number } = {},
 ): Promise<Response> {
   try {
     validateRepoName(route.name);
@@ -84,13 +87,13 @@ export async function serveGit(
     !new URL(request.url).pathname.endsWith('/git-receive-pack')
   )
     return cell.fetch(request);
-  const push = await readPush(request.body);
+  const limit = options.maxPushBytes ?? maxPushBytes();
+  const push = await readPush(request.body, limit);
   const headers = new Headers(request.headers);
   // (The body's length is the new request's to say.)
   headers.delete('content-length');
   headers.delete(PUSH_BYTES_HEADER);
-  if (push.bytes > MAX_PUSH_BYTES)
-    headers.set(PUSH_BYTES_HEADER, String(push.bytes));
+  if (push.bytes > limit) headers.set(PUSH_BYTES_HEADER, String(push.bytes));
   return cell.fetch(
     new Request(request.url, {
       method: 'POST',

@@ -834,6 +834,11 @@ pub struct State {
     memory_headroom: bool,
     /// Which resource is holding the latch, for the effect the shell logs.
     shed_reason: Option<&'static str>,
+    /// The proofs that failed since the last one that landed, of a write
+    /// (`AwaitDurable`) or an eviction (`EnsureDurable`): once they say this
+    /// node has stalled, it self-fences instead of renewing its lease over
+    /// cells it cannot serve.
+    durability_stall: durability::DurabilityStall,
 }
 
 impl State {
@@ -899,6 +904,7 @@ impl State {
             shedding: false,
             memory_headroom: false,
             shed_reason: None,
+            durability_stall: durability::DurabilityStall::default(),
         }
     }
 
@@ -3574,6 +3580,17 @@ impl State {
         effects.push(Effect::Halt { code: 3, reason });
     }
 
+    /// A proof of `cell` failed: once this node can prove nothing any more it
+    /// gives itself up, so its peers adopt its cells.
+    pub(crate) fn note_unproven(&mut self, cell: &str, effects: &mut Vec<Effect>) {
+        let stalled = self
+            .durability_stall
+            .failed(cell, self.now_mono_ms, self.draining);
+        if stalled && self.config.require_node_lease && !self.fenced {
+            self.fence_node(HaltReason::DurabilityStalled, effects);
+        }
+    }
+
     fn request(
         &mut self,
         request: RequestId,
@@ -5484,6 +5501,10 @@ impl State {
         };
         match result {
             Ok(()) => {
+                // (`DurabilityStall`: while it serves, only a write's proof counts.)
+                if self.draining {
+                    self.durability_stall.restart(now);
+                }
                 // Minted inline: `cell` still borrows the map, and field
                 // accesses split where a method call cannot.
                 let stop = self.next_op;
@@ -5515,6 +5536,7 @@ impl State {
                 cell.eviction_refused_mono_ms = Some(now);
                 self.eviction_permits.remove(&id);
                 self.finish_eviction(op, Err(EvictError::Failed(reason)), effects);
+                self.note_unproven(&id, effects);
             }
         }
     }
@@ -5624,6 +5646,10 @@ impl State {
     /// thousands turns its own shutdown into the restore storm the eviction
     /// bound exists to prevent, and trips the `validate` ceiling besides.
     fn release_all(&mut self, effects: &mut Vec<Effect>) {
+        if !self.draining {
+            // What failed before says nothing of the handoff: it is tried.
+            self.durability_stall.restart(self.now_mono_ms);
+        }
         self.draining = true;
         self.pump_release(effects);
     }
@@ -6794,6 +6820,7 @@ fn event_mono_ms(event: &Event) -> Option<u64> {
         | Event::AlarmObserved { now_mono_ms, .. }
         | Event::AlarmFinished { now_mono_ms, .. }
         | Event::LoadSampled { now_mono_ms, .. }
+        | Event::ReleaseAll { now_mono_ms }
         | Event::GenerationChanged { now_mono_ms, .. } => Some(*now_mono_ms),
         _ => None,
     }
@@ -7002,7 +7029,7 @@ pub fn on_event(state: &mut State, event: Event) -> Vec<Effect> {
             state.invalidate_remote(&cell, &node, epoch)
         }
         Event::NodeFenced => state.fence_node(HaltReason::NodeLeaseExpired, &mut effects),
-        Event::ReleaseAll => state.release_all(&mut effects),
+        Event::ReleaseAll { .. } => state.release_all(&mut effects),
         Event::Rebalance { cells, keep } => state.rebalance(cells, &keep, &mut effects),
     }
     state.pump_activations(&mut effects);

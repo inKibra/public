@@ -1,0 +1,616 @@
+{
+  "about": "drills/embeddings-eval/run.ts on the cases in drills/embeddings-eval/cases. Recall counts the fully right documents (a recall case's passage; a ranking case's `direct` candidates); ndcg@10 also credits a ranking case's same-topic candidates.",
+  "tasks": [
+    {
+      "name": "docs-recall",
+      "documents": 571,
+      "queries": 60
+    },
+    {
+      "name": "context-ranking",
+      "documents": 96,
+      "queries": 36
+    },
+    {
+      "name": "duplicates",
+      "texts": 60
+    },
+    {
+      "name": "routing",
+      "labels": 8,
+      "messages": 40
+    }
+  ],
+  "bm25": {
+    "docs-recall": {
+      "recall@1": 0.133,
+      "recall@5": 0.458,
+      "recall@10": 0.542,
+      "recall@20": 0.683,
+      "mrr": 0.266,
+      "ndcg@10": 0.319
+    },
+    "context-ranking": {
+      "recall@1": 0.102,
+      "recall@5": 0.25,
+      "recall@10": 0.356,
+      "recall@20": 0.463,
+      "mrr": 0.288,
+      "ndcg@10": 0.245
+    }
+  },
+  "models": [
+    {
+      "model": "bekko-static-v1-slim-32k-256 (the node's, encoders provider)",
+      "dimensions": 256,
+      "measuredOn": "this machine, cell-embedd asked over its pipe (one process, one thread)",
+      "timing": {
+        "queryMs": {
+          "p50": 0.072,
+          "p95": 0.099
+        },
+        "documentMsEach": 0.03
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.217,
+          "recall@5": 0.442,
+          "recall@10": 0.558,
+          "recall@20": 0.642,
+          "mrr": 0.335,
+          "ndcg@10": 0.378
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.183,
+          "recall@5": 0.592,
+          "recall@10": 0.642,
+          "recall@20": 0.717,
+          "mrr": 0.364,
+          "ndcg@10": 0.424
+        },
+        "context-ranking": {
+          "recall@1": 0.236,
+          "recall@5": 0.62,
+          "recall@10": 0.653,
+          "recall@20": 0.81,
+          "mrr": 0.564,
+          "ndcg@10": 0.49
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.139,
+          "recall@5": 0.472,
+          "recall@10": 0.588,
+          "recall@20": 0.676,
+          "mrr": 0.43,
+          "ndcg@10": 0.394
+        },
+        "duplicates": {
+          "accuracy@1": 0.483
+        },
+        "routing": {
+          "accuracy": 0.65
+        }
+      }
+    },
+    {
+      "model": "potion-retrieval-32m (the node's, encoders provider)",
+      "dimensions": 512,
+      "measuredOn": "this machine, cell-embedd asked over its pipe (one process, one thread)",
+      "timing": {
+        "queryMs": {
+          "p50": 0.092,
+          "p95": 0.117
+        },
+        "documentMsEach": 0.055
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.233,
+          "recall@5": 0.492,
+          "recall@10": 0.575,
+          "recall@20": 0.658,
+          "mrr": 0.337,
+          "ndcg@10": 0.384
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.167,
+          "recall@5": 0.508,
+          "recall@10": 0.608,
+          "recall@20": 0.708,
+          "mrr": 0.342,
+          "ndcg@10": 0.395
+        },
+        "context-ranking": {
+          "recall@1": 0.222,
+          "recall@5": 0.602,
+          "recall@10": 0.681,
+          "recall@20": 0.824,
+          "mrr": 0.536,
+          "ndcg@10": 0.522
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.199,
+          "recall@5": 0.44,
+          "recall@10": 0.556,
+          "recall@20": 0.736,
+          "mrr": 0.461,
+          "ndcg@10": 0.404
+        },
+        "duplicates": {
+          "accuracy@1": 0.517
+        },
+        "routing": {
+          "accuracy": 0.675
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-base-en-v1.5 (cls)",
+      "dimensions": 768,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 10.369,
+          "p95": 17.258
+        },
+        "documentMsEach": 105.746
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.45,
+          "recall@5": 0.675,
+          "recall@10": 0.742,
+          "recall@20": 0.817,
+          "mrr": 0.561,
+          "ndcg@10": 0.597
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.367,
+          "recall@5": 0.617,
+          "recall@10": 0.683,
+          "recall@20": 0.8,
+          "mrr": 0.505,
+          "ndcg@10": 0.535
+        },
+        "context-ranking": {
+          "recall@1": 0.356,
+          "recall@5": 0.792,
+          "recall@10": 0.917,
+          "recall@20": 0.935,
+          "mrr": 0.751,
+          "ndcg@10": 0.652
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.181,
+          "recall@5": 0.468,
+          "recall@10": 0.634,
+          "recall@20": 0.852,
+          "mrr": 0.495,
+          "ndcg@10": 0.443
+        },
+        "duplicates": {
+          "accuracy@1": 0.95
+        },
+        "routing": {
+          "accuracy": 0.8
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-base-en-v1.5 (cls, query prefix)",
+      "dimensions": 768,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 12.19,
+          "p95": 15.426
+        },
+        "documentMsEach": 106.193
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.45,
+          "recall@5": 0.692,
+          "recall@10": 0.758,
+          "recall@20": 0.817,
+          "mrr": 0.569,
+          "ndcg@10": 0.608
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.367,
+          "recall@5": 0.617,
+          "recall@10": 0.683,
+          "recall@20": 0.8,
+          "mrr": 0.512,
+          "ndcg@10": 0.54
+        },
+        "context-ranking": {
+          "recall@1": 0.403,
+          "recall@5": 0.824,
+          "recall@10": 0.903,
+          "recall@20": 0.963,
+          "mrr": 0.758,
+          "ndcg@10": 0.666
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.181,
+          "recall@5": 0.523,
+          "recall@10": 0.648,
+          "recall@20": 0.824,
+          "mrr": 0.497,
+          "ndcg@10": 0.449
+        },
+        "duplicates": {
+          "accuracy@1": 0.95
+        },
+        "routing": {
+          "accuracy": 0.8
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-base-en-v1.5 (mean)",
+      "dimensions": 768,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 10.96,
+          "p95": 17.229
+        },
+        "documentMsEach": 112.727
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.467,
+          "recall@5": 0.708,
+          "recall@10": 0.775,
+          "recall@20": 0.85,
+          "mrr": 0.568,
+          "ndcg@10": 0.612
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.358,
+          "recall@5": 0.617,
+          "recall@10": 0.7,
+          "recall@20": 0.817,
+          "mrr": 0.505,
+          "ndcg@10": 0.537
+        },
+        "context-ranking": {
+          "recall@1": 0.435,
+          "recall@5": 0.861,
+          "recall@10": 0.907,
+          "recall@20": 0.977,
+          "mrr": 0.821,
+          "ndcg@10": 0.688
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.181,
+          "recall@5": 0.519,
+          "recall@10": 0.676,
+          "recall@20": 0.843,
+          "mrr": 0.507,
+          "ndcg@10": 0.462
+        },
+        "duplicates": {
+          "accuracy@1": 0.933
+        },
+        "routing": {
+          "accuracy": 0.8
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-large-en-v1.5 (cls)",
+      "dimensions": 1024,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 33.476,
+          "p95": 43.781
+        },
+        "documentMsEach": 352.019
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.4,
+          "recall@5": 0.725,
+          "recall@10": 0.742,
+          "recall@20": 0.825,
+          "mrr": 0.547,
+          "ndcg@10": 0.589
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.317,
+          "recall@5": 0.608,
+          "recall@10": 0.692,
+          "recall@20": 0.858,
+          "mrr": 0.454,
+          "ndcg@10": 0.499
+        },
+        "context-ranking": {
+          "recall@1": 0.444,
+          "recall@5": 0.806,
+          "recall@10": 0.875,
+          "recall@20": 0.903,
+          "mrr": 0.787,
+          "ndcg@10": 0.668
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.218,
+          "recall@5": 0.519,
+          "recall@10": 0.676,
+          "recall@20": 0.833,
+          "mrr": 0.526,
+          "ndcg@10": 0.473
+        },
+        "duplicates": {
+          "accuracy@1": 0.967
+        },
+        "routing": {
+          "accuracy": 0.85
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-large-en-v1.5 (cls, query prefix)",
+      "dimensions": 1024,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 46.64,
+          "p95": 78.733
+        },
+        "documentMsEach": 360.39
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.4,
+          "recall@5": 0.708,
+          "recall@10": 0.775,
+          "recall@20": 0.842,
+          "mrr": 0.553,
+          "ndcg@10": 0.601
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.317,
+          "recall@5": 0.592,
+          "recall@10": 0.675,
+          "recall@20": 0.833,
+          "mrr": 0.46,
+          "ndcg@10": 0.499
+        },
+        "context-ranking": {
+          "recall@1": 0.468,
+          "recall@5": 0.787,
+          "recall@10": 0.866,
+          "recall@20": 0.898,
+          "mrr": 0.8,
+          "ndcg@10": 0.673
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.208,
+          "recall@5": 0.532,
+          "recall@10": 0.657,
+          "recall@20": 0.833,
+          "mrr": 0.502,
+          "ndcg@10": 0.46
+        },
+        "duplicates": {
+          "accuracy@1": 0.967
+        },
+        "routing": {
+          "accuracy": 0.8
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-large-en-v1.5 (mean)",
+      "dimensions": 1024,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 36.121,
+          "p95": 132.6
+        },
+        "documentMsEach": 344.828
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.4,
+          "recall@5": 0.742,
+          "recall@10": 0.842,
+          "recall@20": 0.858,
+          "mrr": 0.568,
+          "ndcg@10": 0.631
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.3,
+          "recall@5": 0.592,
+          "recall@10": 0.708,
+          "recall@20": 0.867,
+          "mrr": 0.458,
+          "ndcg@10": 0.506
+        },
+        "context-ranking": {
+          "recall@1": 0.458,
+          "recall@5": 0.847,
+          "recall@10": 0.88,
+          "recall@20": 0.977,
+          "mrr": 0.811,
+          "ndcg@10": 0.708
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.222,
+          "recall@5": 0.602,
+          "recall@10": 0.662,
+          "recall@20": 0.861,
+          "mrr": 0.525,
+          "ndcg@10": 0.478
+        },
+        "duplicates": {
+          "accuracy@1": 0.95
+        },
+        "routing": {
+          "accuracy": 0.825
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-small-en-v1.5 (cls)",
+      "dimensions": 384,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 3.47,
+          "p95": 6.501
+        },
+        "documentMsEach": 39.673
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.367,
+          "recall@5": 0.625,
+          "recall@10": 0.708,
+          "recall@20": 0.708,
+          "mrr": 0.49,
+          "ndcg@10": 0.536
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.317,
+          "recall@5": 0.608,
+          "recall@10": 0.717,
+          "recall@20": 0.833,
+          "mrr": 0.46,
+          "ndcg@10": 0.511
+        },
+        "context-ranking": {
+          "recall@1": 0.394,
+          "recall@5": 0.699,
+          "recall@10": 0.833,
+          "recall@20": 0.917,
+          "mrr": 0.699,
+          "ndcg@10": 0.611
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.167,
+          "recall@5": 0.491,
+          "recall@10": 0.616,
+          "recall@20": 0.833,
+          "mrr": 0.483,
+          "ndcg@10": 0.433
+        },
+        "duplicates": {
+          "accuracy@1": 0.967
+        },
+        "routing": {
+          "accuracy": 0.8
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-small-en-v1.5 (cls, query prefix)",
+      "dimensions": 384,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 6.159,
+          "p95": 11.959
+        },
+        "documentMsEach": 43.784
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.35,
+          "recall@5": 0.625,
+          "recall@10": 0.708,
+          "recall@20": 0.75,
+          "mrr": 0.485,
+          "ndcg@10": 0.531
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.317,
+          "recall@5": 0.633,
+          "recall@10": 0.7,
+          "recall@20": 0.833,
+          "mrr": 0.464,
+          "ndcg@10": 0.509
+        },
+        "context-ranking": {
+          "recall@1": 0.384,
+          "recall@5": 0.685,
+          "recall@10": 0.806,
+          "recall@20": 0.944,
+          "mrr": 0.692,
+          "ndcg@10": 0.599
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.153,
+          "recall@5": 0.519,
+          "recall@10": 0.616,
+          "recall@20": 0.829,
+          "mrr": 0.463,
+          "ndcg@10": 0.424
+        },
+        "duplicates": {
+          "accuracy@1": 0.967
+        },
+        "routing": {
+          "accuracy": 0.8
+        }
+      }
+    },
+    {
+      "model": "@cf/baai/bge-small-en-v1.5 (mean)",
+      "dimensions": 384,
+      "measuredOn": "this machine, ONNX fp32 on CPU (not Workers AI)",
+      "timing": {
+        "queryMs": {
+          "p50": 4.002,
+          "p95": 5.783
+        },
+        "documentMsEach": 43.957
+      },
+      "scores": {
+        "docs-recall": {
+          "recall@1": 0.367,
+          "recall@5": 0.658,
+          "recall@10": 0.725,
+          "recall@20": 0.825,
+          "mrr": 0.492,
+          "ndcg@10": 0.539
+        },
+        "docs-recall rrf(bm25)": {
+          "recall@1": 0.317,
+          "recall@5": 0.625,
+          "recall@10": 0.75,
+          "recall@20": 0.833,
+          "mrr": 0.472,
+          "ndcg@10": 0.529
+        },
+        "context-ranking": {
+          "recall@1": 0.431,
+          "recall@5": 0.759,
+          "recall@10": 0.856,
+          "recall@20": 0.972,
+          "mrr": 0.74,
+          "ndcg@10": 0.634
+        },
+        "context-ranking rrf(bm25)": {
+          "recall@1": 0.181,
+          "recall@5": 0.519,
+          "recall@10": 0.657,
+          "recall@20": 0.87,
+          "mrr": 0.485,
+          "ndcg@10": 0.447
+        },
+        "duplicates": {
+          "accuracy@1": 0.95
+        },
+        "routing": {
+          "accuracy": 0.775
+        }
+      }
+    }
+  ]
+}

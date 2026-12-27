@@ -1,0 +1,17 @@
+{
+  "name": "@inkibra-cell/embed",
+  "version": "0.0.0",
+  "license": "FSL-1.1-MIT",
+  "private": true,
+  "engines": {
+    "bun": "v1.4.4"
+  },
+  "type": "module",
+  "description": "The node's embeddings helper (cell-embedd): static embedding models compiled in, answered in Workers AI's text-embedding shape for the AI catalog's encoders provider.",
+  "scripts": {
+    "build": ". ./native-env.sh && cargo build --profile lab --locked --manifest-path ../Cargo.toml -p inkibra-cell-embed",
+    "lint:rust": ". ./native-env.sh && cargo clippy --locked --manifest-path ../Cargo.toml -p inkibra-cell-embed --all-targets -- -D warnings",
+    "test:rust": ". ./native-env.sh && cargo test --profile lab --locked --manifest-path ../Cargo.toml -p inkibra-cell-embed",
+    "test:native": "bun run lint:rust && bun run test:rust && bun run build"
+  }
+}

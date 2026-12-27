@@ -96,6 +96,14 @@ impl Replication {
         self.ltx.prune_stale_live(keep)
     }
 
+    pub fn set_aside_orphaned_live(&self) -> usize {
+        self.ltx.set_aside_orphaned_live()
+    }
+
+    pub async fn drop_set_aside(&self) {
+        self.ltx.drop_set_aside().await;
+    }
+
     /// Copy the exact published epoch into a private read-only snapshot.
     pub fn snapshot_active(
         &self,

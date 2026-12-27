@@ -65,6 +65,61 @@ const SES_ERRORS: Record<string, string> = {
   BadRequestException: 'E_VALIDATION_ERROR',
 };
 
+/** Sends one MIME message through SES's API v2, as it is: its id there, if SES names one. */
+export async function sendThroughSes(
+  settings: SesConfig,
+  message: {
+    from: string;
+    destination: Record<string, string[]>;
+    mime: string | Uint8Array;
+  },
+  send: typeof fetch = fetch,
+): Promise<string | undefined> {
+  const body = JSON.stringify({
+    FromEmailAddress: message.from,
+    Destination: message.destination,
+    Content: { Raw: { Data: Buffer.from(message.mime).toString('base64') } },
+    ...(settings.configurationSet
+      ? { ConfigurationSetName: settings.configurationSet }
+      : {}),
+  });
+  const url = new URL(
+    `${(settings.endpoint ?? `https://email.${settings.region}.amazonaws.com`).replace(/\/+$/, '')}/v2/email/outbound-emails`,
+  );
+  const headers = signHeaders(
+    {
+      accessKeyId: settings.accessKeyId,
+      secretAccessKey: settings.secretAccessKey,
+      ...(settings.sessionToken ? { sessionToken: settings.sessionToken } : {}),
+    },
+    settings.region,
+    'ses',
+    'POST',
+    url,
+    { 'content-type': 'application/json' },
+    body,
+  );
+  delete headers.host;
+  const response = await send(url, { method: 'POST', headers, body });
+  const answer = (await response.json().catch(() => ({}))) as {
+    MessageId?: string;
+    message?: string;
+    Message?: string;
+  };
+  if (!response.ok) {
+    const type =
+      (response.headers.get('x-amzn-errortype') ?? '').split(':')[0] ?? '';
+    throw EmailSendError(
+      SES_ERRORS[type] ??
+        (response.status >= 500
+          ? 'E_INTERNAL_SERVER_ERROR'
+          : 'E_DELIVERY_FAILED'),
+      `SES: ${answer.message ?? answer.Message ?? type ?? response.status}`,
+    );
+  }
+  return answer.MessageId;
+}
+
 export function sesMailProvider(
   config: () => SesConfig,
   send: typeof fetch = fetch,
@@ -74,63 +129,26 @@ export function sesMailProvider(
       const settings = config();
       const mail = mailOf(message);
       const messageId = `${crypto.randomUUID()}`;
-      const mime =
+      const sent = await sendThroughSes(
+        settings,
         mail.kind === 'raw'
-          ? mail.raw
-          : toMime(mail, messageId, domainOf(mail.from.email));
-      const destination =
-        mail.kind === 'raw'
-          ? { ToAddresses: mail.to }
+          ? {
+              from: mail.from,
+              destination: { ToAddresses: mail.to },
+              mime: mail.raw,
+            }
           : {
-              ToAddresses: mail.to.map((entry) => entry.email),
-              CcAddresses: mail.cc.map((entry) => entry.email),
-              BccAddresses: mail.bcc.map((entry) => entry.email),
-            };
-      const body = JSON.stringify({
-        FromEmailAddress: mail.kind === 'raw' ? mail.from : mail.from.email,
-        Destination: destination,
-        Content: { Raw: { Data: Buffer.from(mime).toString('base64') } },
-        ...(settings.configurationSet
-          ? { ConfigurationSetName: settings.configurationSet }
-          : {}),
-      });
-      const url = new URL(
-        `${(settings.endpoint ?? `https://email.${settings.region}.amazonaws.com`).replace(/\/+$/, '')}/v2/email/outbound-emails`,
+              from: mail.from.email,
+              destination: {
+                ToAddresses: mail.to.map((entry) => entry.email),
+                CcAddresses: mail.cc.map((entry) => entry.email),
+                BccAddresses: mail.bcc.map((entry) => entry.email),
+              },
+              mime: toMime(mail, messageId, domainOf(mail.from.email)),
+            },
+        send,
       );
-      const headers = signHeaders(
-        {
-          accessKeyId: settings.accessKeyId,
-          secretAccessKey: settings.secretAccessKey,
-          ...(settings.sessionToken
-            ? { sessionToken: settings.sessionToken }
-            : {}),
-        },
-        settings.region,
-        'ses',
-        'POST',
-        url,
-        { 'content-type': 'application/json' },
-        body,
-      );
-      delete headers.host;
-      const response = await send(url, { method: 'POST', headers, body });
-      const answer = (await response.json().catch(() => ({}))) as {
-        MessageId?: string;
-        message?: string;
-        Message?: string;
-      };
-      if (!response.ok) {
-        const type =
-          (response.headers.get('x-amzn-errortype') ?? '').split(':')[0] ?? '';
-        throw EmailSendError(
-          SES_ERRORS[type] ??
-            (response.status >= 500
-              ? 'E_INTERNAL_SERVER_ERROR'
-              : 'E_DELIVERY_FAILED'),
-          `SES: ${answer.message ?? answer.Message ?? type ?? response.status}`,
-        );
-      }
-      return { messageId: answer.MessageId ?? messageId };
+      return { messageId: sent ?? messageId };
     },
   };
 }

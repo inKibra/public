@@ -9,7 +9,8 @@
   "type": "module",
   "description": "A Cell fleet on AWS: the Pulumi resources (VPC, bucket, spot node group) and the node boot.",
   "exports": {
-    "./fleet": "./fleet.ts"
+    "./fleet": "./fleet.ts",
+    "./ses-inbound": "./ses-inbound.ts"
   },
   "scripts": {
     "check:tsc": "tsrs -p tsconfig.json --noEmit --fast"

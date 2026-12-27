@@ -135,6 +135,159 @@ test('a load written out while it waits goes on in another load, from the same w
   expect(await restored.resume()).toEqual([0, 10, 20, 30, 40]);
   expect(first).toEqual([0, 1, 2]);
   expect(second).toEqual([2, 3, 4]);
+
+  // One that says it may use more memory than any load is refused before any is taken.
+  const kept = Buffer.from(snapshot.helper);
+  const length = kept.readUInt32LE(4);
+  const header = JSON.parse(kept.subarray(8, 8 + length).toString());
+  const forged = Buffer.from(
+    JSON.stringify({ ...header, memory: 2 ** 32 - 1 }),
+  );
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(forged.length);
+  await expect(
+    loader.restore(
+      {
+        ...snapshot,
+        helper: new Uint8Array(
+          Buffer.concat([
+            kept.subarray(0, 4),
+            size,
+            forged,
+            kept.subarray(8 + length),
+          ]),
+        ),
+      },
+      { step: async () => 0 },
+    ),
+  ).rejects.toThrow("the snapshot's memory limit");
+});
+
+test('a load that was handed functions in an answer is not written out: no other process has them', async () => {
+  const source = `import { env } from 'cloudflare:workers';
+    export default { async run() { const file = await env.open(); return file.read(); } };`;
+  let refused: unknown;
+  const loaded = binding().load(
+    code(source, {
+      open: async () => ({
+        read: async () => {
+          refused = await loaded.snapshot().catch((error: unknown) => error);
+          return 'text';
+        },
+      }),
+    }),
+  );
+  expect(await loaded.getEntrypoint().run?.()).toBe('text');
+  expect(String(refused)).toContain('cannot be written out');
+});
+
+test('a call keeps its loaded Worker: a garbage collection in the middle of one does not run the code again', async () => {
+  for (let n = 0; n < 5; n++) {
+    let writes = 0;
+    // (The stub is held by nothing but the call.)
+    const start = () =>
+      binding()
+        .load(
+          code(
+            `import { env } from 'cloudflare:workers';
+             export default { async run() { await env.write(); return 'done'; } };`,
+            {
+              write: async () => {
+                writes++;
+                await Bun.sleep(1);
+                Bun.gc(true);
+                await Bun.sleep(5);
+              },
+            },
+          ),
+        )
+        .getEntrypoint()
+        .run?.();
+    expect(await start()).toBe('done');
+    expect(writes).toBe(1);
+  }
+});
+
+test('code whose load is lost after it asked for something fails, and is not run again', async () => {
+  let writes = 0;
+  const loaded = binding().load(
+    code(
+      `import { env } from 'cloudflare:workers';
+       export default { async run() { await env.write(); return 'done'; } };`,
+      {
+        write: async () => {
+          writes++;
+          if (writes === 1) loaded.dispose();
+          await Bun.sleep(20);
+        },
+      },
+    ),
+  );
+  let failure: unknown;
+  await loaded
+    .getEntrypoint()
+    .run?.()
+    .catch((error: unknown) => (failure = error));
+  expect(String(failure)).toContain('the loaded code is gone from the helper');
+  expect(writes).toBe(1);
+});
+
+test('answers reach the loaded code in the order the caller gave them', async () => {
+  const loaded = binding().load(
+    code(
+      `import { env } from 'cloudflare:workers';
+       export default { async run(n) {
+         const order = [];
+         await Promise.all(Array.from({ length: n }, (_, i) => env.get(i).then(() => order.push(i))));
+         return order;
+       } };`,
+      { get: async (i: number) => i },
+    ),
+  );
+  const expected = Array.from({ length: 100 }, (_, i) => i);
+  for (let n = 0; n < 5; n++)
+    expect(await loaded.getEntrypoint().run?.(100)).toEqual(expected);
+});
+
+test('an object keeps the order of its keys, and text that ends inside a character crosses', async () => {
+  const loaded = binding().load(
+    code(
+      `import { env } from 'cloudflare:workers';
+       export default { async run() {
+         const row = await env.row('cut \\ud83d');
+         return { text: JSON.stringify(row), row };
+       } };`,
+      { row: async (note: string) => ({ id: 1, by: 'ann', apple: 2, note }) },
+    ),
+  );
+  const row = { id: 1, by: 'ann', apple: 2, note: 'cut \ud83d' };
+  const answer = (await loaded.getEntrypoint().run?.()) as {
+    text: string;
+    row: object;
+  };
+  expect(answer.text).toBe(JSON.stringify(row));
+  expect(JSON.stringify(answer.row)).toBe(JSON.stringify(row));
+});
+
+test('a property named __proto__ is a property, on both sides', async () => {
+  const loaded = binding().load(
+    code(
+      `import { env } from 'cloudflare:workers';
+       export default { async run() {
+         const said = await env.get();
+         return { admin: said.admin, plain: Object.getPrototypeOf(said) === Object.prototype, said };
+       } };`,
+      { get: async () => JSON.parse('{"__proto__":{"admin":true},"kept":1}') },
+    ),
+  );
+  const answer = (await loaded.getEntrypoint().run?.()) as {
+    admin: unknown;
+    plain: boolean;
+    said: Record<string, unknown>;
+  };
+  expect([answer.admin, answer.plain]).toEqual([undefined, true]);
+  expect(answer.said.admin).toBeUndefined();
+  expect(Object.keys(answer.said)).toEqual(['__proto__', 'kept']);
 });
 
 test('globalOutbound other than null is refused', () => {

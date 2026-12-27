@@ -18,12 +18,13 @@
 //          mail/providers.ts), with the credentials the node holds
 //          (cloudflare/capabilities). The binding carries no setting and
 //          no credential of the provider.
-//   { "$binding": "worker-loader", "isolation": "vm" | "thread" | "node", "hostCalls"?, "engine"?: "workerd" | "quickjs" }
+//   { "$binding": "worker-loader", "isolation": "vm" | "thread" | "node", "hostCalls"? }
 //       -> `ctx.loader` in the cell (loader.ts), or with "node" (and always
-//          in a Worker's app process) the node's loader helper
-//          (node-loader.ts): the loaded code in a process with no secrets.
-//          `hostCalls: true` says so to the Worker (`env.LOADER.hostCalls`),
-//          which may then pass loaded code functions to call back
+//          in a Worker's app process) each loaded Worker in a sandboxed Bun
+//          process of its own on the node (bun-loader.ts). With
+//          `hostCalls: true`, the node's script loader (node-loader.ts): a
+//          small engine whose code waits on functions the Worker passes it
+//          (`env.LOADER.hostCalls` says so) and can be written out meanwhile
 //   { "$binding": "service", "service": "billing" }
 //       -> a `Fetcher` over the native `service()`: another Worker of the
 //          fleet (a service binding)
@@ -100,7 +101,7 @@ import { imagesBinding } from './images';
 import { kvNamespace } from './kv';
 import { queueProducer } from './queues';
 import { workerLoaderBinding } from './loader';
-import { workerdLoaderBinding } from './workerd-loader';
+import { bunLoaderBinding } from './bun-loader';
 import { r2Bucket } from './r2';
 import { artifactsNamespaceBinding } from './artifacts';
 import { durableObjectNamespace } from './workers';
@@ -277,21 +278,16 @@ export function createBindings(
         break;
       }
       case 'worker-loader':
-        // In the node's sandbox for a Worker's app process (which has no
-        // loader of its own) and when asked for; otherwise in the cell.
-        // There, workerd runs it (Cloudflare's runtime), unless the binding
-        // waits on host calls (`hostCalls`, Cell's own) or asks for the
-        // QuickJS helper: docs/environments.md, "Worker Loader".
+        // On the node for a Worker's app process (which has no loader of
+        // its own) and when asked for; otherwise in the cell
+        // (docs/environments.md, "Worker Loader").
         env[name] =
           ctx === undefined || value.isolation === 'node'
-            ? value.engine === 'quickjs' ||
-              (value.engine !== 'workerd' && value.hostCalls === true)
-              ? workerLoaderBinding(
-                  nodeLoader(),
-                  'vm',
-                  value.hostCalls === true,
+            ? value.hostCalls === true
+              ? workerLoaderBinding(nodeLoader(), 'vm', true)
+              : bunLoaderBinding((request) =>
+                  nodeFetch('loaded-workers', request),
                 )
-              : workerdLoaderBinding((request) => nodeFetch('workerd', request))
             : workerLoaderBinding(
                 ctx.loader,
                 value.isolation === 'thread' ? 'thread' : 'vm',

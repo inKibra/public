@@ -58,6 +58,10 @@
 //                                           script is a deployment and `--env` its environment; wrangler-project.ts)
 //   cell bridge init --fleet-url URL --out DIR [--name WORKER] [--queue QUEUE] [--as SECRET_NAME] --deployment D --fleet F --env E --store URL
 //                                           (the Cloudflare bridge for mail and queues: makes and seals its secret, writes what `wrangler deploy` needs)
+//   cell bridge ses init --fleet-url URL --out DIR [--bucket B] [--as SECRET_NAME] --deployment D --fleet F --env E --store URL
+//                                           (the AWS SES inbound bridge: seals its secret, bundles `cloudflare/bridge/ses.ts` to `ses-bridge.zip`)
+//   cell bridge ses deploy --function NAME --fleet-url URL --bucket B [--region R] [--raw-prefix P] [--secret-file F] [--as SECRET_NAME] [--deployment D --fleet F --env E --store URL]
+//                                           (bundles `cloudflare/bridge/ses.ts` and updates the AWS Lambda code + env directly)
 //
 // With `--fleet`, `--env` is an environment's name on that fleet
 // (docs/environments.md); without it, the environment's records are under
@@ -90,6 +94,7 @@
 
 import type { AssetOptions } from './assets';
 import { initBridge } from './bridge';
+import { deploySesBridge, initSesBridge } from './ses-bridge';
 import { copyCell, moveCell } from './copy';
 import { evict, inspect } from './inspect';
 import { duration, shown, storedLogs, tail } from './logs';
@@ -374,6 +379,12 @@ export async function main(argv: string[]): Promise<unknown> {
       watch: { type: 'boolean' },
       'nudge-url': { type: 'string' },
       port: { type: 'string' },
+      function: { type: 'string' },
+      bucket: { type: 'string' },
+      region: { type: 'string' },
+      'raw-prefix': { type: 'string' },
+      'secret-file': { type: 'string' },
+      'forward-from': { type: 'string' },
     },
   });
   const [command, sub, name, ...rest] = positionals;
@@ -416,6 +427,52 @@ export async function main(argv: string[]): Promise<unknown> {
     if (storageArtifact === undefined)
       throw new Error('migrations test: --storage or --storage-bundle');
     return inspectIsolated(storageArtifact);
+  }
+  if (command === 'bridge' && sub === 'ses' && name === 'deploy') {
+    if (
+      values.function === undefined ||
+      values['fleet-url'] === undefined ||
+      values.bucket === undefined
+    )
+      throw new Error(
+        'bridge ses deploy: --function, --fleet-url and --bucket are required',
+      );
+    const bridgeSecret =
+      values['secret-file'] !== undefined
+        ? readFileSync(values['secret-file'], 'utf8').trim()
+        : process.env.BRIDGE_SECRET;
+    // With an environment, the secret is sealed into it too.
+    let seal: Parameters<typeof deploySesBridge>[0]['seal'];
+    if (values.env !== undefined) {
+      if (d === undefined || values.fleet === undefined)
+        throw new Error(
+          'bridge ses deploy: --env (to seal the secret into) needs --deployment, --fleet and --store',
+        );
+      const store = storeFrom(values.store, values.endpoint);
+      seal = {
+        store,
+        fleet: values.fleet,
+        deployment: d,
+        environment: (
+          await resolveEnvironment(store, values.fleet, d, values.env)
+        ).id,
+        ...(values.as === undefined ? {} : { secretName: values.as }),
+      };
+    }
+    return deploySesBridge({
+      functionName: values.function,
+      region: values.region ?? process.env.AWS_REGION ?? 'us-west-2',
+      fleetUrl: values['fleet-url'],
+      bucket: values.bucket,
+      ...(values['raw-prefix'] === undefined
+        ? {}
+        : { rawPrefix: values['raw-prefix'] }),
+      ...(bridgeSecret ? { bridgeSecret } : {}),
+      ...(values['forward-from'] === undefined
+        ? {}
+        : { forwardFrom: values['forward-from'] }),
+      ...(seal === undefined ? {} : { seal }),
+    });
   }
   const store = storeFrom(values.store, values.endpoint);
   const allow = values['effects-allow']?.split(',').filter((h) => h !== '');
@@ -1424,6 +1481,26 @@ export async function main(argv: string[]): Promise<unknown> {
       out: values.out,
       ...(values.name === undefined ? {} : { name: values.name }),
       ...(values.queue === undefined ? {} : { queue: values.queue }),
+      ...(values.as === undefined ? {} : { secretName: values.as }),
+    });
+  }
+  if (command === 'bridge' && sub === 'ses' && name === 'init') {
+    if (
+      fleet === undefined ||
+      values['fleet-url'] === undefined ||
+      values.out === undefined
+    )
+      throw new Error(
+        'bridge ses init: --fleet (its key seals the secret), --fleet-url and --out',
+      );
+    return initSesBridge({
+      store,
+      fleet,
+      deployment: d,
+      environment: env,
+      fleetUrl: values['fleet-url'],
+      out: values.out,
+      ...(values.bucket === undefined ? {} : { bucket: values.bucket }),
       ...(values.as === undefined ? {} : { secretName: values.as }),
     });
   }

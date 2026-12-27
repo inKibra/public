@@ -224,6 +224,17 @@ const SHADOWS: Record<string, readonly string[]> = {
   fts3: ['segments', 'segdir', 'content'],
   rtree: ['node', 'parent', 'rowid'],
 };
+/** A vec0 table's shadow tables, after `<table>_` (sqlite-vec 0.1.x). */
+const VEC0_SHADOW =
+  /^(?:info|chunks|rowids|auxiliary|vector_chunks\d+|metadatachunks\d+|metadatatext\d+)$/;
+/**
+ * A table whose name begins `derived_` holds only what its owner makes
+ * again from the object's other data (a search index, a cache of
+ * embeddings). A dump leaves it out, so that storage moves to a runtime
+ * without the module that made it (sqlite-vec on Cloudflare) and nothing
+ * rebuildable is copied; its owner fills it again where it lands.
+ */
+const DERIVED = /^derived_/;
 const VIRTUAL = /^CREATE\s+VIRTUAL\s+TABLE\s+.*?\bUSING\s+(\w+)/is;
 
 /** The runtimes' own tables and objects, which a dump leaves out. */
@@ -233,23 +244,104 @@ const quoted = (name: string) => `"${name.replaceAll('"', '""')}"`;
 /** The object's tables and other objects, its runtime's left out; a virtual table's shadow tables are its module's. */
 function objectsOf(storage: DurableObjectStorage) {
   // raw-sql: a dump reads every table the object made, whatever made it.
-  const objects = storage.sql
-    .exec<{ type: string; name: string; sql: string | null }>(
-      `SELECT type, name, sql FROM sqlite_master WHERE ${PLATFORM} ORDER BY rowid`,
-    )
-    .toArray();
-  // A virtual table's shadow tables (an FTS index's) are its module's: its
-  // rows are moved through it, and they are made again from those.
+  return dumpedObjects(
+    storage.sql
+      .exec<{
+        type: string;
+        name: string;
+        tbl_name: string;
+        sql: string | null;
+      }>(
+        `SELECT type, name, tbl_name, sql FROM sqlite_master WHERE ${PLATFORM} ORDER BY rowid`,
+      )
+      .toArray(),
+  );
+}
+
+/**
+ * Of a database's objects (`sqlite_master`'s rows, in order), the ones a
+ * dump carries: not a virtual table's shadow tables, and nothing derived.
+ */
+export function dumpedObjects(
+  objects: readonly {
+    type: string;
+    name: string;
+    /** The table an index or trigger belongs to (`sqlite_master.tbl_name`). */
+    tbl_name?: string;
+    sql: string | null;
+  }[],
+): { type: string; name: string; sql: string }[] {
+  // A virtual table's shadow tables (an FTS index's, a vec0 table's) are its
+  // module's: its rows are moved through it, and they are made again from
+  // those.
   const shadows = new Set<string>();
+  const vectors: string[] = [];
   for (const object of objects) {
     const module = object.sql?.match(VIRTUAL)?.[1]?.toLowerCase();
     for (const suffix of (module && SHADOWS[module]) || [])
       shadows.add(`${object.name}_${suffix}`);
+    if (module === 'vec0') vectors.push(object.name);
   }
-  return objects.filter(
-    (object): object is { type: string; name: string; sql: string } =>
-      object.sql !== null && !shadows.has(object.name),
-  );
+  // sqlite-vec numbers some of a vec0 table's shadow tables (one per vector
+  // or metadata column): `<table>_vector_chunks00`, `_metadatachunks01`, ...
+  const ofVector = (name: string) =>
+    vectors.some(
+      (table) =>
+        name.startsWith(`${table}_`) &&
+        VEC0_SHADOW.test(name.slice(table.length + 1)),
+    );
+  // A derived table, and whatever its module keeps for it, stays behind.
+  const derived = (name: string) =>
+    objects.some(
+      (object) =>
+        DERIVED.test(object.name) &&
+        (name === object.name || name.startsWith(`${object.name}_`)),
+    );
+  // What else reaches a derived table: an index or trigger that belongs to
+  // one, and a view or trigger whose SQL names one. By the tables' own
+  // names, so that a kept table's column called `derived_…` is nothing.
+  const derivedTables = objects
+    .filter((object) => object.type === 'table' && derived(object.name))
+    .map((object) => object.name);
+  const names = (sql: string, table: string) =>
+    new RegExp(
+      `(?:^|[^\\w])${table.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`,
+      'i',
+    ).test(sql);
+  // What is left out, by name: the derived tables, then (until nothing more
+  // is found) every view or trigger that names something already left out,
+  // so that a trigger reading an omitted view goes with it.
+  const omitted = new Set(derivedTables);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const object of objects)
+      if (
+        object.type !== 'table' &&
+        object.type !== 'index' &&
+        object.sql !== null &&
+        !omitted.has(object.name) &&
+        (derived(object.name) ||
+          (object.tbl_name !== undefined && omitted.has(object.tbl_name)) ||
+          [...omitted].some((name) => names(object.sql as string, name)))
+      ) {
+        omitted.add(object.name);
+        grew = true;
+      }
+  }
+  const reaches = (object: (typeof objects)[number]) =>
+    object.type === 'index'
+      ? object.tbl_name !== undefined && omitted.has(object.tbl_name)
+      : omitted.has(object.name) && object.type !== 'table';
+  return objects
+    .filter(
+      (object) =>
+        object.sql !== null &&
+        !shadows.has(object.name) &&
+        !ofVector(object.name) &&
+        !derived(object.name) &&
+        !reaches(object),
+    )
+    .map(({ type, name, sql }) => ({ type, name, sql: sql as string }));
 }
 
 const hasRowid = (sql: string) => !/\bWITHOUT\s+ROWID\b/i.test(sql);

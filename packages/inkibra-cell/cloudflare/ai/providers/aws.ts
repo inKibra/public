@@ -11,6 +11,12 @@
 //   `probabilities` and `confidence`, `score` with its `legend`).
 // - Text-to-Image: Bedrock's Nova Canvas (`TEXT_IMAGE`, or
 //   `IMAGE_VARIATION` with input images), answered `{ image }` in base64.
+// - Text Embeddings: Bedrock's InvokeModel, Workers AI's embedding input
+//   (`text`, or `requests`) answered `{ shape, data, pooling }`. Titan
+//   Text Embeddings (`amazon.titan-embed-text-*`) embeds a text per call
+//   (`dimensions` passed on, vectors normalized); Cohere Embed
+//   (`cohere.embed-*`) a batch per call (`input_type` passed on,
+//   `search_document` unless given).
 // - Text-to-Speech: Polly (`/v1/speech`), Aura-2's input (`text`,
 //   `speaker` as the voice, `encoding`), the audio as its answer.
 // - Automatic Speech Recognition over a WebSocket: Transcribe's streaming
@@ -21,6 +27,7 @@
 //   `## Contents`, `### Page N`); HTML, Markdown, CSV, XML and plain text
 //   are converted here.
 
+import { embeddingTexts } from '../embedding-input';
 import { AI_ERROR, InferenceUpstreamError } from '../errors';
 import {
   type AwsCredentials,
@@ -55,6 +62,10 @@ type Question =
   | { type: 'score'; instructions: string; criteria: string[] };
 
 const json = (value: unknown) => Response.json(value);
+/** How many Titan embedding calls are in flight at once for one run. */
+const TITAN_AT_ONCE = 8;
+/** Cohere Embed's limit on one call's texts. */
+const COHERE_AT_ONCE = 96;
 
 export function awsProvider(
   config: Config,
@@ -739,9 +750,111 @@ export function awsProvider(
     return done(await file.blob.text());
   }
 
+  /** Bedrock's InvokeModel for an embedding model, answered as Workers AI's text embeddings. */
+  const embeddings = async (
+    model: string,
+    inputs: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<Response> => {
+    const texts = embeddingTexts(inputs);
+    const invoke = async (body: unknown) =>
+      (await (
+        await call(
+          'bedrock-runtime',
+          'bedrock',
+          `${endpoint('bedrock-runtime', 'bedrock-runtime')}/model/${encodeURIComponent(model)}/invoke`,
+          body,
+          { accept: 'application/json' },
+          signal,
+        )
+      ).json()) as { embedding?: unknown; embeddings?: unknown };
+    const vectorsOf = (value: unknown): number[][] | undefined =>
+      Array.isArray(value) &&
+      value.every(
+        (row) => Array.isArray(row) && row.every((x) => typeof x === 'number'),
+      )
+        ? (value as number[][])
+        : undefined;
+    const data: number[][] = [];
+    if (model.startsWith('cohere.embed')) {
+      // Cohere takes at most 96 texts a call.
+      for (let start = 0; start < texts.length; start += COHERE_AT_ONCE) {
+        const answer = await invoke({
+          texts: texts.slice(start, start + COHERE_AT_ONCE),
+          input_type:
+            typeof inputs.input_type === 'string'
+              ? inputs.input_type
+              : 'search_document',
+        });
+        // Embed v3 answers `embeddings: number[][]`; v4 (and v3 asked for
+        // types) `embeddings: { float: number[][] }`.
+        const embeddings: unknown = answer.embeddings;
+        const vectors =
+          vectorsOf(embeddings) ??
+          vectorsOf(
+            typeof embeddings === 'object' && embeddings !== null
+              ? (embeddings as { float?: unknown }).float
+              : undefined,
+          );
+        if (vectors === undefined)
+          throw AI_ERROR.upstream(
+            'AWS bedrock-runtime',
+            200,
+            `${model} answered no float embeddings`,
+          );
+        data.push(...vectors);
+      }
+    } else if (model.startsWith('amazon.titan-embed-text')) {
+      // `normalize` and `dimensions` are Titan Text Embeddings V2's; V1 refuses them.
+      const v2 = model.startsWith('amazon.titan-embed-text-v2');
+      // (Titan takes one text a call: a few at once, in the order asked.)
+      for (let start = 0; start < texts.length; start += TITAN_AT_ONCE) {
+        const answers = await Promise.all(
+          texts.slice(start, start + TITAN_AT_ONCE).map((inputText) =>
+            invoke(
+              v2
+                ? {
+                    inputText,
+                    normalize: true,
+                    ...(typeof inputs.dimensions === 'number'
+                      ? { dimensions: inputs.dimensions }
+                      : {}),
+                  }
+                : { inputText },
+            ),
+          ),
+        );
+        for (const answer of answers) {
+          const [vector] = vectorsOf([answer.embedding]) ?? [];
+          if (vector === undefined)
+            throw AI_ERROR.upstream(
+              'AWS bedrock-runtime',
+              200,
+              `${model} answered no embedding`,
+            );
+          data.push(vector);
+        }
+      }
+    } else throw AI_ERROR.noSuchModel(model);
+    const dimensions = data[0]?.length ?? 0;
+    if (
+      data.length !== texts.length ||
+      dimensions === 0 ||
+      data.some((vector) => vector.length !== dimensions)
+    )
+      throw AI_ERROR.upstream(
+        'AWS bedrock-runtime',
+        200,
+        `${model} answered ${data.length} embeddings for ${texts.length} texts`,
+      );
+    return json({ shape: [data.length, dimensions], data, pooling: 'mean' });
+  };
+
   return {
     async run(model, task, inputs, options) {
       switch (task) {
+        case 'Text Embeddings':
+          return await embeddings(model, inputs, options.signal);
         case 'Text Generation':
           return await textGeneration(model, inputs, options.signal);
         case 'Text Classification':

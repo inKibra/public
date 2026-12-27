@@ -107,6 +107,78 @@ async function bodyBytes(value: unknown): Promise<Uint8Array<ArrayBuffer>> {
 
 export { bodyBytes };
 
+/**
+ * R2's `ssecKey`, a key of the caller's to encrypt an object with. It is
+ * taken and NOT applied: the object is stored under the store's own
+ * encryption only, and is read back without the key.
+ */
+export type SsecKey = ArrayBuffer | ArrayBufferView | string;
+
+export type R2UploadedPart = {
+  partNumber: number;
+  etag: string;
+};
+
+export type R2MultipartOptions = {
+  httpMetadata?: R2HttpMetadata | Headers;
+  customMetadata?: Record<string, string>;
+  ssecKey?: SsecKey;
+};
+
+export type R2MultipartUpload = {
+  readonly key: string;
+  readonly uploadId: string;
+  uploadPart(
+    partNumber: number,
+    value: unknown,
+    options?: { ssecKey?: SsecKey },
+  ): Promise<R2UploadedPart>;
+  abort(): Promise<void>;
+  complete(uploadedParts: R2UploadedPart[]): Promise<R2Object>;
+};
+
+function extractHttpMetadata(
+  input?: R2HttpMetadata | Headers,
+): R2HttpMetadata | undefined {
+  if (!input) return undefined;
+  if (input instanceof Headers) {
+    return {
+      contentType: input.get('content-type') ?? undefined,
+    };
+  }
+  return input;
+}
+
+function multipartHandle(
+  client: ObjectStoreClient,
+  key: string,
+  uploadId: string,
+): R2MultipartUpload {
+  return {
+    key,
+    uploadId,
+    async uploadPart(
+      partNumber: number,
+      value: unknown,
+      _options?: { ssecKey?: SsecKey },
+    ): Promise<R2UploadedPart> {
+      const body = await bodyBytes(value);
+      return client.uploadPart(key, uploadId, partNumber, body);
+    },
+    async abort(): Promise<void> {
+      await client.abortMultipartUpload(key, uploadId);
+    },
+    async complete(uploadedParts: R2UploadedPart[]): Promise<R2Object> {
+      const info = await client.completeMultipartUpload(
+        key,
+        uploadId,
+        uploadedParts,
+      );
+      return new R2Object(info);
+    },
+  };
+}
+
 export function r2Bucket(client: ObjectStoreClient) {
   return {
     async head(key: string): Promise<R2Object | null> {
@@ -115,7 +187,10 @@ export function r2Bucket(client: ObjectStoreClient) {
     },
     async get(
       key: string,
-      options?: { range?: ByteRange | Headers },
+      options?: {
+        range?: ByteRange | Headers;
+        ssecKey?: SsecKey;
+      },
     ): Promise<R2ObjectBody | null> {
       const range =
         options?.range instanceof Headers ? undefined : options?.range;
@@ -132,16 +207,11 @@ export function r2Bucket(client: ObjectStoreClient) {
       options?: {
         httpMetadata?: R2HttpMetadata | Headers;
         customMetadata?: Record<string, string>;
+        ssecKey?: SsecKey;
       },
     ): Promise<R2Object | null> {
       const body = await bodyBytes(value);
-      const http =
-        options?.httpMetadata instanceof Headers
-          ? {
-              contentType:
-                options.httpMetadata.get('content-type') ?? undefined,
-            }
-          : options?.httpMetadata;
+      const http = extractHttpMetadata(options?.httpMetadata);
       const info = await client.put(key, body, {
         ...(http?.contentType === undefined
           ? {}
@@ -162,6 +232,22 @@ export function r2Bucket(client: ObjectStoreClient) {
         cursor: listed.cursor,
         delimitedPrefixes: [],
       };
+    },
+    async createMultipartUpload(
+      key: string,
+      options?: R2MultipartOptions,
+    ): Promise<R2MultipartUpload> {
+      const http = extractHttpMetadata(options?.httpMetadata);
+      const { uploadId } = await client.createMultipartUpload(key, {
+        ...(http?.contentType === undefined
+          ? {}
+          : { contentType: http.contentType }),
+        metadata: options?.customMetadata ?? {},
+      });
+      return multipartHandle(client, key, uploadId);
+    },
+    resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload {
+      return multipartHandle(client, key, uploadId);
     },
   };
 }

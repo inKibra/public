@@ -1,6 +1,6 @@
 {
   "name": "@inkibra/cell",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "type": "module",
   "engines": {
     "bun": "v1.4.4"

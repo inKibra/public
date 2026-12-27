@@ -74,3 +74,140 @@ pub fn proof_deadline(wait: &ProofWait, progress: &ProofProgress) -> u64 {
         .saturating_add(wait.budget_ms.saturating_mul(QUEUED_BUDGETS));
     anchor.saturating_add(wait.budget_ms).min(cap)
 }
+
+/// How many proofs fail in a row on a serving node, with none landing between
+/// them, before it may give itself up ([`DurabilityStall`]).
+pub const STALL_FAILURES: u32 = 5;
+
+/// How long those failures must span. A store that stalls for one budget fails
+/// every write waiting on it at the same moment, whatever their number, and
+/// recovers; a node that proves nothing for a minute has not.
+pub const STALL_WINDOW_MS: u64 = 60_000;
+
+/// The same for a node that is handing its cells over (`ShutdownMode::Handoff`):
+/// it has nothing to keep serving, and waits no longer than the process
+/// deadline (25 s) anyway.
+pub const DRAIN_STALL_FAILURES: u32 = 2;
+
+/// How long nothing must have been proven, counted from the handoff's start or
+/// its last proof. A handoff proves many cells at once: two failures that
+/// arrive side by side between other cells' proofs are not a stall.
+pub const DRAIN_STALL_WINDOW_MS: u64 = 5_000;
+
+/// Whether a node that holds its lease can still prove anything, sans-IO.
+///
+/// The lease is one small PUT, independent of the node's disk and uploader: a
+/// node whose disk or uploader has stalled can renew it forever, failing each
+/// write, while healthy peers that could serve its cells must not touch them.
+/// Once this says the node has stalled it self-fences
+/// (`HaltReason::DurabilityStalled`) and they adopt its cells.
+///
+/// Fencing on less than a real stall does harm of its own, so three things
+/// have to hold: enough failures with no proof between them, over enough time,
+/// and of more than one object. An object that can never be proven (and its
+/// facets) moves with its owner: if it alone could fence a node, it would halt
+/// each node of the fleet in turn.
+///
+/// What counts as a proof is a write's, at the output gate: it needed the
+/// uploader. An idle cell's, before its eviction, may have had nothing to
+/// upload, so only a handoff counts those.
+///
+/// Model: `node-durability-fencing.qnt` (`NoZombieLease`,
+/// `NoFenceWithoutStall`, `HandoffTried`, `BoundedShutdownDrain`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DurabilityStall {
+    failures: u32,
+    /// The object whose proof failed first.
+    first: String,
+    several: bool,
+    since_ms: u64,
+}
+
+impl DurabilityStall {
+    /// A proof landed, or a handoff begins.
+    pub fn restart(&mut self, now_ms: u64) {
+        self.failures = 0;
+        self.several = false;
+        self.since_ms = now_ms;
+    }
+
+    /// A proof of `cell` failed. Returns whether the node has stalled.
+    pub fn failed(&mut self, cell: &str, now_ms: u64, draining: bool) -> bool {
+        // A facet's id is its object's and a name, `object/facet`.
+        let object = cell.split('/').next().unwrap_or(cell);
+        if self.failures == 0 {
+            self.first = object.to_string();
+            // A quiet node's last proof can be hours old: its run of failures
+            // starts with the first. A handoff's starts with the handoff.
+            if !draining {
+                self.since_ms = now_ms;
+            }
+        } else if self.first != object {
+            self.several = true;
+        }
+        self.failures = self.failures.saturating_add(1);
+        let (failures, window_ms) = if draining {
+            (DRAIN_STALL_FAILURES, DRAIN_STALL_WINDOW_MS)
+        } else {
+            (STALL_FAILURES, STALL_WINDOW_MS)
+        };
+        self.several
+            && self.failures >= failures
+            && now_ms.saturating_sub(self.since_ms) >= window_ms
+    }
+}
+
+/// Consecutive `put_bundle` failures before `BundleCircuit` opens and
+/// temporarily disables `bundle_active()` so `sync_loop` falls back to
+/// per-cell LTX uploads (`NoBundleStarvation`).
+pub const BUNDLE_CIRCUIT_FAILURE_THRESHOLD: u32 = 3;
+
+/// Cooldown window while `BundleCircuit` stays open before probing bundle PUTs
+/// again, in milliseconds.
+pub const BUNDLE_CIRCUIT_COOLDOWN_MS: u64 = 15_000;
+
+/// Sans-IO circuit breaker for the node's bundle PUT sink (`NodeLogManager`).
+///
+/// While `shipper.active() && manager.bundle_active()`, `sync_loop` skips
+/// per-cell uploads (`&& !bundling`). If `put_bundle` fails repeatedly (e.g.
+/// transient S3 503s or bundle key failures), leaving `bundle_active() == true`
+/// strands the node at `cell_puts=0, bundle_puts=0`. Opening the circuit for a
+/// bounded cooldown immediately unblocks per-cell fallback uploads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BundleCircuit {
+    consecutive_failures: u32,
+    open_until_mono_ms: u64,
+}
+
+impl BundleCircuit {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn consecutive_failures(&self) -> u32 {
+        self.consecutive_failures
+    }
+
+    /// Record a credited bundle PUT: close the circuit and reset failures.
+    pub fn record_success(&mut self) {
+        self.consecutive_failures = 0;
+        self.open_until_mono_ms = 0;
+    }
+
+    /// Record a failed bundle PUT at `now_mono_ms`. Returns `true` when this
+    /// failure trips (or re-arms) the circuit breaker.
+    pub fn record_failure(&mut self, now_mono_ms: u64) -> bool {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        if self.consecutive_failures >= BUNDLE_CIRCUIT_FAILURE_THRESHOLD {
+            self.open_until_mono_ms = now_mono_ms.saturating_add(BUNDLE_CIRCUIT_COOLDOWN_MS);
+            return true;
+        }
+        false
+    }
+
+    /// Whether the circuit is currently open (bundle sink disabled so
+    /// `sync_loop` drains via per-cell uploads).
+    pub fn is_open(&self, now_mono_ms: u64) -> bool {
+        now_mono_ms < self.open_until_mono_ms
+    }
+}

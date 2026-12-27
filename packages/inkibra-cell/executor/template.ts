@@ -54,6 +54,7 @@ const libc = dlopen('libc.so.6', {
   eventfd: { args: ['u32', 'i32'], returns: 'i32' },
   prctl: { args: ['i32', 'u64', 'u64', 'u64', 'u64'], returns: 'i32' },
   syscall: { args: ['i64', 'u64', 'u64', 'u64', 'u64'], returns: 'i64' },
+  dlsym: { args: ['u64', 'ptr'], returns: 'u64' },
 });
 const c = libc.symbols;
 
@@ -203,6 +204,7 @@ function restrictToSlot(
   slotDir: string,
   scratch: string,
   readPaths: string[],
+  execute: boolean,
 ): ChildIsolation {
   const abi = Number(c.syscall(SYS_CREATE_RULESET, 0n, 0n, 1n, 0n));
   if (abi < 1) throw new Error('Landlock is not available');
@@ -221,13 +223,13 @@ function restrictToSlot(
     c.syscall(SYS_CREATE_RULESET, BigInt(ptr(attr)), BigInt(size), 0n, 0n),
   );
   if (ruleset < 0) throw new Error('landlock_create_ruleset failed');
-  const read = FS.EXECUTE | FS.READ_FILE | FS.READ_DIR;
+  const read = (execute ? FS.EXECUTE : 0n) | FS.READ_FILE | FS.READ_DIR;
   const rules: [string, bigint][] = [
     ...readPaths.map((path): [string, bigint] => [path, read]),
     ['/proc', FS.READ_FILE | FS.READ_DIR],
     ['/dev', FS.READ_FILE | FS.WRITE_FILE | FS.READ_DIR | FS.TRUNCATE],
-    [scratch, allFs],
-    [slotDir, allFs],
+    [scratch, execute ? allFs : allFs & ~FS.EXECUTE],
+    [slotDir, execute ? allFs : allFs & ~FS.EXECUTE],
   ];
   const rule = Buffer.alloc(12);
   for (const [path, access] of rules) {
@@ -298,6 +300,8 @@ export type TemplateLayout = {
   scratchRoot: string;
   /** The fork loop's C source (template-fork.c). */
   forkSource: string;
+  /** Whether a child may execute what it may read (default true). */
+  execute?: boolean;
 };
 
 /** The executor sandbox's layout (sandbox.rs, the template's binds). */
@@ -315,8 +319,16 @@ export function serveForks(
 ): Forked {
   const loop = cc({
     source: layout.forkSource,
-    symbols: { serve_forks: { args: [], returns: 'i64' } },
+    // Without this the compiler looks for the C library's development files,
+    // which a node doesn't have. The loop is given what it calls instead.
+    flags: ['-nostdlib'],
+    symbols: { serve_forks: { args: ['u64', 'u64', 'u64'], returns: 'i64' } },
   }).symbols;
+  const [read, write, fork] = ['read', 'write', 'fork'].map((name) => {
+    const address = c.dlsym(0n, ptr(cstr(name)));
+    if (!address) throw new Error(`the template has no ${name}()`);
+    return address;
+  }) as [bigint, bigint, bigint];
   // Wait for JavaScriptCore's automatic threads to exit (they do after a
   // few seconds idle), then refuse anything a child would miss.
   const deadline = Date.now() + 60_000;
@@ -352,7 +364,7 @@ export function serveForks(
     1,
     `${JSON.stringify({ t: 'template-ready', pid: process.pid, threads: threadNames(), ...ready })}\n`,
   );
-  const slot = Number(loop.serve_forks());
+  const slot = Number(loop.serve_forks(read, write, fork));
   if (slot < 0) process.exit(0);
   return becomeChild(String(slot), layout);
 }
@@ -397,7 +409,12 @@ function becomeChild(slot: string, layout: TemplateLayout): Forked {
     c.setenv(ptr(cstr(name)), ptr(cstr(scratch)), 1);
   }
   const slotDir = `${layout.slotsRoot}/${slot}`;
-  const isolation = restrictToSlot(slotDir, scratch, layout.readPaths);
+  const isolation = restrictToSlot(
+    slotDir,
+    scratch,
+    layout.readPaths,
+    layout.execute ?? true,
+  );
   ownRandomness();
   return {
     slot,

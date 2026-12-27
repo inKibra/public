@@ -169,8 +169,8 @@ repository.
   the target's cell, which commits them with a token in one transaction. No
   pack is copied: the rows name the parent's objects, which stay named while
   any repository (or retained version) names them, so a fork of a fork
-  outlives its parents' deletion. `FORK_IN_PROGRESS` while a fork of the same
-  repository runs.
+  outlives its parents' deletion. Forks of the same repository are read-only on
+  the source cell and run concurrently.
 - **Reads** run in the container: `git cat-file` (`readBlob`, `readCommit`,
   `readTree`, which reads a commit's id as its tree), `git ls-tree` +
   `cat-file` (`readFile`, its content type from the extension or the bytes),
@@ -266,7 +266,10 @@ the checkpoint (`8 the pushes before and after the checkpoint land`).
 
 ### Push limits
 
-Before git sees a push, the cell refuses one over 64 MiB (all its data)
+Before git sees a push, the cell refuses one over 64 MiB (all its data;
+a self-hosted fleet may raise the limit for a namespace, `maxPushBytes` in
+its Artifacts settings, or for every one, `INKIBRA_ARTIFACTS_MAX_PUSH_BYTES`,
+for a repository whose single commit is larger)
 with Cloudflare's three `remote: error:` lines and `ng` per ref. The app
 process reads a push as it arrives (`git-http.ts`): past the limit it keeps
 only the push's commands, counts the rest, and hands the cell the commands
