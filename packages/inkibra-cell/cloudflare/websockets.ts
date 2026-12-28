@@ -741,6 +741,37 @@ class FixedLengthStream extends TransformStream<Uint8Array, Uint8Array> {
  * `Response` that keeps the `webSocket` it was constructed with (as on
  * Workers, `response.webSocket`).
  */
+/**
+ * Workers' `scheduler.wait(delay, { signal })`: resolves after `delay` ms using
+ * `globalThis.setTimeout` (so inside a cell executor it inherits `executor/shim.ts`'s
+ * invocation-gate timer tracking) and rejects if `options.signal` aborts.
+ */
+function schedulerWait(
+  delay: number,
+  options?: { signal?: AbortSignal },
+): Promise<void> {
+  const signal = options?.signal;
+  if (signal?.aborted) {
+    return Promise.reject(
+      signal.reason ?? new DOMException('The operation was aborted.', 'AbortError'),
+    );
+  }
+  const ms = Math.max(0, Number(delay) || 0);
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      globalThis.clearTimeout(timer);
+      reject(
+        signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError'),
+      );
+    };
+    const timer = globalThis.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export function installWorkersGlobals(): void {
   const scope = globalThis as {
     [INSTALLED]?: boolean;
@@ -749,6 +780,7 @@ export function installWorkersGlobals(): void {
     IdentityTransformStream?: unknown;
     FixedLengthStream?: unknown;
     caches?: unknown;
+    scheduler?: unknown;
     Response: typeof Response;
   };
   if (scope[INSTALLED] === true) return;
@@ -759,6 +791,8 @@ export function installWorkersGlobals(): void {
   scope.FixedLengthStream ??= FixedLengthStream;
   // Workers' Cache API, kept in this process (cache.ts).
   scope.caches ??= new CellCacheStorage();
+  // Workers' Scheduler API (`scheduler.wait(ms, { signal })`).
+  scope.scheduler ??= { wait: schedulerWait };
   const Native = scope.Response;
   class WorkersResponse extends Native {
     constructor(body?: BodyInit | null, init?: ResponseInit) {

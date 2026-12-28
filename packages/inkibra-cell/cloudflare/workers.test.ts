@@ -451,3 +451,25 @@ test('ids are 64 hex digits as on Workers: idFromString checks the namespace, ne
     /no object/,
   );
 });
+
+test('installWorkersGlobals provides scheduler.wait with AbortSignal support', async () => {
+  const sched = (globalThis as { scheduler?: { wait: (ms: number, opts?: { signal?: AbortSignal }) => Promise<void> } }).scheduler;
+  expect(typeof sched?.wait).toBe('function');
+
+  // Resolves after a short delay.
+  const start = Date.now();
+  await sched!.wait(15);
+  expect(Date.now() - start).toBeGreaterThanOrEqual(10);
+
+  // Already-aborted signal rejects immediately with signal.reason.
+  const pre = new AbortController();
+  pre.abort(new Error('already cancelled'));
+  await expect(sched!.wait(10_000, { signal: pre.signal })).rejects.toThrow('already cancelled');
+
+  // Mid-wait abort rejects promptly without waiting for the full delay.
+  const mid = new AbortController();
+  setTimeout(() => mid.abort(new Error('aborted mid-wait')), 10);
+  const t0 = Date.now();
+  await expect(sched!.wait(10_000, { signal: mid.signal })).rejects.toThrow('aborted mid-wait');
+  expect(Date.now() - t0).toBeLessThan(2000);
+});
