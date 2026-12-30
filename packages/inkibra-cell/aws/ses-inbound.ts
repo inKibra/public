@@ -24,6 +24,8 @@ export type SesInboundOptions = {
   lambdaZipPath?: string;
   /** Route 53 hosted zone ID for MX + DKIM records; omit if DNS is managed externally. */
   hostedZoneId?: pulumi.Input<string>;
+  /** Additional receiving domains sharing the same S3 bucket, Lambda bridge, and SES receipt rule. */
+  extraDomains?: readonly { domain: string; hostedZoneId?: pulumi.Input<string> }[];
   /** Existing SES receipt rule set name (default `inbound`). */
   ruleSetName?: string;
   /** Whether to create and activate the rule set (default `true`; set `false` when adding a rule to an existing active set). */
@@ -138,6 +140,44 @@ export function sesInboundBridge(
         );
       });
     });
+  }
+
+  for (const extra of options.extraDomains ?? []) {
+    const slug = extra.domain.replace(/[^a-zA-Z0-9-]/g, '-');
+    const extraIdentity = new aws.sesv2.EmailIdentity(
+      `${name}-extra-${slug}-identity`,
+      { emailIdentity: extra.domain },
+      opts,
+    );
+    if (extra.hostedZoneId !== undefined) {
+      new aws.route53.Record(
+        `${name}-extra-${slug}-mx`,
+        {
+          zoneId: extra.hostedZoneId,
+          name: extra.domain,
+          type: 'MX',
+          ttl: 300,
+          records: [`10 inbound-smtp.${options.region}.amazonaws.com`],
+        },
+        opts,
+      );
+      extraIdentity.dkimSigningAttributes.apply((dkim) => {
+        const tokens = dkim?.tokens ?? [];
+        tokens.forEach((token, idx) => {
+          new aws.route53.Record(
+            `${name}-extra-${slug}-dkim-${idx}`,
+            {
+              zoneId: extra.hostedZoneId!,
+              name: `${token}._domainkey.${extra.domain}`,
+              type: 'CNAME',
+              ttl: 300,
+              records: [`${token}.dkim.amazonses.com`],
+            },
+            opts,
+          );
+        });
+      });
+    }
   }
 
   const bucket = new aws.s3.BucketV2(
@@ -331,7 +371,10 @@ export function sesInboundBridge(
       enabled: true,
       tlsPolicy: 'Optional',
       scanEnabled: true,
-      recipients: [options.domain],
+      recipients: [
+        options.domain,
+        ...(options.extraDomains ?? []).map((extra) => extra.domain),
+      ],
       s3Actions: [
         {
           position: 1,
